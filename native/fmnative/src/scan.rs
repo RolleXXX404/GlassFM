@@ -83,9 +83,9 @@ pub fn scan(root: &Path, top_n: usize, checker: &mut Checker) -> Scan {
             }
         }
     }
-    s.children.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    s.children.sort_by_key(|a| std::cmp::Reverse(a.bytes));
     let mut top: Vec<(u64, i64, String)> = heap.into_iter().map(|Reverse(x)| x).collect();
-    top.sort_by(|a, b| b.0.cmp(&a.0));
+    top.sort_by_key(|a| std::cmp::Reverse(a.0));
     s.top = top;
     s
 }

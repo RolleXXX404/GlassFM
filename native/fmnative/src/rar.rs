@@ -77,13 +77,16 @@ fn describe(code: c_int) -> &'static str {
     }
 }
 
+/// Указатель на FnMut callback, передаваемый в UnRAR.
+type SinkPtr = *mut (dyn FnMut(&[u8]) -> bool + 'static);
+
 /// Состояние для callback: живёт в Box, адрес не меняется, пока открыт архив.
 struct Ctx {
     password_utf8: Option<CString>,
     password_wide: Option<Vec<sys::WCHAR>>,
     has_password: bool,
     /// Получатель данных текущей записи; выставляется только на время RARProcessFileW.
-    sink: Option<*mut (dyn FnMut(&[u8]) -> bool + 'static)>,
+    sink: Option<SinkPtr>,
     need_password: bool,
     missing_volume: bool,
     aborted: bool,
@@ -169,7 +172,7 @@ fn wide(s: &str) -> Vec<sys::WCHAR> {
 fn from_wide(buf: &[sys::WCHAR]) -> String {
     buf.iter()
         .take_while(|&&c| c != 0)
-        .map(|&c| char::from_u32(c as u32).unwrap_or('\u{FFFD}'))
+        .map(|&c| char::from_u32(c).unwrap_or('\u{FFFD}'))
         .collect()
 }
 
@@ -178,7 +181,7 @@ impl Reader {
         let path_w = wide(path);
         let mut ctx = Box::new(Ctx {
             password_utf8: password.and_then(|p| CString::new(p).ok()),
-            password_wide: password.map(|p| wide(p)),
+            password_wide: password.map(wide),
             has_password: password.is_some(),
             sink: None,
             need_password: false,
@@ -207,8 +210,8 @@ impl Reader {
     /// Следующая запись; None — архив кончился.
     pub fn next(&mut self) -> Result<Option<Entry>, RarError> {
         // SAFETY: обнулённая структура для заполнения UnRAR; ~10 КБ — держим в куче.
-        let mut header: Box<sys::HeaderDataEx> = Box::new(unsafe { std::mem::zeroed() });
-        let code = unsafe { sys::RARReadHeaderEx(self.handle, &mut *header) };
+        let header: Box<sys::HeaderDataEx> = Box::new(unsafe { std::mem::zeroed() });
+        let code = unsafe { sys::RARReadHeaderEx(self.handle, &*header) };
         if code == sys::ERAR_END_ARCHIVE {
             return Ok(None);
         }

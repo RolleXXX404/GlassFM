@@ -43,7 +43,7 @@ impl Checker {
             return true;
         }
         self.counter = self.counter.wrapping_add(1);
-        if self.counter % 256 == 0 && is_cancelled(self.token) {
+        if self.counter.is_multiple_of(256) && is_cancelled(self.token) {
             self.stopped = true;
         }
         self.stopped

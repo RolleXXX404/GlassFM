@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Края экрана рисует Compose (enableEdgeToEdge): цвета системных панелей здесь не задаются. -->
+    <style name="Theme.GlassFM" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/glass_ink</item>
+    </style>
+</resources>

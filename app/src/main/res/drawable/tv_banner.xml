@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Баннер для ТВ-лаунчера (320×180 px на xhdpi = 160×90 dp): «живой» фон значка и стеклянная папка по центру. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="160dp"
+        android:height="90dp"
+        android:drawable="@drawable/ic_launcher_background" />
+    <item
+        android:width="90dp"
+        android:height="90dp"
+        android:gravity="center"
+        android:drawable="@drawable/ic_launcher_foreground" />
+</layer-list>

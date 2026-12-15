@@ -1,0 +1,355 @@
+package app.glassfm.feature.browser
+
+import app.glassfm.core.archive.ArchiveFormat
+import app.glassfm.core.archive.ArchiveOperations
+import app.glassfm.core.archive.CompressionLevel
+import app.glassfm.core.fs.DirectoryWatcher
+import app.glassfm.core.fs.FileOperations
+import app.glassfm.core.fs.LocalVfs
+import app.glassfm.core.fs.MediaDetails
+import app.glassfm.core.fs.MediaLibrary
+import app.glassfm.core.fs.OperationQueue
+import app.glassfm.core.fs.StorageAnalyzer
+import app.glassfm.core.fs.TrashStore
+import app.glassfm.core.fs.VfsResolver
+import app.glassfm.core.model.AppSettings
+import app.glassfm.core.model.FileCategory
+import app.glassfm.core.model.FileItem
+import app.glassfm.core.model.Location
+import app.glassfm.core.model.NameMatcher
+import app.glassfm.core.model.Paths
+import app.glassfm.core.model.SavedTabs
+import app.glassfm.core.model.SearchQuery
+import app.glassfm.core.model.StorageAnalysis
+import app.glassfm.core.model.StorageVolume
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.Executors
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WorkspaceViewModelTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var root: File
+    private lateinit var env: FakeEnv
+    private lateinit var vm: WorkspaceViewModel
+
+    private class FakeEnv(root: File, cache: File, scope: CoroutineScope) : BrowserEnv {
+        private val vfs = LocalVfs(trashRootFor = { p -> if (Paths.isSameOrInside(p, root.path)) root.path else null })
+        override val resolver = VfsResolver { vfs }
+        override val trash = TrashStore(resolver, { listOf(root.path) })
+        override val ops = FileOperations(resolver, trash)
+        override val archives = ArchiveOperations(resolver, cache)
+        override val queue = OperationQueue(scope)
+        override val analyzer = object : StorageAnalyzer {
+            override suspend fun analyze(root: String, topFiles: Int): StorageAnalysis = throw UnsupportedOperationException()
+            override suspend fun search(root: String, query: SearchQuery, limit: Int): List<FileItem> {
+                val tokens = NameMatcher.tokens(query.text)
+                return File(root).walkTopDown().drop(1).filter { NameMatcher.matches(it.name, tokens) }
+                    .map { FileItem(it.path, it.name, it.isDirectory, it.length(), it.lastModified()) }.toList()
+            }
+        }
+        override val media = object : MediaLibrary {
+            override suspend fun recent(limit: Int) = emptyList<FileItem>()
+            override suspend fun category(category: FileCategory, limit: Int) = emptyList<FileItem>()
+        }
+        override val details = MediaDetails.None
+        override val watcher = DirectoryWatcher.None
+        override val settings = MutableStateFlow(AppSettings(confirmPermanentDelete = false, restoreTabs = false))
+        override fun updateSettings(transform: (AppSettings) -> AppSettings) = settings.update(transform)
+        override val places = MutableStateFlow(PlacesUi(volumes = listOf(StorageVolume(root.path, 0, 0, "Память"))))
+        override fun refreshPlaces() = Unit
+        override fun space(path: String): Pair<Long, Long>? = null
+        override fun savedTabs(): SavedTabs? = null
+        override fun saveTabs(tabs: SavedTabs) = Unit
+        override val homePath = root.path
+        override fun needsShizuku(path: String) = false
+        override fun saveServer(server: app.glassfm.core.model.RemoteServer) = places.update { it.copy(servers = it.servers.filterNot { s -> s.id == server.id } + server) }
+        override fun deleteServer(id: String) = places.update { it.copy(servers = it.servers.filterNot { s -> s.id == id }) }
+
+        /** Что «найдёт» поиск в сети; null — телефон не в сети. */
+        var lan: Discovery? = null
+        override fun discover(): Discovery? = lan
+        override val localNetworkAllowed = MutableStateFlow(true)
+        var shares: (app.glassfm.core.model.RemoteServer) -> List<app.glassfm.core.model.SmbShare> = { emptyList() }
+        override suspend fun smbShares(server: app.glassfm.core.model.RemoteServer) = shares(server)
+    }
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(main)
+        root = tmp.newFolder("storage")
+        File(root, "Docs").mkdirs()
+        File(root, "Docs/report.txt").writeText("report")
+        File(root, "Music").mkdirs()
+        File(root, "b.txt").writeText("b")
+        File(root, "A.txt").writeText("a")
+        File(root, ".hidden").writeText("h")
+        env = FakeEnv(root, tmp.newFolder("cache"), appScope)
+        vm = runBlocking(main) { WorkspaceViewModel(env) }
+    }
+
+    @After
+    fun tearDown() {
+        appScope.cancel()
+        Dispatchers.resetMain()
+        main.close()
+    }
+
+    private fun p(rel: String) = File(root, rel).path
+
+    private fun act(a: WsAction) = runBlocking(main) { vm.onAction(a) }
+
+    private fun await(what: String, condition: (WorkspaceUi) -> Boolean): WorkspaceUi = runBlocking {
+        try {
+            withTimeout(5000) { vm.state.first(condition) }
+        } catch (e: Exception) {
+            throw AssertionError("не дождались: $what; состояние: ${vm.state.value.activePane}", e)
+        }
+    }
+
+    private fun names(ui: WorkspaceUi) = ui.activePane.items.orEmpty().map { it.name }
+
+    private fun ready(ui: WorkspaceUi) = !ui.activePane.loading && ui.activePane.items != null
+
+    private fun item(name: String) = vm.state.value.activePane.items.orEmpty().first { it.name == name }
+
+    @Test
+    fun `home lists folders first and hides dotfiles`() {
+        val ui = await("листинг") { ready(it) && names(it).isNotEmpty() }
+        assertEquals(listOf("Docs", "Music", "A.txt", "b.txt"), names(ui))
+        assertEquals(1, ui.activePane.hidden)
+    }
+
+    @Test
+    fun `back forward and up follow history`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        act(WsAction.DoubleTap(vm.state.value.activePane.id, item("Docs")))
+        await("Docs") { (it.activePane.location as? Location.Folder)?.path == p("Docs") && ready(it) }
+        act(WsAction.Back)
+        await("назад") { (it.activePane.location as? Location.Folder)?.path == root.path && it.activePane.canForward }
+        act(WsAction.Forward)
+        await("вперёд") { (it.activePane.location as? Location.Folder)?.path == p("Docs") }
+        act(WsAction.Up)
+        val ui = await("вверх") { (it.activePane.location as? Location.Folder)?.path == root.path }
+        assertFalse("выше тома не поднимаемся", ui.activePane.canUp)
+    }
+
+    @Test
+    fun `copy paste and undo`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        act(WsAction.Copy(listOf(p("A.txt"))))
+        await("в буфере") { it.clipboard != null }
+        act(WsAction.Open(Location.Folder(p("Music"))))
+        await("Music") { (it.activePane.location as? Location.Folder)?.path == p("Music") && ready(it) }
+        act(WsAction.Paste)
+        await("вставлено") { names(it) == listOf("A.txt") && it.undoLabel != null }
+        assertEquals("a", File(root, "Music/A.txt").readText())
+        assertTrue("копия не очищает буфер", vm.state.value.clipboard != null)
+
+        act(WsAction.Undo)
+        await("отменено") { ready(it) && names(it).isEmpty() && it.undoLabel == null }
+        assertFalse(File(root, "Music/A.txt").exists())
+        assertTrue("оригинал на месте", File(root, "A.txt").exists())
+    }
+
+    @Test
+    fun `cut paste moves and clears the clipboard`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        act(WsAction.Cut(listOf(p("b.txt"))))
+        act(WsAction.Open(Location.Folder(p("Docs"))))
+        await("Docs") { (it.activePane.location as? Location.Folder)?.path == p("Docs") && ready(it) }
+        act(WsAction.Paste)
+        await("перемещено") { "b.txt" in names(it) && it.clipboard == null }
+        assertFalse(File(root, "b.txt").exists())
+        act(WsAction.Undo)
+        await("вернулось") { ready(it) && "b.txt" !in names(it) }
+        assertTrue(File(root, "b.txt").exists())
+    }
+
+    @Test
+    fun `trash shows the item in the trash and undo restores it`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        act(WsAction.Trash(listOf(p("A.txt"))))
+        await("удалено") { ready(it) && "A.txt" !in names(it) && it.undoLabel != null }
+        act(WsAction.Open(Location.Trash))
+        val trash = await("корзина") { it.activePane.location == Location.Trash && ready(it) && names(it).isNotEmpty() }
+        assertEquals(p("A.txt"), trash.activePane.items!!.single().trash!!.originalPath)
+        act(WsAction.Undo)
+        await("восстановлено") { it.activePane.location == Location.Trash && ready(it) && names(it).isEmpty() }
+        assertEquals("a", File(root, "A.txt").readText())
+    }
+
+    @Test
+    fun `search opens results and closing returns to the folder`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        act(WsAction.OpenSearch)
+        act(WsAction.UpdateSearch(SearchQuery("report"), SearchScope.HERE))
+        val found = await("найдено") { it.activePane.location is Location.Search && ready(it) && names(it).isNotEmpty() }
+        assertEquals(listOf("report.txt"), names(found))
+        act(WsAction.CloseSearch)
+        await("назад к папке") { (it.activePane.location as? Location.Folder)?.path == root.path && it.search == null }
+    }
+
+    @Test
+    fun `split view copies to the other pane`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        act(WsAction.ToggleSplit)
+        val split = await("две панели") { it.split }
+        val second = split.activeTab.panes.last()
+        act(WsAction.FocusPane(second))
+        act(WsAction.Open(Location.Folder(p("Music"))))
+        await("вторая в Music") { it.activeTab.activePane == second && (it.activePane.location as? Location.Folder)?.path == p("Music") && ready(it) }
+        val first = split.activeTab.panes.first()
+        act(WsAction.FocusPane(first))
+        act(WsAction.Tap(first, vm.state.value.panes.getValue(first).items!!.first { it.name == "A.txt" }))
+        act(WsAction.ToOtherPane(move = false))
+        await("скопировано во вторую") { ui -> ui.panes[second]?.items.orEmpty().any { it.name == "A.txt" } }
+        assertTrue(File(root, "Music/A.txt").exists())
+    }
+
+    @Test
+    fun `rename selects the new name and can be undone`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        act(WsAction.Rename(p("b.txt"), "c.txt"))
+        val renamed = await("переименовано") { "c.txt" in names(it) && p("c.txt") in it.activePane.selected }
+        assertEquals(setOf(p("c.txt")), renamed.activePane.selected)
+        act(WsAction.Undo)
+        await("имя вернулось") { "b.txt" in names(it) && "c.txt" !in names(it) }
+    }
+
+    @Test
+    fun `archives open as folders`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        runBlocking {
+            env.archives.compress(listOf(p("Docs")), p("docs.zip"), ArchiveFormat.ZIP, CompressionLevel.NORMAL, null, app.glassfm.core.fs.SilentControl())
+        }
+        act(WsAction.Refresh)
+        await("архив в списке") { "docs.zip" in names(it) }
+        act(WsAction.DoubleTap(vm.state.value.activePane.id, item("docs.zip")))
+        val inside = await("внутри архива") { it.activePane.location is Location.Archive && ready(it) && names(it).isNotEmpty() }
+        assertEquals(listOf("Docs"), names(inside))
+        act(WsAction.DoubleTap(inside.activePane.id, item("Docs")))
+        await("папка архива") { names(it) == listOf("report.txt") }
+        act(WsAction.Up)
+        await("корень архива") { names(it) == listOf("Docs") }
+    }
+
+    @Test
+    fun `new folder appears selected`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        act(WsAction.Create(folder = true, name = "Новая папка"))
+        val ui = await("создана") { "Новая папка" in names(it) && p("Новая папка") in it.activePane.selected }
+        assertTrue(File(root, "Новая папка").isDirectory)
+        assertEquals("Отменить создание папки", ui.undoLabel)
+    }
+
+    // ------------------------------------------------------------------ поиск в сети
+
+    private val nas = app.glassfm.core.model.FoundServer(
+        "192.168.1.20", "DiskStation",
+        listOf(app.glassfm.core.model.FoundService(app.glassfm.core.model.Protocol.SMB, 445)),
+    )
+    private val termux = app.glassfm.core.model.FoundServer(
+        "192.168.1.37", null,
+        listOf(app.glassfm.core.model.FoundService(app.glassfm.core.model.Protocol.SFTP, 8022, "OpenSSH 10.5")), isSelf = true,
+    )
+
+    private fun discover(ui: WorkspaceUi) = (ui.dialog as? WsDialog.Discover)?.ui
+
+    @Test
+    fun `found servers are listed and connecting prefills the dialog`() {
+        val more = nas.copy(services = nas.services + app.glassfm.core.model.FoundService(app.glassfm.core.model.Protocol.SFTP, 22))
+        env.lan = Discovery(
+            "Wi-Fi · 192.168.1.0/24",
+            kotlinx.coroutines.flow.flowOf(
+                app.glassfm.core.model.DiscoveryEvent.Found(nas),
+                app.glassfm.core.model.DiscoveryEvent.Progress(0.5f),
+                app.glassfm.core.model.DiscoveryEvent.Found(termux),
+                app.glassfm.core.model.DiscoveryEvent.Found(more),
+            ),
+        )
+        act(WsAction.DiscoverServers)
+        val done = discover(await("поиск закончен") { discover(it)?.scanning == false })!!
+        assertEquals("тот же адрес дополнен, а не повторён; порядок — как нашлись", listOf(more, termux), done.found)
+        assertEquals("Wi-Fi · 192.168.1.0/24", done.network)
+        assertEquals(1f, done.progress)
+
+        act(WsAction.ConnectFound(termux, termux.services.single()))
+        val edit = await("диалог подключения") { it.dialog is WsDialog.ServerEdit }.dialog as WsDialog.ServerEdit
+        assertEquals(null, edit.server)
+        val draft = edit.draft!!
+        assertEquals(app.glassfm.core.model.Protocol.SFTP, draft.protocol)
+        assertEquals("192.168.1.37", draft.host)
+        assertEquals(8022, draft.port)
+        assertEquals("Этот телефон", draft.label)
+    }
+
+    @Test
+    fun `without a local network the user is asked to join wifi`() {
+        env.lan = null
+        act(WsAction.DiscoverServers)
+        val ui = discover(await("сообщение") { discover(it)?.error != null })!!
+        assertFalse(ui.scanning)
+        assertTrue(ui.error!!.contains("Wi-Fi"))
+    }
+
+    @Test
+    fun `discovery waits for the local network permission`() {
+        env.localNetworkAllowed.value = false
+        env.lan = Discovery("Wi-Fi · 10.0.0.0/24", kotlinx.coroutines.flow.flowOf(app.glassfm.core.model.DiscoveryEvent.Found(nas)))
+        val event = kotlinx.coroutines.CompletableDeferred<WsEvent>()
+        val listener = appScope.launch { event.complete(vm.events.first { it is WsEvent.RequestLocalNetwork }) }
+        act(WsAction.DiscoverServers)
+        await("ждёт разрешения") { discover(it)?.needsPermission == true }
+        runBlocking { withTimeout(5000) { event.await() } }
+        listener.cancel()
+        env.localNetworkAllowed.value = true
+        val ui = discover(await("нашёл после разрешения") { discover(it)?.found?.isNotEmpty() == true })!!
+        assertEquals(listOf(nas), ui.found)
+        assertFalse(ui.needsPermission)
+    }
+
+    @Test
+    fun `smb shares are loaded into the dialog`() {
+        val draft = nas.services.single().draft(nas).copy(user = "ivan", password = "pw")
+        var asked: app.glassfm.core.model.RemoteServer? = null
+        env.shares = { s ->
+            asked = s
+            listOf(app.glassfm.core.model.SmbShare("Public"), app.glassfm.core.model.SmbShare("Фото"))
+        }
+        act(WsAction.ConnectFound(nas, nas.services.single()))
+        act(WsAction.LoadShares(draft))
+        val shares = (await("папки") { (it.dialog as? WsDialog.ServerEdit)?.shares is SharesUi.Loaded }.dialog as WsDialog.ServerEdit).shares as SharesUi.Loaded
+        assertEquals(listOf("Public", "Фото"), shares.shares.map { it.name })
+        assertEquals("с именем и паролем из диалога", "ivan", asked!!.user)
+
+        env.shares = { throw java.io.IOException("Сервер не показывает список общих папок этому пользователю") }
+        act(WsAction.LoadShares(draft))
+        val failed = (await("ошибка") { (it.dialog as? WsDialog.ServerEdit)?.shares is SharesUi.Failed }.dialog as WsDialog.ServerEdit).shares as SharesUi.Failed
+        assertTrue(failed.message.contains("не показывает"))
+    }
+}

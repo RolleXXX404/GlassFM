@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Значок ярлыка папки: папка Glass FM (янтарная стенка, лист, стеклянная передняя) на тёмном круге. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M24,0a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="12" android:centerY="10" android:gradientRadius="44"
+                android:startColor="#FF1A4A52" android:endColor="#FF071820" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M10.5,16a2.5,2.5 0,0 1,2.5 -2.5h5.2c1.5,0 1.9,2.8 3.5,2.8H35a2.5,2.5 0,0 1,2.5 2.5V32.5a2.5,2.5 0,0 1,-2.5 2.5H13a2.5,2.5 0,0 1,-2.5 -2.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="13.5" android:endX="0" android:endY="35"
+                android:startColor="#FFFFC453" android:endColor="#FFDD820A" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M15,19.5a1.2,1.2 0,0 1,1.2 -1.2h15.6a1.2,1.2 0,0 1,1.2 1.2v9h-18z" />
+    <path android:pathData="M10,25a2,2 0,0 1,2 -2h24a2,2 0,0 1,2 2V32.5a2.5,2.5 0,0 1,-2.5 2.5H12.5a2.5,2.5 0,0 1,-2.5 -2.5Z"
+        android:strokeColor="#E6FFFFFF" android:strokeWidth="1">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="23" android:endX="0" android:endY="35"
+                android:startColor="#B3FFE7B8" android:endColor="#66FFB454" />
+        </aapt:attr>
+    </path>
+</vector>

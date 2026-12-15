@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Тёмная тема системы: окно до первого кадра Compose — цвета тёмного фона (GlassPalette.Dark.ink). -->
+    <color name="glass_ink">#FF071820</color>
+</resources>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Окно до первого кадра Compose — цвета фона темы (GlassPalette.Light.ink; ночью — values-night). -->
+    <color name="glass_ink">#FFEEF3F8</color>
+</resources>

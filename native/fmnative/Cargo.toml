@@ -1,0 +1,20 @@
+[package]
+name = "fmnative"
+version = "0.2.0"
+edition = "2021"
+build = "build.rs"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21"
+# RAR 4/5: официальный UnRAR (исходник RARLAB, распаковка разрешена его лицензией).
+unrar-ng-sys = "0.7.7"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

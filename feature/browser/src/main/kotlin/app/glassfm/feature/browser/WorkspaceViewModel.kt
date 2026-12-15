@@ -1,0 +1,1135 @@
+package app.glassfm.feature.browser
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.glassfm.core.archive.ArchiveFormat
+import app.glassfm.core.fs.OpControl
+import app.glassfm.core.fs.OpKind
+import app.glassfm.core.fs.OpSummary
+import app.glassfm.core.fs.Transfer
+import app.glassfm.core.fs.humanMessage
+import app.glassfm.core.model.ArchivePaths
+import app.glassfm.core.model.DiscoveryEvent
+import app.glassfm.core.model.FileItem
+import app.glassfm.core.model.FileTypes
+import app.glassfm.core.model.FoundServer
+import app.glassfm.core.model.Location
+import app.glassfm.core.model.Names
+import app.glassfm.core.model.Paths
+import app.glassfm.core.model.RemoteServer
+import app.glassfm.core.model.SavedTabs
+import app.glassfm.core.model.SearchQuery
+import app.glassfm.core.model.ViewKind
+import app.glassfm.core.model.ViewMode
+import app.glassfm.core.model.folderPath
+import app.glassfm.core.model.objectsLabel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
+
+/** С чем открыт обозреватель: место из ярлыка/интента, выбор файла для другого приложения, входящие файлы. */
+data class WorkspaceStart(
+    val location: Location? = null,
+    val pick: PickRequest? = null,
+    val incoming: IncomingShare? = null,
+) {
+    /** Выбор файла для другого приложения и приём файлов не трогают сохранённые вкладки. */
+    val persistTabs: Boolean get() = pick == null && incoming == null
+}
+
+/**
+ * Рабочая область: вкладки, в каждой — одна или две панели (разделённое окно Dolphin),
+ * буфер обмена, операции, отмена, диалоги. Экран получает одно состояние [state]
+ * и шлёт действия в [onAction]; всё Android-специфичное уходит событиями [events].
+ */
+class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = WorkspaceStart()) : ViewModel() {
+    private val ids = AtomicLong(1)
+    private val controllers = HashMap<Long, PaneController>()
+    private val collectors = HashMap<Long, Job>()
+    private val paneStates = MutableStateFlow<Map<Long, PaneUi>>(emptyMap())
+    private val tabs = MutableStateFlow<List<TabUi>>(emptyList())
+    private val activeTab = MutableStateFlow(0L)
+    private val clipboard = MutableStateFlow<Clipboard?>(null)
+    private val dialog = MutableStateFlow<WsDialog?>(null)
+    private val search = MutableStateFlow<SearchUi?>(null)
+    private val pathEdit = MutableStateFlow<String?>(null)
+    private val undoStack = MutableStateFlow<List<UndoAction>>(emptyList())
+    private val pick = MutableStateFlow(start.pick)
+    private val incoming = MutableStateFlow(start.incoming)
+
+    private val _events = Channel<WsEvent>(Channel.BUFFERED)
+    val events: Flow<WsEvent> = _events.receiveAsFlow()
+
+    private var searchJob: Job? = null
+    private var propertiesJob: Job? = null
+    private var checksumJob: Job? = null
+
+    private val operations = env.queue.snapshots.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val roots: StateFlow<Map<String, String>> = env.places
+        .combine(env.settings) { places, _ -> rootsOf(places) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, rootsOf(env.places.value))
+
+    // Объявлено до init: панели создаются уже там.
+    private val paneEnv = object : PaneEnv {
+        override suspend fun list(location: Location): Listing = withContext(Dispatchers.IO) {
+            when (location) {
+                is Location.Folder -> Listing(env.resolver.vfsFor(location.path).list(location.path))
+                is Location.Search -> {
+                    val found = env.analyzer.search(location.root, location.query, SEARCH_LIMIT)
+                    Listing(found, truncated = found.size >= SEARCH_LIMIT)
+                }
+                Location.Recent -> Listing(env.media.recent())
+                is Location.Category -> Listing(env.media.category(location.category))
+                Location.Trash -> Listing(env.trash.list())
+                is Location.Archive -> Listing(env.archives.list(location.archivePath, location.inner))
+            }
+        }
+
+        override fun parentOf(location: Location): Location? = when (location) {
+            is Location.Folder -> if (location.path in roots.value || location.path.trimEnd('/') in roots.value) null else Paths.parent(location.path)?.let { Location.Folder(it) }
+            is Location.Archive ->
+                if (location.inner.isEmpty()) Paths.parent(location.archivePath)?.let { Location.Folder(it) }
+                else Location.Archive(location.archivePath, location.inner.substringBeforeLast('/', ""))
+            else -> null
+        }
+
+        override fun changes(location: Location): Flow<Unit>? =
+            (location as? Location.Folder)?.path?.takeUnless { Paths.isRemote(it) }?.let { env.watcher.changes(it) }
+
+        override fun space(location: Location): Pair<Long, Long>? = location.folderPath?.takeUnless { Paths.isRemote(it) }?.let { env.space(it) }
+
+        override fun errorKind(location: Location, error: Throwable): ErrorKind =
+            if (location is Location.Folder && env.needsShizuku(location.path)) ErrorKind.NEEDS_SHIZUKU else ErrorKind.GENERIC
+    }
+
+    private data class Layout(val tabs: List<TabUi>, val active: Long, val panes: Map<Long, PaneUi>)
+    private data class Extras(val clipboard: Clipboard?, val dialog: WsDialog?, val search: SearchUi?, val pathEdit: String?, val undo: List<UndoAction>)
+    private data class Modes(val pick: PickRequest?, val incoming: IncomingShare?)
+
+    val state: StateFlow<WorkspaceUi>
+
+    init {
+        val saved = if (start.location == null && start.persistTabs && env.settings.value.restoreTabs) env.savedTabs() else null
+        if (saved != null && saved.paths.isNotEmpty()) {
+            val restored = saved.paths.map { newTab(Location.Folder(it)) }
+            tabs.value = restored
+            activeTab.value = restored.getOrElse(saved.active) { restored.first() }.id
+        } else {
+            val tab = newTab(start.location ?: Location.Folder(env.homePath))
+            tabs.value = listOf(tab)
+            activeTab.value = tab.id
+        }
+
+        val layout = combine(tabs, activeTab, paneStates) { t, a, p -> Layout(t, a, p) }
+        val extras = combine(clipboard, dialog, search, pathEdit, undoStack) { c, d, s, e, u -> Extras(c, d, s, e, u) }
+        val modes = combine(pick, incoming) { p, i -> Modes(p, i) }
+        state = combine(layout, extras, env.settings, env.places, operations) { l, x, settings, places, ops ->
+            WorkspaceUi(
+                tabs = l.tabs,
+                activeTabId = l.active,
+                panes = l.panes,
+                clipboard = x.clipboard,
+                settings = settings,
+                places = places,
+                operations = ops,
+                dialog = x.dialog,
+                search = x.search,
+                pathEdit = x.pathEdit,
+                undoLabel = x.undo.lastOrNull()?.label,
+            )
+        }.combine(roots) { ui, r -> ui.copy(roots = r) }
+            .combine(modes) { ui, m -> ui.copy(pick = m.pick, incoming = m.incoming) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, initialUi())
+
+        // Вид меняется — панели пересобирают списки.
+        viewModelScope.launch {
+            var last = env.settings.value.view
+            env.settings.collect { s ->
+                if (s.view != last) {
+                    last = s.view
+                    controllers.values.forEach { it.rearrange() }
+                }
+            }
+        }
+        // Вкладки запоминаются (Dolphin: «Открывать папки с прошлого раза»).
+        @OptIn(FlowPreview::class)
+        if (start.persistTabs) viewModelScope.launch {
+            combine(tabs, activeTab, paneStates) { t, a, p -> Triple(t, a, p) }.debounce(800).collect { (t, a, p) ->
+                val paths = t.map { tab -> (p[tab.activePane]?.location as? Location.Folder)?.path ?: env.homePath }
+                env.saveTabs(SavedTabs(paths, t.indexOfFirst { it.id == a }.coerceAtLeast(0)))
+            }
+        }
+        // Корзина сама забывает старое (как в Files by Google: 30 дней по умолчанию).
+        viewModelScope.launch(Dispatchers.IO) {
+            val expired = runCatching { env.trash.expired(env.settings.value.trashRetentionDays) }.getOrDefault(emptyList())
+            if (expired.isNotEmpty()) {
+                runCatching { env.ops.purge(expired.map { it.path }, app.glassfm.core.fs.SilentControl()) }
+                env.refreshPlaces()
+            }
+        }
+    }
+
+    private fun initialUi(): WorkspaceUi = WorkspaceUi(
+        tabs = tabs.value,
+        activeTabId = activeTab.value,
+        panes = paneStates.value,
+        settings = env.settings.value,
+        places = env.places.value,
+        roots = roots.value,
+        pick = pick.value,
+        incoming = incoming.value,
+    )
+
+    private fun rootsOf(places: PlacesUi): Map<String, String> = buildMap {
+        places.volumes.forEach { put(it.path, it.label.ifEmpty { Paths.name(it.path) }) }
+        if (env.homePath !in this) put(env.homePath, "Память устройства")
+        places.servers.forEach {
+            put(it.rootUrl, it.title)
+            put(it.rootUrl.trimEnd('/'), it.title)
+        }
+    }
+
+    // ------------------------------------------------------------------ панели и вкладки
+
+    private fun newPane(location: Location): Long {
+        val id = ids.getAndIncrement()
+        val controller = PaneController(id, location, viewModelScope, paneEnv) { env.settings.value.view }
+        controllers[id] = controller
+        collectors[id] = viewModelScope.launch { controller.state.collect { s -> paneStates.update { it + (id to s) } } }
+        paneStates.update { it + (id to controller.state.value) }
+        return id
+    }
+
+    private fun disposePane(id: Long) {
+        controllers.remove(id)?.dispose()
+        collectors.remove(id)?.cancel()
+        paneStates.update { it - id }
+    }
+
+    private fun newTab(location: Location): TabUi {
+        val pane = newPane(location)
+        return TabUi(ids.getAndIncrement(), listOf(pane), pane)
+    }
+
+    private val tab: TabUi get() = tabs.value.first { it.id == activeTab.value }
+    private val pane: PaneController get() = controllers.getValue(tab.activePane)
+    private val otherPane: PaneController? get() = tab.panes.firstOrNull { it != tab.activePane }?.let { controllers[it] }
+    private val paneUi: PaneUi get() = pane.state.value
+
+    private fun selection(paths: List<String>?): List<String> = paths ?: paneUi.items.orEmpty().filter { it.path in paneUi.selected }.map { it.path }
+
+    private fun currentFolder(): String? = (pane.location as? Location.Folder)?.path
+
+    private fun snack(text: String, undo: Boolean = false, details: Boolean = false) {
+        _events.trySend(WsEvent.Snack(text, undo, details))
+    }
+
+    private fun emit(e: WsEvent) {
+        _events.trySend(e)
+    }
+
+    // ------------------------------------------------------------------ действия
+
+    /** Системная кнопка «назад»: true — обработана внутри. */
+    fun handleBack(): Boolean {
+        val ui = paneUi
+        when {
+            dialog.value != null -> closeDialog()
+            pathEdit.value != null -> pathEdit.value = null
+            search.value != null -> closeSearch()
+            ui.filter != null -> pane.setFilter(null)
+            ui.selected.isNotEmpty() -> pane.clearSelection()
+            pane.back() -> Unit
+            pane.up() -> Unit
+            tabs.value.size > 1 -> closeTab(tab.id)
+            else -> return false
+        }
+        return true
+    }
+
+    fun onAction(a: WsAction) {
+        when (a) {
+            is WsAction.Open -> if (a.newTab) addTab(a.location) else { closeSearchUi(); pane.open(a.location) }
+            is WsAction.OpenItem -> controllers[a.paneId]?.let { openItem(it, a.item) }
+            WsAction.Back -> if (!pane.back()) pane.up()
+            WsAction.Forward -> pane.forward()
+            WsAction.Up -> pane.up()
+            WsAction.Refresh -> { pane.refresh(); env.refreshPlaces() }
+            is WsAction.FocusPane -> focusPane(a.paneId)
+            is WsAction.EditPath -> pathEdit.value = a.text
+            WsAction.SubmitPath -> submitPath()
+
+            is WsAction.Tap -> tap(a.paneId, a.item)
+            is WsAction.DoubleTap -> doubleTap(a.paneId, a.item)
+            is WsAction.LongPress -> { focusPane(a.paneId); controllers[a.paneId]?.startSelection(a.item) }
+            is WsAction.SecondaryClick -> {
+                focusPane(a.paneId)
+                val c = controllers[a.paneId] ?: return
+                if (a.item.path !in c.state.value.selected) c.select(a.item)
+                dialog.value = WsDialog.ItemMenu(c.state.value.selectedItems.ifEmpty { listOf(a.item) })
+            }
+            WsAction.SelectAll -> pane.selectAll()
+            WsAction.InvertSelection -> pane.invert()
+            WsAction.SelectRange -> pane.selectRange()
+            WsAction.ClearSelection -> pane.clearSelection()
+
+            is WsAction.NewTab -> addTab(a.location ?: pane.location)
+            is WsAction.CloseTab -> closeTab(a.tabId)
+            is WsAction.SelectTab -> selectTab(a.tabId)
+            WsAction.ToggleSplit -> toggleSplit()
+            WsAction.SwapPanes -> tabs.update { list -> list.map { if (it.id == tab.id) it.copy(panes = it.panes.reversed()) else it } }
+
+            is WsAction.SetViewMode -> env.updateSettings { it.copy(view = it.view.copy(mode = a.mode)) }
+            is WsAction.SetSort -> env.updateSettings { it.copy(view = it.view.copy(sort = a.sort)) }
+            WsAction.ToggleHidden -> env.updateSettings { it.copy(view = it.view.copy(showHidden = !it.view.showHidden)) }
+            WsAction.ToggleThumbnails -> env.updateSettings { it.copy(view = it.view.copy(thumbnails = !it.view.thumbnails)) }
+            is WsAction.SetTheme -> env.updateSettings { it.copy(theme = a.mode) }
+            is WsAction.SetFilter -> pane.setFilter(a.text)
+
+            WsAction.OpenSearch -> openSearch()
+            WsAction.CloseSearch -> closeSearch()
+            is WsAction.UpdateSearch -> updateSearch(a.query, a.scope)
+            WsAction.ToggleSearchFilters -> search.update { it?.copy(showFilters = !it.showFilters) }
+
+            is WsAction.Copy -> toClipboard(selection(a.paths), cut = false)
+            is WsAction.Cut -> toClipboard(selection(a.paths), cut = true)
+            WsAction.Paste -> paste()
+            WsAction.ClearClipboard -> clipboard.value = null
+            is WsAction.ToOtherPane -> toOtherPane(a.move)
+            is WsAction.Trash -> trash(selection(a.paths))
+            is WsAction.Delete -> delete(selection(a.paths), a.confirmed)
+            is WsAction.Restore -> restore(selection(a.paths))
+            is WsAction.EmptyTrash -> emptyTrash(a.confirmed)
+            is WsAction.Rename -> rename(a.path, a.newName)
+            is WsAction.RenameMany -> renameMany(a.pairs)
+            is WsAction.Create -> create(a.folder, a.name)
+            is WsAction.Duplicate -> duplicate(selection(a.paths))
+            is WsAction.Compress -> compress(a)
+            is WsAction.Extract -> extract(a)
+            is WsAction.ArchivePassword -> {
+                closeDialog()
+                if (a.password != null) {
+                    env.archives.rememberPassword(a.archive, a.password)
+                    if (a.openAfter != null) openArchiveEntry(a.archive, a.openAfter) else pane.refresh()
+                }
+            }
+            WsAction.Undo -> undo()
+
+            is WsAction.AnswerPrompt -> env.queue.answer(a.opId, a.answer)
+            is WsAction.CancelOp -> env.queue.cancel(a.opId)
+            is WsAction.PauseOp -> env.queue.pause(a.opId)
+            is WsAction.ResumeOp -> env.queue.resume(a.opId)
+            is WsAction.DismissOp -> env.queue.dismiss(a.opId)
+
+            is WsAction.ShowDialog -> dialog.value = a.dialog
+            WsAction.DismissDialog -> closeDialog()
+            is WsAction.ShowProperties -> showProperties(selection(a.paths).ifEmpty { listOfNotNull(currentFolder()) })
+            WsAction.ComputeChecksums -> computeChecksums()
+            is WsAction.AskRename -> askRename(selection(a.paths))
+            is WsAction.AskCompress -> askCompress(selection(a.paths))
+            is WsAction.AskExtract -> askExtract(a.archive ?: selection(null).singleOrNull())
+            is WsAction.AskNew -> askNew(a.folder)
+
+            is WsAction.Share -> share(selection(a.paths))
+            is WsAction.OpenWith -> { closeDialog(); emit(WsEvent.OpenFile(a.path, a.mime, chooser = true)) }
+            is WsAction.CopyPath -> {
+                val paths = selection(a.paths).ifEmpty { listOfNotNull(pane.location.folderPath) }
+                if (paths.isNotEmpty()) {
+                    emit(WsEvent.CopyText(paths.joinToString("\n")))
+                    snack(if (paths.size == 1) "Путь скопирован" else "Пути скопированы: ${paths.size}")
+                }
+            }
+            is WsAction.ShowInFolder -> showInFolder(a.path)
+            is WsAction.PinShortcut -> emit(WsEvent.PinShortcut(a.path, Paths.name(a.path)))
+            is WsAction.ToggleBookmark -> toggleBookmark(a.path)
+            is WsAction.RemoveBookmark -> env.updateSettings { s -> s.copy(bookmarks = s.bookmarks.filterNot { it.path == a.path }) }
+            is WsAction.Analyze -> (a.path ?: pane.location.folderPath)?.let {
+                if (Paths.isRemote(it)) snack("Анализ места — только для памяти устройства и карт") else emit(WsEvent.OpenAnalytics(it))
+            }
+            is WsAction.Edit -> emit(WsEvent.OpenEditor(a.path))
+            WsAction.OpenSettings -> emit(WsEvent.OpenSettings)
+            WsAction.RequestShizuku -> emit(WsEvent.RequestShizuku)
+            is WsAction.Pick -> {
+                val paths = (a.paths ?: selection(null)).filter { p ->
+                    paneUi.items.orEmpty().any { it.path == p && !it.isDirectory }
+                }
+                if (paths.isNotEmpty()) emit(WsEvent.Picked(paths))
+            }
+            WsAction.CancelPick -> { pick.value = null; emit(WsEvent.PickCancelled) }
+            WsAction.SaveIncoming -> {
+                val dest = currentFolder()
+                if (dest == null) snack("Откройте папку, куда сохранить") else {
+                    incoming.value = null
+                    emit(WsEvent.SaveIncoming(dest))
+                }
+            }
+            WsAction.CancelIncoming -> { incoming.value = null; emit(WsEvent.IncomingCancelled) }
+
+            WsAction.AddServer -> dialog.value = WsDialog.ServerEdit(null)
+            is WsAction.EditServer -> env.places.value.servers.firstOrNull { it.id == a.id }?.let { dialog.value = WsDialog.ServerEdit(it) }
+            is WsAction.SaveServer -> {
+                closeDialog()
+                env.saveServer(a.server)
+                if (a.connect) openServer(a.server, newTab = false)
+            }
+            is WsAction.OpenServer -> openServer(a.server, a.newTab)
+            is WsAction.DeleteServer -> {
+                closeDialog()
+                env.deleteServer(a.id)
+                snack("Сервер удалён")
+            }
+            WsAction.DiscoverServers -> startDiscovery()
+            is WsAction.ConnectFound -> {
+                discoverJob?.cancel()
+                dialog.value = WsDialog.ServerEdit(null, draft = a.service.draft(a.server))
+            }
+            is WsAction.LoadShares -> loadShares(a.draft)
+            is WsAction.QuickLook -> {
+                closeDialog()
+                quickLook(selection(a.paths))
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ поиск в сети
+
+    private var discoverJob: Job? = null
+    private var sharesJob: Job? = null
+
+    private fun updateDiscover(change: (DiscoverUi) -> DiscoverUi) =
+        dialog.update { d -> if (d is WsDialog.Discover) d.copy(ui = change(d.ui)) else d }
+
+    private fun startDiscovery() {
+        discoverJob?.cancel()
+        if (!env.localNetworkAllowed.value) {
+            // Android 17+: без разрешения поиск не увидит ни одного устройства — сначала спросить.
+            dialog.value = WsDialog.Discover(DiscoverUi(scanning = false, needsPermission = true))
+            emit(WsEvent.RequestLocalNetwork)
+            discoverJob = viewModelScope.launch {
+                env.localNetworkAllowed.first { it }
+                if ((dialog.value as? WsDialog.Discover)?.ui?.needsPermission == true) startDiscovery()
+            }
+            return
+        }
+        val discovery = env.discover()
+        if (discovery == null) {
+            dialog.value = WsDialog.Discover(DiscoverUi(scanning = false, error = "Телефон не в локальной сети — подключитесь к Wi-Fi, где ваш компьютер или NAS"))
+            return
+        }
+        dialog.value = WsDialog.Discover(DiscoverUi(network = discovery.network))
+        discoverJob = viewModelScope.launch {
+            val found = LinkedHashMap<String, FoundServer>()
+            try {
+                discovery.events.collect { e ->
+                    when (e) {
+                        is DiscoveryEvent.Found -> {
+                            found[e.server.address] = e.server
+                            val list = found.values.toList()
+                            updateDiscover { it.copy(found = list) }
+                        }
+                        is DiscoveryEvent.Progress -> updateDiscover { it.copy(progress = e.fraction) }
+                    }
+                }
+                updateDiscover { it.copy(scanning = false, progress = 1f) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                updateDiscover { it.copy(scanning = false, error = e.message ?: "Поиск не удался") }
+            }
+        }
+    }
+
+    private fun loadShares(draft: RemoteServer) {
+        sharesJob?.cancel()
+        if (isLanHost(draft.host) && !env.localNetworkAllowed.value) emit(WsEvent.RequestLocalNetwork)
+        dialog.update { d -> if (d is WsDialog.ServerEdit) d.copy(shares = SharesUi.Loading) else d }
+        sharesJob = viewModelScope.launch {
+            val shares = try {
+                SharesUi.Loaded(withContext(Dispatchers.IO) { env.smbShares(draft) })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SharesUi.Failed(e.message ?: "Список общих папок не получен")
+            }
+            dialog.update { d -> if (d is WsDialog.ServerEdit) d.copy(shares = shares) else d }
+        }
+    }
+
+    /**
+     * Адрес в локальной сети: частный IPv4, имя без точки или .local/.lan/.home. Для них на
+     * Android 17+ нужно разрешение; для серверов в интернете (Яндекс.Диск) — нет.
+     */
+    private fun isLanHost(host: String): Boolean {
+        val h = host.lowercase().trim()
+        val ip = h.split('.').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 4 && h.count { c -> c == '.' } == 3 }
+        if (ip != null) {
+            return ip[0] == 10 || (ip[0] == 172 && ip[1] in 16..31) || (ip[0] == 192 && ip[1] == 168) || (ip[0] == 169 && ip[1] == 254)
+        }
+        return '.' !in h || LAN_SUFFIXES.any { h.endsWith(it) }
+    }
+
+    private fun focusPane(id: Long) {
+        if (id !in tab.panes || id == tab.activePane) return
+        tabs.update { list -> list.map { if (it.id == tab.id) it.copy(activePane = id) else it } }
+        if (search.value != null && search.value?.paneId != id) closeSearchUi()
+    }
+
+    private fun addTab(location: Location) {
+        closeSearchUi()
+        val t = newTab(location)
+        tabs.update { it + t }
+        activeTab.value = t.id
+    }
+
+    private fun closeTab(id: Long) {
+        val list = tabs.value
+        if (list.size <= 1) return
+        val index = list.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return
+        val rest = list.filterIndexed { i, _ -> i != index }
+        // Порядок важен: сначала активная вкладка и список, потом панели — экран не должен
+        // увидеть вкладку, которой уже нет, или панель, которую уже убрали.
+        if (activeTab.value == id) activeTab.value = rest[(index - 1).coerceAtLeast(0)].id
+        tabs.value = rest
+        list[index].panes.forEach(::disposePane)
+        closeSearchUi()
+    }
+
+    private fun selectTab(id: Long) {
+        if (id == activeTab.value) return
+        closeSearchUi()
+        activeTab.value = id
+        tab.panes.mapNotNull { controllers[it] }.filter { it.stale }.forEach { it.refresh() }
+    }
+
+    private fun toggleSplit() {
+        val t = tab
+        if (t.panes.size > 1) {
+            val keep = t.activePane
+            tabs.update { list -> list.map { if (it.id == t.id) it.copy(panes = listOf(keep), activePane = keep) else it } }
+            t.panes.filter { it != keep }.forEach(::disposePane)
+        } else {
+            val second = newPane(pane.location)
+            tabs.update { list -> list.map { if (it.id == t.id) it.copy(panes = it.panes + second) else it } }
+        }
+    }
+
+    private fun tap(paneId: Long, item: FileItem) {
+        focusPane(paneId)
+        val c = controllers[paneId] ?: return
+        val s = c.state.value
+        val picking = pick.value
+        when {
+            s.selectionMode -> c.toggle(item)
+            // Как в системном диалоге выбора: папка открывается, файл выбирается одним касанием.
+            picking != null && item.isDirectory -> openItem(c, item)
+            picking != null && !picking.multiple -> emit(WsEvent.Picked(listOf(item.path)))
+            env.settings.value.singleTapOpen -> openItem(c, item)
+            else -> c.select(item)
+        }
+    }
+
+    private fun doubleTap(paneId: Long, item: FileItem) {
+        focusPane(paneId)
+        val c = controllers[paneId] ?: return
+        if (c.state.value.selectionMode) c.toggle(item) else openItem(c, item)
+    }
+
+    private fun openItem(c: PaneController, item: FileItem) {
+        when (val loc = c.location) {
+            is Location.Archive -> {
+                val inner = ArchivePaths.split(item.path)?.second ?: return
+                if (item.isDirectory) c.open(Location.Archive(loc.archivePath, inner)) else openArchiveEntry(loc.archivePath, inner)
+            }
+            else -> if (item.isDirectory) {
+                closeSearchUi()
+                c.open(Location.Folder(item.path))
+            } else {
+                openFile(c, item)
+            }
+        }
+    }
+
+    private fun openFile(c: PaneController, item: FileItem) {
+        val p = pick.value
+        when {
+            p != null -> emit(WsEvent.Picked(listOf(item.path)))
+            item.trash != null -> emit(WsEvent.OpenFile(item.path))
+            item.extension == "apk" -> emit(WsEvent.InstallApk(item.path))
+            ArchiveFormat.detect(item.name) != null && item.category != app.glassfm.core.model.FileCategory.APPS -> {
+                closeSearchUi()
+                c.open(Location.Archive(item.path, ""))
+            }
+            env.settings.value.builtInEditor && FileTypes.isText(item.name) -> emit(WsEvent.OpenEditor(item.path))
+            env.settings.value.builtInViewer && FileTypes.viewKind(item.name) != null -> openViewer(c.state.value.items.orEmpty(), item.path)
+            else -> emit(WsEvent.OpenFile(item.path))
+        }
+    }
+
+    /**
+     * Просмотр с соседями по папке, в её порядке: фото и видео листаются вместе, музыка — своим
+     * списком (подряд, как плейлист), PDF — один.
+     */
+    private fun openViewer(siblings: List<FileItem>, start: String) {
+        val kind = FileTypes.viewKind(Paths.name(start)) ?: return
+        val group = when (kind) {
+            ViewKind.IMAGE, ViewKind.VIDEO -> setOf(ViewKind.IMAGE, ViewKind.VIDEO)
+            ViewKind.AUDIO -> setOf(ViewKind.AUDIO)
+            ViewKind.PDF -> emptySet()
+        }
+        val list = siblings.filter { !it.isDirectory && it.trash == null && FileTypes.viewKind(it.name) in group }.map { it.path }
+            .ifEmpty { listOf(start) }
+            .let { if (start in it) it else listOf(start) }
+        emit(WsEvent.OpenViewer(list, list.indexOf(start)))
+    }
+
+    /** Пробел или «Просмотр»: один файл — с соседями по папке; несколько — именно они. */
+    private fun quickLook(paths: List<String>) {
+        val items = paneUi.items.orEmpty()
+        val chosen = items.filter { it.path in paths && !it.isDirectory && FileTypes.viewKind(it.name) != null }
+        when {
+            chosen.isEmpty() -> snack("Это встроенный просмотр не покажет — откройте файл в другом приложении")
+            chosen.size == 1 -> openViewer(items, chosen.single().path)
+            else -> emit(WsEvent.OpenViewer(chosen.map { it.path }, 0))
+        }
+    }
+
+    private fun openArchiveEntry(archive: String, inner: String) {
+        viewModelScope.launch {
+            try {
+                val file = env.archives.extractForOpen(archive, inner)
+                // Записи архива листаются в просмотре так же, как файлы папки (пароль, если нужен, уже введён).
+                val entry = ArchivePaths.of(archive, inner)
+                if (env.settings.value.builtInViewer && FileTypes.viewKind(Paths.name(inner)) != null) {
+                    openViewer(paneUi.items.orEmpty(), entry)
+                } else {
+                    emit(WsEvent.OpenFile(file.path))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: app.glassfm.core.archive.PasswordRequiredException) {
+                // Заголовки открыты, данные зашифрованы: список виден, а файл — только с паролем.
+                dialog.value = WsDialog.ArchivePassword(archive, e.wrong, openAfter = inner)
+            } catch (e: Exception) {
+                snack(e.humanMessage())
+            }
+        }
+    }
+
+    private fun showInFolder(path: String) {
+        val parent = Paths.parent(path) ?: return
+        closeSearchUi()
+        pane.openAndSelect(Location.Folder(parent), path)
+    }
+
+    private fun submitPath() {
+        val text = pathEdit.value?.trim().orEmpty()
+        pathEdit.value = null
+        if (text.isEmpty()) return
+        val path = Paths.normalize(text, env.homePath, base = pane.location.folderPath ?: env.homePath)
+        viewModelScope.launch {
+            val item = withContext(Dispatchers.IO) { runCatching { env.resolver.vfsFor(path).stat(path) }.getOrNull() }
+            when {
+                item == null -> snack("Путь не найден: $path")
+                item.isDirectory -> pane.open(Location.Folder(path))
+                else -> showInFolder(path)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ поиск
+
+    private fun openSearch() {
+        val origin = pane.location.folderPath ?: (pane.location as? Location.Search)?.root ?: env.homePath
+        search.value = SearchUi(paneId = pane.id, query = (pane.location as? Location.Search)?.query ?: SearchQuery(""), origin = origin)
+    }
+
+    private fun updateSearch(query: SearchQuery, scope: SearchScope) {
+        val s = search.value ?: return
+        search.value = s.copy(query = query, scope = scope)
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(350)
+            val c = controllers[s.paneId] ?: return@launch
+            if (!query.isRunnable) {
+                if (c.location is Location.Search) c.back()
+                return@launch
+            }
+            val root = if (scope == SearchScope.VOLUME) volumeRootOf(s.origin) else s.origin
+            val target = Location.Search(root, query)
+            if (c.location is Location.Search) c.replace(target) else c.open(target)
+        }
+    }
+
+    private fun volumeRootOf(path: String): String = roots.value.keys.filter { Paths.isSameOrInside(path, it) }.maxByOrNull { it.length } ?: path
+
+    private fun closeSearch() {
+        val s = search.value ?: return
+        closeSearchUi()
+        val c = controllers[s.paneId] ?: return
+        if (c.location is Location.Search) c.back()
+    }
+
+    private fun closeSearchUi() {
+        searchJob?.cancel()
+        search.value = null
+    }
+
+    // ------------------------------------------------------------------ операции
+
+    private fun launchOp(
+        kind: OpKind,
+        title: String,
+        undo: ((OpSummary) -> UndoAction?)? = null,
+        message: ((OpSummary) -> String?)? = null,
+        block: suspend (OpControl) -> OpSummary,
+    ) {
+        val op = env.queue.start(kind, title, block)
+        emit(WsEvent.OperationStarted)
+        viewModelScope.launch {
+            val summary = op.result.await()
+            refreshAfterOp()
+            if (summary == null) return@launch
+            val u = undo?.invoke(summary)
+            if (u != null) pushUndo(u)
+            val text = message?.invoke(summary)
+            val errors = summary.errors.size
+            when {
+                errors > 0 -> snack(listOfNotNull(text, "ошибок: $errors").joinToString(", "), undo = u != null, details = true)
+                text != null -> snack(text, undo = u != null)
+            }
+        }
+    }
+
+    private fun refreshAfterOp() {
+        val visible = tab.panes.toSet()
+        controllers.forEach { (id, c) ->
+            when {
+                // Поиск не перезапускаем (по содержимому всего хранилища это долго) — только убираем исчезнувшее.
+                c.location is Location.Search -> c.pruneMissing { p -> Paths.isRemote(p) || runCatching { env.resolver.vfsFor(p).stat(p) != null }.getOrDefault(true) }
+                id in visible -> c.refresh()
+                else -> c.stale = true
+            }
+        }
+        env.refreshPlaces()
+    }
+
+    private fun pushUndo(u: UndoAction) {
+        undoStack.update { (it + u).takeLast(30) }
+    }
+
+    private fun openServer(server: RemoteServer, newTab: Boolean) {
+        if (isLanHost(server.host) && !env.localNetworkAllowed.value) emit(WsEvent.RequestLocalNetwork)
+        viewModelScope.launch {
+            // Корень сервера редко то, что нужно (на Android-сервере, например в Termux, он почти пуст).
+            val start = if (server.path.isNotBlank()) server.startUrl else withContext(Dispatchers.IO) {
+                runCatching { env.resolver.vfsFor(server.rootUrl).home(server.rootUrl) }.getOrNull() ?: server.rootUrl
+            }
+            if (newTab) addTab(Location.Folder(start)) else {
+                closeSearchUi()
+                pane.open(Location.Folder(start))
+            }
+        }
+    }
+
+    private fun destination(): String? = currentFolder()
+
+    /**
+     * Менять объекты можно не везде: в корзине переименование оторвало бы объект от записи
+     * о происхождении, а «Сжать» положило бы архив внутрь корзины; архив открыт только для чтения.
+     */
+    private fun canModifyHere(): Boolean = when (pane.location) {
+        Location.Trash -> {
+            snack("Сначала восстановите объекты из корзины")
+            false
+        }
+        is Location.Archive -> {
+            snack("Архив открыт только для чтения")
+            false
+        }
+        else -> true
+    }
+
+    private fun count(n: Int) = objectsLabel(n.toLong())
+
+    private fun toClipboard(paths: List<String>, cut: Boolean) {
+        if (paths.isEmpty()) return
+        val loc = pane.location
+        clipboard.value = when (loc) {
+            is Location.Archive -> {
+                if (cut) {
+                    snack("Из архива можно только копировать")
+                    return
+                }
+                Clipboard(paths.mapNotNull { ArchivePaths.split(it)?.second }, cut = false, archive = loc.archivePath, base = loc.inner)
+            }
+            Location.Trash -> {
+                snack("Сначала восстановите объекты из корзины")
+                return
+            }
+            else -> Clipboard(paths, cut)
+        }
+        pane.clearSelection()
+        snack(if (cut) "Вырезано: ${count(paths.size)} — откройте папку и вставьте" else "Скопировано: ${count(paths.size)} — откройте папку и вставьте")
+    }
+
+    private fun paste() {
+        val clip = clipboard.value ?: return
+        val dest = destination() ?: return snack("Сюда вставить нельзя — откройте папку")
+        val destName = Paths.name(dest)
+        when {
+            clip.archive != null -> launchOp(
+                OpKind.EXTRACT, "Распаковка в «$destName»",
+                undo = { s -> s.created.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить распаковку", it) } },
+                message = { s -> "Распаковано: ${count(s.created.size.coerceAtLeast(1))}" },
+            ) { env.archives.extract(clip.archive, dest, clip.paths, clip.base, it) }
+            clip.cut -> {
+                clipboard.value = null
+                launchOp(
+                    OpKind.MOVE, "Перемещение ${count(clip.paths.size)} в «$destName»",
+                    undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.Relocate("Отменить перемещение", it.map { t -> Transfer(t.to, t.from) }) } },
+                    message = { s -> "Перемещено: ${count(s.transfers.size)}" },
+                ) { env.ops.move(clip.paths, dest, it) }
+            }
+            else -> launchOp(
+                OpKind.COPY, "Копирование ${count(clip.paths.size)} в «$destName»",
+                undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить копирование", it.map { t -> t.to }) } },
+                message = { s -> "Скопировано: ${count(s.transfers.size)}" },
+            ) { env.ops.copy(clip.paths, dest, it) }
+        }
+    }
+
+    private fun toOtherPane(move: Boolean) {
+        if (pane.location == Location.Trash) return snack("Сначала восстановите объекты из корзины")
+        val paths = selection(null)
+        val target = (otherPane?.location as? Location.Folder)?.path ?: return snack("Во второй панели должна быть открыта папка")
+        if (paths.isEmpty()) return
+        val loc = pane.location
+        if (loc is Location.Archive) {
+            val inner = paths.mapNotNull { ArchivePaths.split(it)?.second }
+            launchOp(
+                OpKind.EXTRACT, "Распаковка в «${Paths.name(target)}»",
+                undo = { s -> s.created.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить распаковку", it) } },
+                message = { "Распаковано" },
+            ) { env.archives.extract(loc.archivePath, target, inner, loc.inner, it) }
+            return
+        }
+        pane.clearSelection()
+        if (move) {
+            launchOp(
+                OpKind.MOVE, "Перемещение ${count(paths.size)} в «${Paths.name(target)}»",
+                undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.Relocate("Отменить перемещение", it.map { t -> Transfer(t.to, t.from) }) } },
+                message = { s -> "Перемещено: ${count(s.transfers.size)}" },
+            ) { env.ops.move(paths, target, it) }
+        } else {
+            launchOp(
+                OpKind.COPY, "Копирование ${count(paths.size)} в «${Paths.name(target)}»",
+                undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить копирование", it.map { t -> t.to }) } },
+                message = { s -> "Скопировано: ${count(s.transfers.size)}" },
+            ) { env.ops.copy(paths, target, it) }
+        }
+    }
+
+    private fun trash(paths: List<String>) {
+        if (paths.isEmpty()) return
+        when {
+            pane.location == Location.Trash -> delete(paths, confirmed = false)
+            pane.location is Location.Archive -> snack("Архив открыт только для чтения")
+            !env.settings.value.useTrash -> delete(paths, confirmed = false)
+            else -> {
+                pane.clearSelection()
+                launchOp(
+                    OpKind.TRASH, "Удаление ${count(paths.size)} в корзину",
+                    undo = { s -> s.trashed.takeIf { it.isNotEmpty() }?.let { UndoAction.RestoreTrashed("Вернуть из корзины", it.map { e -> e.trashedPath }) } },
+                    message = { s ->
+                        val gone = s.trashed.size
+                        if (gone == paths.size) "В корзине: ${count(gone)}" else "В корзине: ${count(gone)}, удалено безвозвратно или пропущено: ${paths.size - gone}"
+                    },
+                ) { env.ops.moveToTrash(paths, it) }
+            }
+        }
+    }
+
+    private fun delete(paths: List<String>, confirmed: Boolean) {
+        if (paths.isEmpty()) return
+        if (pane.location is Location.Archive) return snack("Архив открыт только для чтения")
+        if (!confirmed && env.settings.value.confirmPermanentDelete) {
+            dialog.value = WsDialog.ConfirmDelete(paths, paths.map { p -> paneUi.items.orEmpty().firstOrNull { it.path == p }?.name ?: Paths.name(p) })
+            return
+        }
+        closeDialog()
+        pane.clearSelection()
+        launchOp(OpKind.DELETE, "Удаление ${count(paths.size)}", message = { "Удалено безвозвратно: ${count(paths.size)}" }) { env.ops.delete(paths, it) }
+    }
+
+    private fun restore(paths: List<String>) {
+        if (paths.isEmpty()) return
+        pane.clearSelection()
+        launchOp(
+            OpKind.RESTORE, "Восстановление ${count(paths.size)}",
+            undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Снова в корзину", it.map { t -> t.to }) } },
+            message = { s -> "Восстановлено: ${count(s.transfers.size)}" },
+        ) { env.ops.restore(paths, it) }
+    }
+
+    private fun emptyTrash(confirmed: Boolean) {
+        if (!confirmed) {
+            dialog.value = WsDialog.ConfirmEmptyTrash
+            return
+        }
+        closeDialog()
+        launchOp(OpKind.EMPTY_TRASH, "Очистка корзины", message = { "Корзина очищена" }) { env.ops.emptyTrash(it) }
+    }
+
+    private fun rename(path: String, newName: String) {
+        closeDialog()
+        val c = pane
+        viewModelScope.launch {
+            try {
+                val t = env.ops.rename(path, newName)
+                if (t.from != t.to) pushUndo(UndoAction.Relocate("Отменить переименование", listOf(Transfer(t.to, t.from))))
+                c.openAndSelect(c.location, t.to)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                snack(e.humanMessage())
+            }
+        }
+    }
+
+    private fun renameMany(pairs: List<Pair<String, String>>) {
+        closeDialog()
+        pane.clearSelection()
+        launchOp(
+            OpKind.RENAME, "Переименование ${count(pairs.size)}",
+            undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.RenameBack("Отменить переименование", it) } },
+            message = { s -> "Переименовано: ${count(s.transfers.size)}" },
+        ) { env.ops.renameMany(pairs, it) }
+    }
+
+    private fun create(folder: Boolean, name: String) {
+        closeDialog()
+        val parent = destination() ?: return snack("Создавать можно только в папке")
+        val c = pane
+        viewModelScope.launch {
+            try {
+                val path = if (folder) env.ops.createFolder(parent, name) else env.ops.createFile(parent, name)
+                pushUndo(UndoAction.TrashCreated(if (folder) "Отменить создание папки" else "Отменить создание файла", listOf(path)))
+                c.openAndSelect(c.location, path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                snack(e.humanMessage())
+            }
+        }
+    }
+
+    private fun duplicate(paths: List<String>) {
+        if (paths.isEmpty() || !canModifyHere()) return
+        pane.clearSelection()
+        launchOp(
+            OpKind.COPY, "Дублирование ${count(paths.size)}",
+            undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить дублирование", it.map { t -> t.to }) } },
+            message = { s -> "Создано копий: ${s.transfers.size}" },
+        ) { env.ops.duplicate(paths, it) }
+    }
+
+    private fun compress(a: WsAction.Compress) {
+        closeDialog()
+        if (!canModifyHere()) return
+        val parent = destination() ?: Paths.parent(a.paths.first()) ?: return
+        val name = if (a.name.lowercase().endsWith(a.format.extension)) a.name else a.name + a.format.extension
+        Names.validate(name)?.let { return snack(it) }
+        val target = Paths.join(parent, name)
+        pane.clearSelection()
+        launchOp(
+            OpKind.COMPRESS, "Сжатие в «$name»",
+            undo = { s -> s.created.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Удалить архив", it) } },
+            message = { s -> s.created.firstOrNull()?.let { "Архив «${Paths.name(it)}» готов" } },
+        ) { env.archives.compress(a.paths, target, a.format, a.level, a.password?.takeIf { it.isNotEmpty() }, it) }
+    }
+
+    private fun extract(a: WsAction.Extract) {
+        closeDialog()
+        val archiveFolder = Paths.parent(a.archive) ?: return
+        val here = currentFolder() ?: archiveFolder
+        val other = (otherPane?.location as? Location.Folder)?.path
+        val undo: (OpSummary) -> UndoAction? = { s -> s.created.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить распаковку", it) } }
+        val message: (OpSummary) -> String? = { s -> if (s.created.size == 1) "Распаковано в «${Paths.name(s.created.single())}»" else "Распаковано" }
+        when (a.target) {
+            ExtractTarget.HERE -> launchOp(OpKind.EXTRACT, "Распаковка «${Paths.name(a.archive)}»", undo, message) {
+                if (a.selection == null) env.archives.extractHere(a.archive, here, it) else env.archives.extract(a.archive, here, a.selection, a.base, it)
+            }
+            ExtractTarget.NEW_FOLDER -> launchOp(OpKind.EXTRACT, "Распаковка «${Paths.name(a.archive)}»", undo, message) { ctl ->
+                val base = Names.split(Paths.name(a.archive), isDirectory = false).first
+                val v = env.resolver.vfsFor(here)
+                val folderName = Names.unique(base, isDirectory = true) { v.stat(Paths.join(here, it)) != null }
+                val folder = env.ops.createFolder(here, folderName)
+                val s = env.archives.extract(a.archive, folder, a.selection, a.base, ctl)
+                s.copy(created = listOf(folder))
+            }
+            ExtractTarget.OTHER_PANE -> if (other == null) snack("Во второй панели должна быть открыта папка") else
+                launchOp(OpKind.EXTRACT, "Распаковка в «${Paths.name(other)}»", undo, message) { env.archives.extract(a.archive, other, a.selection, a.base, it) }
+        }
+    }
+
+    private fun undo() {
+        val u = undoStack.value.lastOrNull() ?: return snack("Отменять нечего")
+        undoStack.update { it.dropLast(1) }
+        when (u) {
+            is UndoAction.Relocate -> launchOp(OpKind.MOVE, u.label, message = { "Отменено" }) { env.ops.relocate(u.pairs, it) }
+            is UndoAction.RenameBack -> launchOp(OpKind.RENAME, u.label, message = { "Отменено" }) {
+                env.ops.renameMany(u.pairs.map { t -> t.to to Paths.name(t.from) }, it)
+            }
+            is UndoAction.TrashCreated -> launchOp(OpKind.TRASH, u.label, message = { "Отменено" }) { env.ops.moveToTrash(u.paths, it) }
+            is UndoAction.RestoreTrashed -> launchOp(OpKind.RESTORE, u.label, message = { "Отменено" }) { env.ops.restore(u.trashedPaths, it) }
+        }
+    }
+
+    // ------------------------------------------------------------------ диалоги
+
+    private fun closeDialog() {
+        propertiesJob?.cancel()
+        checksumJob?.cancel()
+        discoverJob?.cancel()
+        sharesJob?.cancel()
+        dialog.value = null
+    }
+
+    private fun askRename(paths: List<String>) {
+        val items = paneUi.items.orEmpty().filter { it.path in paths }
+        if (items.isEmpty() || !canModifyHere()) return
+        dialog.value = if (items.size == 1) WsDialog.Rename(items.single()) else WsDialog.BatchRename(items)
+    }
+
+    private fun askCompress(paths: List<String>) {
+        if (paths.isEmpty() || !canModifyHere()) return
+        val items = paneUi.items.orEmpty().filter { it.path in paths }
+        val base = when {
+            items.size == 1 -> Names.split(items.single().name, items.single().isDirectory).first
+            else -> (pane.location as? Location.Folder)?.path?.let(Paths::name)?.takeIf { it != "/" } ?: "Архив"
+        }
+        val taken = paneUi.items.orEmpty().map { it.name }.toSet()
+        val name = Names.unique("$base.zip", false) { it in taken }.removeSuffix(".zip")
+        dialog.value = WsDialog.Compress(paths, name)
+    }
+
+    private fun askExtract(archive: String?) {
+        val loc = pane.location
+        val other = (otherPane?.location as? Location.Folder)?.path
+        if (loc is Location.Archive) {
+            val inner = selection(null).mapNotNull { ArchivePaths.split(it)?.second }.ifEmpty { null }
+            dialog.value = WsDialog.Extract(loc.archivePath, inner, loc.inner, other)
+            return
+        }
+        val path = archive ?: return
+        if (ArchiveFormat.detect(Paths.name(path)) == null) return snack("Это не архив")
+        dialog.value = WsDialog.Extract(path, null, "", other)
+    }
+
+    private fun askNew(folder: Boolean) {
+        if (destination() == null) return snack("Создавать можно только в папке")
+        val taken = paneUi.items.orEmpty().map { it.name.lowercase() }.toSet()
+        val base = if (folder) "Новая папка" else "Новый документ.txt"
+        dialog.value = WsDialog.NewItem(folder, Names.unique(base, folder) { it.lowercase() in taken })
+    }
+
+    private fun share(paths: List<String>) {
+        val files = paths.filter { p -> paneUi.items.orEmpty().firstOrNull { it.path == p }?.isDirectory != true }
+        when {
+            files.isEmpty() -> snack("Папки нельзя отправить — сожмите их в архив")
+            pane.location is Location.Archive -> viewModelScope.launch {
+                val loc = pane.location as Location.Archive
+                val local = files.mapNotNull { ArchivePaths.split(it)?.second }.map { env.archives.extractForOpen(loc.archivePath, it).path }
+                emit(WsEvent.Share(local))
+            }
+            else -> emit(WsEvent.Share(files))
+        }
+    }
+
+    private fun toggleBookmark(path: String) {
+        val exists = env.settings.value.bookmarks.any { it.path == path }
+        env.updateSettings { s ->
+            s.copy(bookmarks = if (exists) s.bookmarks.filterNot { it.path == path } else s.bookmarks + app.glassfm.core.model.Bookmark(path, Paths.name(path)))
+        }
+        snack(if (exists) "Убрано из избранного" else "Добавлено в избранное")
+    }
+
+    private fun showProperties(paths: List<String>) {
+        if (paths.isEmpty()) return
+        propertiesJob?.cancel()
+        val known = paneUi.items.orEmpty().associateBy { it.path }
+        propertiesJob = viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                paths.mapNotNull { p -> known[p] ?: runCatching { env.resolver.vfsFor(p).stat(p) }.getOrNull() }
+            }
+            if (items.isEmpty()) return@launch
+            val base = Properties.base(items)
+            dialog.value = WsDialog.Properties(base)
+            val computed = Properties.compute(items, base, env) { partial -> mergeProperties(partial) }
+            mergeProperties(computed)
+        }
+    }
+
+    /**
+     * Подсчёт размера и контрольные суммы идут параллельно и обновляют один диалог: подсчёт
+     * не трогает поля сумм, суммы — только свои. Обновление — атомарное, над текущим значением.
+     */
+    private fun mergeProperties(partial: PropertiesUi) {
+        dialog.update { d ->
+            if (d is WsDialog.Properties && d.ui.items == partial.items) {
+                WsDialog.Properties(partial.copy(checksums = d.ui.checksums, checksumProgress = d.ui.checksumProgress))
+            } else d
+        }
+    }
+
+    private fun editChecksums(item: FileItem, change: (PropertiesUi) -> PropertiesUi) {
+        dialog.update { d -> if (d is WsDialog.Properties && d.ui.items.singleOrNull()?.path == item.path) WsDialog.Properties(change(d.ui)) else d }
+    }
+
+    private fun computeChecksums() {
+        val d = dialog.value as? WsDialog.Properties ?: return
+        val item = d.ui.items.singleOrNull()?.takeIf { !it.isDirectory } ?: return
+        checksumJob?.cancel()
+        checksumJob = viewModelScope.launch {
+            try {
+                editChecksums(item) { it.copy(checksumProgress = 0f) }
+                val sums = Properties.checksums(item, env) { f -> editChecksums(item) { it.copy(checksumProgress = f) } }
+                editChecksums(item) { it.copy(checksums = sums, checksumProgress = null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                editChecksums(item) { it.copy(checksumProgress = null) }
+                snack(e.humanMessage())
+            }
+        }
+    }
+
+    override fun onCleared() {
+        controllers.values.forEach { it.dispose() }
+    }
+
+    companion object {
+        const val SEARCH_LIMIT = 2000
+        private val LAN_SUFFIXES = listOf(".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa")
+    }
+}
+
+/** Для экранов: вид панели по настройке. */
+val WorkspaceUi.viewMode: ViewMode get() = prefs.mode

@@ -1,0 +1,415 @@
+package app.glassfm.feature.browser
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.glassfm.core.designsystem.Appear
+import app.glassfm.core.designsystem.AppearWindow
+import app.glassfm.core.designsystem.FolderArt
+import app.glassfm.core.designsystem.GlassColors
+import app.glassfm.core.designsystem.GlassIconButton
+import app.glassfm.core.designsystem.GlassIcons
+import app.glassfm.core.designsystem.GlassTextField
+import app.glassfm.core.designsystem.LocalRemoteNav
+import app.glassfm.core.designsystem.Radius
+import app.glassfm.core.designsystem.Spacing
+import app.glassfm.core.designsystem.accentBorder
+import app.glassfm.core.designsystem.floating
+import app.glassfm.core.designsystem.glass
+import app.glassfm.core.designsystem.shimmer
+import app.glassfm.core.designsystem.twinkle
+import app.glassfm.core.designsystem.focusRing
+import app.glassfm.core.model.FileItem
+import app.glassfm.core.model.Location
+import app.glassfm.core.model.ViewMode
+import app.glassfm.core.model.formatBytes
+import app.glassfm.core.model.objectsLabel
+
+/**
+ * Запомненная прокрутка мест панели: «назад» возвращает туда, где были (как в Dolphin).
+ * Помнит последние [LIMIT] мест — за долгий сеанс иначе копились бы состояния всех посещённых папок.
+ */
+class ScrollMemory {
+    // Обычные карты: наблюдать за ними незачем, а запись из композиции не должна её перезапускать.
+    val lists: MutableMap<String, LazyListState> = recent()
+    val grids: MutableMap<String, LazyGridState> = recent()
+
+    private companion object {
+        const val LIMIT = 64
+
+        fun <T> recent(): MutableMap<String, T> = object : LinkedHashMap<String, T>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, T>) = size > LIMIT
+        }
+    }
+}
+
+/**
+ * Что панели нужно от общего состояния. Отдельно от [WorkspaceUi], чтобы прогресс операций,
+ * диалоги и буфер обмена не перерисовывали списки файлов десять раз в секунду.
+ */
+@Immutable
+data class PaneLook(val mode: ViewMode, val thumbnails: Boolean, val folderCounts: Boolean, val roots: Map<String, String>)
+
+fun WorkspaceUi.paneLook() = PaneLook(prefs.mode, prefs.thumbnails, settings.folderCounts, roots)
+
+@Composable
+fun PaneView(
+    pane: PaneUi,
+    look: PaneLook,
+    active: Boolean,
+    showHeader: Boolean,
+    onAction: (WsAction) -> Unit,
+    memory: ScrollMemory,
+    modifier: Modifier = Modifier,
+    bottomPadding: Int = 120,
+) {
+    val location = pane.location
+    val cb = remember(pane.id, location, onAction) {
+        val writable = location is Location.Folder || location is Location.Search || location == Location.Recent || location is Location.Category
+        ItemCallbacks(
+            onTap = { onAction(WsAction.Tap(pane.id, it)) },
+            onDoubleTap = { onAction(WsAction.DoubleTap(pane.id, it)) },
+            onLongPress = { onAction(WsAction.LongPress(pane.id, it)) },
+            onSecondary = { onAction(WsAction.SecondaryClick(pane.id, it)) },
+            onSwipeCopy = if (writable) { item -> onAction(WsAction.Copy(listOf(item.path))) } else null,
+            onSwipeDelete = if (writable) { item -> onAction(WsAction.Trash(listOf(item.path))) } else null,
+        )
+    }
+    val shape = RoundedCornerShape(Radius.l)
+    Column(modifier.then(if (showHeader) Modifier.accentBorder(shape, active) else Modifier)) {
+        if (showHeader) PaneHeader(pane, look.roots, active) { onAction(WsAction.FocusPane(pane.id)) }
+        if (pane.filter != null) FilterField(pane, onAction)
+        if (pane.loading && pane.items != null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = GlassColors.Aqua, trackColor = Color.Transparent)
+        } else {
+            Spacer(Modifier.height(2.dp))
+        }
+        Box(Modifier.weight(1f)) {
+            val items = pane.items
+            when {
+                items == null -> Skeleton(look.mode)
+                pane.error != null -> ErrorBox(pane.error, pane.location, onAction)
+                items.isEmpty() -> EmptyBox(pane)
+                else -> Items(pane, items, look.mode, look.thumbnails, look.folderCounts, cb, memory, bottomPadding)
+            }
+        }
+        StatusLine(pane)
+    }
+}
+
+@Composable
+private fun Items(
+    pane: PaneUi,
+    items: List<FileItem>,
+    mode: ViewMode,
+    thumbnails: Boolean,
+    folderCounts: Boolean,
+    cb: ItemCallbacks,
+    memory: ScrollMemory,
+    bottomPadding: Int,
+) {
+    val key = pane.location.key
+    // Момент появления: по нему элементы въезжают каскадом сразу после входа в место.
+    val appear = remember(pane.appear) { Appear(pane.appear) }
+    AppearWindow(appear)
+    // Смена вида — мягкий наплыв: новое проявляется с лёгким приближением.
+    AnimatedContent(
+        mode,
+        transitionSpec = { (fadeIn(tween(260, delayMillis = 60)) + scaleIn(tween(320), initialScale = 0.94f)) togetherWith fadeOut(tween(160)) },
+        label = "mode",
+    ) { shown ->
+        when (shown) {
+            ViewMode.GRID -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Сколько колонок даст Adaptive(108): волна каскада идёт по диагонали — строка + столбец.
+                val columns = (((maxWidth - Spacing.m * 2 + 10.dp) / (108.dp + 10.dp)).toInt()).coerceAtLeast(1)
+                val state = memory.grids.getOrPut(key) { LazyGridState() }
+                val entry = entryFocus(pane.location, ViewMode.GRID) { state.firstVisibleItemIndex }
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(108.dp),
+                    state = state,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = Spacing.m, end = Spacing.m, top = Spacing.xs, bottom = bottomPadding.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    itemsIndexed(items, key = { _, it -> it.path }) { index, item ->
+                        val wave = index / columns + index % columns
+                        FileTile(item, item.path in pane.selected, pane.selectionMode, thumbnails, cb, Modifier.animateItem().then(entry(index)), folderCounts, appear, wave)
+                    }
+                }
+            }
+            ViewMode.LIST, ViewMode.COMPACT -> {
+                val state = memory.lists.getOrPut(key) { LazyListState() }
+                val entry = entryFocus(pane.location, shown) { state.firstVisibleItemIndex }
+                LazyColumn(
+                    state = state,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = Spacing.m, end = Spacing.m, top = Spacing.xs, bottom = bottomPadding.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (shown == ViewMode.LIST) Spacing.s else 0.dp),
+                ) {
+                    itemsIndexed(items, key = { _, it -> it.path }) { index, item ->
+                        val selected = item.path in pane.selected
+                        if (shown == ViewMode.LIST) {
+                            FileRow(item, pane.location, selected, pane.selectionMode, thumbnails, folderCounts, cb, Modifier.animateItem().then(entry(index)), appear, index)
+                        } else {
+                            CompactRow(item, pane.location, selected, pane.selectionMode, thumbnails, folderCounts, cb, Modifier.animateItem().then(entry(index)), appear, index)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Пульт ТВ: после входа в место фокус встаёт на первый видимый элемент — иначе он теряется
+ * вместе с открытой папкой, и до списка приходится «шагать» от кнопок сверху.
+ * Поиск не трогаем: его ключ меняется с каждой буквой, а фокус нужен полю ввода.
+ */
+@Composable
+private fun entryFocus(location: Location, mode: ViewMode, firstVisible: () -> Int): (Int) -> Modifier {
+    if (!LocalRemoteNav.current || location is Location.Search) return { Modifier }
+    val requester = remember(location.key, mode) { FocusRequester() }
+    var target by remember(location.key, mode) { mutableIntStateOf(-1) }
+    // При смене вида список элементов новый — фокус опять на первый видимый, иначе с пульта он теряется.
+    LaunchedEffect(location.key, mode) {
+        target = firstVisible()
+        // Два кадра: перекомпоновка вешает focusRequester на элемент, затем он уже на экране.
+        repeat(2) { withFrameNanos { } }
+        runCatching { requester.requestFocus() }
+    }
+    return { index -> if (index == target) Modifier.focusRequester(requester) else Modifier }
+}
+
+/** Пока содержимое грузится — заглушки той же формы, что и элементы, с бегущим светом. */
+@Composable
+private fun Skeleton(mode: ViewMode) {
+    val block = GlassColors.Tint.copy(alpha = 0.08f)
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = Spacing.m, vertical = Spacing.xs).shimmer(),
+        verticalArrangement = Arrangement.spacedBy(if (mode == ViewMode.GRID) 10.dp else Spacing.s),
+    ) {
+        if (mode == ViewMode.GRID) {
+            repeat(3) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(3) {
+                        Column(Modifier.weight(1f).glass(RoundedCornerShape(22.dp), fill = 0.05f).padding(7.dp)) {
+                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)).background(block))
+                            Spacer(Modifier.height(8.dp))
+                            Box(Modifier.fillMaxWidth(0.8f).height(10.dp).clip(CircleShape).background(block).align(Alignment.CenterHorizontally))
+                            Spacer(Modifier.height(10.dp))
+                        }
+                    }
+                }
+            }
+        } else {
+            repeat(8) { i ->
+                Row(
+                    Modifier.fillMaxWidth().glass(RoundedCornerShape(Radius.l), fill = 0.05f).padding(horizontal = Spacing.m, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(block))
+                    Column(Modifier.padding(start = Spacing.m)) {
+                        Box(Modifier.fillMaxWidth(0.55f - (i % 3) * 0.08f).height(11.dp).clip(CircleShape).background(block))
+                        Spacer(Modifier.height(7.dp))
+                        Box(Modifier.fillMaxWidth(0.3f).height(9.dp).clip(CircleShape).background(block))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaneHeader(pane: PaneUi, roots: Map<String, String>, active: Boolean, onFocus: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .itemGestures(false, onFocus, onFocus, onFocus, onFocus)
+            .padding(horizontal = Spacing.m, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val icon = if (pane.location is Location.Folder) GlassIcons.Folder else GlassIcons.Search
+        Icon(icon, null, Modifier.size(16.dp), tint = if (active) GlassColors.Aqua else GlassColors.TextLow)
+        Text(
+            pane.location.title(roots),
+            Modifier.padding(start = Spacing.s).weight(1f),
+            fontSize = 13.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (active) GlassColors.TextHigh else GlassColors.TextMid,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun FilterField(pane: PaneUi, onAction: (WsAction) -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(pane.id, pane.location.key) { runCatching { focus.requestFocus() } }
+    GlassTextField(
+        value = pane.filter.orEmpty(),
+        onValueChange = { onAction(WsAction.SetFilter(it)) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.xs).focusRequester(focus),
+        placeholder = "Фильтр по имени",
+        leading = { Icon(GlassIcons.Filter, null, Modifier.size(18.dp), tint = GlassColors.TextMid) },
+        trailing = { GlassIconButton(GlassIcons.Close, "Закрыть фильтр", { onAction(WsAction.SetFilter(null)) }) },
+    )
+}
+
+@Composable
+private fun StatusLine(pane: PaneUi) {
+    val items = pane.items ?: return
+    val selected = pane.selectedItems
+    val text = buildList {
+        if (selected.isNotEmpty()) {
+            val files = selected.filter { !it.isDirectory }
+            add("выбрано ${selected.size} из ${items.size}" + if (files.isNotEmpty()) " · ${formatBytes(files.sumOf { it.sizeBytes })}" else "")
+        } else {
+            add(objectsLabel(items.size.toLong()))
+            if (pane.hidden > 0) add("скрытых: ${pane.hidden}")
+            if (pane.filter != null && pane.total > items.size) add("из ${pane.total}")
+            if (pane.truncated) add("показаны первые ${items.size}")
+        }
+        pane.space?.let { (free, total) -> if (total > 0) add("свободно ${formatBytes(free)} из ${formatBytes(total)}") }
+    }.joinToString(" · ")
+    Text(
+        text,
+        Modifier.fillMaxWidth().padding(horizontal = Spacing.l, vertical = 3.dp),
+        fontSize = 11.sp,
+        color = GlassColors.TextLow,
+        maxLines = 1,
+    )
+}
+
+@Composable
+private fun EmptyBox(pane: PaneUi) {
+    val icon = when (val loc = pane.location) {
+        is Location.Search -> GlassIcons.Search
+        Location.Trash -> GlassIcons.Trash
+        Location.Recent -> GlassIcons.Clock
+        is Location.Category -> categoryIcon(loc.category) ?: GlassIcons.File
+        else -> null
+    }
+    val (title, hint) = when (val loc = pane.location) {
+        is Location.Search -> "Ничего не найдено" to "Попробуйте другое слово, маску «*.pdf» или искать во всём хранилище"
+        Location.Trash -> "Корзина пуста" to "Удалённое лежит здесь, пока его не очистят"
+        Location.Recent -> "Недавних файлов нет" to null
+        is Location.Category -> "Нет файлов: ${loc.category.label.lowercase()}" to null
+        else -> if (pane.filter != null && pane.total > 0) "Ничего не подходит под фильтр" to null
+        else if (pane.hidden > 0) "Здесь только скрытые объекты" to "Покажите их: меню ⋮ → «Показывать скрытые»"
+        else "Папка пуста" to "Создайте папку или файл кнопкой «+»"
+    }
+    CenterMessage(title, hint, icon)
+}
+
+@Composable
+private fun ErrorBox(error: PaneError, location: Location, onAction: (WsAction) -> Unit) {
+    // Пульт ТВ: списка нет — фокус сразу на первом действии, иначе с пульта не видно, где ты.
+    val actions = remember { FocusRequester() }
+    if (LocalRemoteNav.current) {
+        LaunchedEffect(location.key, error) {
+            repeat(2) { withFrameNanos { } }
+            runCatching { actions.requestFocus() }
+        }
+    }
+    Column(Modifier.fillMaxSize().padding(Spacing.xl), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Icon(if (error.kind == ErrorKind.PASSWORD) GlassIcons.Lock else GlassIcons.Warning, null, Modifier.size(40.dp), tint = GlassColors.Amber)
+        Spacer(Modifier.height(Spacing.m))
+        Text(error.message, textAlign = TextAlign.Center, color = GlassColors.TextHigh)
+        Spacer(Modifier.height(Spacing.m))
+        Row(Modifier.focusRequester(actions), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            when (error.kind) {
+                ErrorKind.NEEDS_SHIZUKU -> TextButton({ onAction(WsAction.RequestShizuku) }, Modifier.focusRing(RoundedCornerShape(50))) { Text("Разрешить Shizuku", color = GlassColors.Aqua) }
+                ErrorKind.PASSWORD -> (location as? Location.Archive)?.let { loc ->
+                    TextButton({ onAction(WsAction.ShowDialog(WsDialog.ArchivePassword(loc.archivePath, wrong = false))) }, Modifier.focusRing(RoundedCornerShape(50))) {
+                        Text("Ввести пароль", color = GlassColors.Aqua)
+                    }
+                }
+                ErrorKind.GENERIC -> Unit
+            }
+            TextButton({ onAction(WsAction.Refresh) }, Modifier.focusRing(RoundedCornerShape(50))) { Text("Повторить") }
+        }
+    }
+}
+
+/**
+ * Пустое место: иллюстрация парит, вокруг мерцают искорки, под ней мягко дышит свечение.
+ * [icon] — значок места (поиск, корзина…); без него — пустая папка.
+ */
+@Composable
+fun CenterMessage(title: String, hint: String? = null, icon: ImageVector? = null) {
+    Column(Modifier.fillMaxSize().padding(Spacing.xl), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Box(Modifier.size(156.dp), contentAlignment = Alignment.Center) {
+            val glow = if (icon == null) GlassColors.palette.folderBottom else GlassColors.Aqua
+            Box(Modifier.size(150.dp).clip(CircleShape).background(Brush.radialGradient(listOf(glow.copy(alpha = 0.30f), glow.copy(alpha = 0.08f), Color.Transparent))))
+            Box(Modifier.floating(), contentAlignment = Alignment.Center) {
+                if (icon == null) {
+                    FolderArt(100.dp, papers = false)
+                } else {
+                    Box(Modifier.size(84.dp).glass(CircleShape, fill = 0.12f), contentAlignment = Alignment.Center) {
+                        Icon(icon, null, Modifier.size(42.dp), tint = GlassColors.Aqua)
+                    }
+                }
+            }
+            Icon(GlassIcons.Sparkles, null, Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 10.dp).size(24.dp).twinkle(0), tint = GlassColors.Amber)
+            Icon(GlassIcons.Sparkles, null, Modifier.align(Alignment.BottomStart).padding(bottom = 24.dp, start = 10.dp).size(18.dp).twinkle(650), tint = GlassColors.Aqua)
+            Icon(GlassIcons.Sparkles, null, Modifier.align(Alignment.TopStart).padding(top = 30.dp, start = 6.dp).size(13.dp).twinkle(1250), tint = GlassColors.Violet)
+        }
+        Spacer(Modifier.height(Spacing.s))
+        Text(title, color = GlassColors.TextHigh, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = TextAlign.Center)
+        if (hint != null) {
+            Spacer(Modifier.height(Spacing.xs))
+            Text(hint, color = GlassColors.TextMid, fontSize = 13.sp, textAlign = TextAlign.Center)
+        }
+    }
+}

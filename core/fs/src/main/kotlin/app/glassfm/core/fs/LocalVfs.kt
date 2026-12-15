@@ -1,0 +1,154 @@
+package app.glassfm.core.fs
+
+import app.glassfm.core.model.FileItem
+import app.glassfm.core.model.Paths
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
+
+/**
+ * Обычные файлы через java.io/java.nio. [lister] — быстрый листинг (Rust), [countChildren] —
+ * считать ли объекты внутри папок, [trashRootFor] — где у пути корзина (корень тома).
+ */
+class LocalVfs(
+    private val lister: DirectoryLister? = null,
+    private val countChildren: () -> Boolean = { false },
+    private val trashRootFor: (String) -> String? = Volumes::rootOf,
+) : Vfs {
+
+    override fun stat(path: String): FileItem? {
+        val file = File(path)
+        val p = file.toPath()
+        return try {
+            val attrs = Files.readAttributes(p, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            if (attrs.isSymbolicLink) {
+                // Ссылка: тип и размер — у цели (в папку по ссылке можно войти); битая — как пустой файл.
+                val target = runCatching { Files.readAttributes(p, BasicFileAttributes::class.java) }.getOrNull()
+                item(file, target ?: attrs, symlink = true)
+            } else {
+                item(file, attrs, symlink = false)
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun item(file: File, attrs: BasicFileAttributes, symlink: Boolean) = FileItem(
+        path = file.path,
+        name = file.name.ifEmpty { file.path },
+        isDirectory = attrs.isDirectory,
+        sizeBytes = if (attrs.isRegularFile) attrs.size() else 0L,
+        modifiedMs = attrs.lastModifiedTime().toMillis(),
+        isSymlink = symlink,
+    )
+
+    override fun list(path: String): List<FileItem> {
+        val counts = countChildren()
+        lister?.list(path, counts)?.let { return it }
+        val dir = File(path)
+        val names = dir.list() ?: throw IOException(
+            when {
+                !dir.exists() -> "Папка не найдена"
+                !dir.isDirectory -> "Это не папка"
+                else -> "Нет доступа к папке «${dir.name}»"
+            }
+        )
+        return names.mapNotNull { name ->
+            val item = stat(Paths.join(path, name)) ?: return@mapNotNull null
+            if (counts && item.isDirectory) item.copy(childCount = File(item.path).list()?.size ?: -1) else item
+        }
+    }
+
+    override fun mkdir(path: String) {
+        io { Files.createDirectory(File(path).toPath()) }
+    }
+
+    override fun createFile(path: String) {
+        io { Files.createFile(File(path).toPath()) }
+    }
+
+    override fun rename(from: String, to: String) {
+        val target = File(to)
+        // Без перехода по ссылке: битая ссылка на месте цели — тоже «занято», rename(2) молча её заменил бы.
+        if (Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) throw IOException("Уже существует: ${target.name}")
+        // File.renameTo — чистый rename(2): между томами он честно падает, и движок переходит
+        // к копированию с прогрессом (Files.move скопировал бы молча и без отмены).
+        if (!File(from).renameTo(target)) throw IOException("Не удалось переместить «${File(from).name}»")
+    }
+
+    override fun delete(path: String) {
+        io { Files.delete(File(path).toPath()) }
+    }
+
+    override fun openRead(path: String): InputStream = try {
+        FileInputStream(path)
+    } catch (e: FileNotFoundException) {
+        throw IOException(openError(path, e), e)
+    }
+
+    override fun openWrite(path: String, size: Long): OutputStream = try {
+        FileOutputStream(path)
+    } catch (e: FileNotFoundException) {
+        throw IOException(openError(path, e), e)
+    }
+
+    private fun openError(path: String, e: FileNotFoundException): String {
+        val name = File(path).name
+        val msg = e.message.orEmpty()
+        return when {
+            "Permission denied" in msg || "EACCES" in msg -> "Нет доступа к «$name»"
+            "No space" in msg || "ENOSPC" in msg -> "Недостаточно места для «$name»"
+            "Read-only" in msg || "EROFS" in msg -> "Носитель только для чтения"
+            else -> "Не удалось открыть «$name»"
+        }
+    }
+
+    override fun setModified(path: String, ms: Long) {
+        File(path).setLastModified(ms)
+    }
+
+    override fun canRename(from: String, to: String): Boolean {
+        val a = Volumes.rootOf(from)
+        val b = Volumes.rootOf(to)
+        // Вне /storage том не определить заранее: пробуем rename, при отказе движок скопирует.
+        return if (a != null || b != null) a == b else true
+    }
+
+    override fun trashRoot(path: String): String? = trashRootFor(path)
+
+    override fun localFile(path: String): File = File(path)
+
+    override fun freeSpace(path: String): Long? {
+        // Ближайшая существующая папка: целевой ещё может не быть.
+        var f: File? = File(path)
+        while (f != null && !f.exists()) f = f.parentFile
+        return f?.usableSpace?.takeIf { it > 0 }
+    }
+
+    private inline fun <T> io(block: () -> T): T = try {
+        block()
+    } catch (e: IOException) {
+        throw IOException(e.humanMessage(), e)
+    }
+}
+
+object Volumes {
+    /**
+     * Корень тома для путей общего хранилища: /storage/emulated/0, /storage/1A2B-3C4D.
+     * null — путь вне общего хранилища (корень устройства, сеть).
+     */
+    fun rootOf(path: String): String? {
+        if (!path.startsWith("/storage/")) return null
+        val parts = path.split('/')
+        if (parts.size < 3 || parts[2].isEmpty() || parts[2] == "self") return null
+        if (parts[2] == "emulated") return if (parts.size >= 4 && parts[3].isNotEmpty()) "/storage/emulated/${parts[3]}" else null
+        return "/storage/${parts[2]}"
+    }
+}

@@ -1,0 +1,43 @@
+#!/bin/sh
+#
+# Отладочная утилита Glass FM (debugcli): проверки окружения, правил проекта, Rust-ядра,
+# движка операций (fuzz со сбоями), архивов, тестов — и инструменты ls/search/scan/archive/
+# leftovers/trash/text/net. Справка: tools/glassfm-debug help. Подробно — debugcli/README.md.
+#
+#   tools/glassfm-debug run all          # всё, кроме сети и тестов Gradle
+#   tools/glassfm-debug fuzz --seed 42   # воспроизвести находку движка
+#   tools/glassfm-debug explain FS-001
+#
+# Утилита собирается сама, когда её исходники, ядро или Rust новее сборки; иначе запуск —
+# сразу бинарь installDist, без Gradle (на телефоне это секунды вместо минуты).
+#
+# LANG — ради имён файлов: JVM декодирует их системной локалью, а в контейнере она пустая
+# (ASCII), и путь с кириллицей «не находился», лёжа на месте.
+LANG=C.UTF-8
+LC_ALL=C.UTF-8
+export LANG LC_ALL
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BIN="$ROOT/debugcli/build/install/glassfm-debug/bin/glassfm-debug"
+LIB="$ROOT/native/fmnative/target/release"
+STAMP="$ROOT/debugcli/build/install/.built"
+
+stale() {
+  [ -x "$BIN" ] && [ -f "$STAMP" ] && [ -f "$LIB/libfmnative.so" ] || return 0
+  newer=$(find "$ROOT/debugcli/src" "$ROOT/debugcli/build.gradle.kts" \
+    "$ROOT"/core/*/src/main "$ROOT"/core/*/build.gradle.kts "$ROOT/feature/editor/src/main" \
+    "$ROOT/native/fmnative/src" "$ROOT/native/fmnative/Cargo.toml" "$ROOT/native/fmnative/build.rs" \
+    -newer "$STAMP" -type f -print 2>/dev/null | head -n 1)
+  [ -n "$newer" ]
+}
+
+if stale; then
+  echo "glassfm-debug: сборка утилиты и ядра для хоста…" >&2
+  if ! (cd "$ROOT" && ./gradlew -q --console=plain :debugcli:installDist :core:nativebridge:cargoBuildHost >&2); then
+    echo "glassfm-debug: сборка не удалась (см. вывод выше)" >&2
+    exit 2
+  fi
+  touch "$STAMP"
+fi
+
+GLASSFM_ROOT="$ROOT" JAVA_OPTS="-Djava.library.path=$LIB ${JAVA_OPTS:-}" exec "$BIN" "$@"

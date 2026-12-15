@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WebDAV без HTTPS (домашний NAS, rclone serve webdav) идёт через OkHttp, а он соблюдает запрет
+  Android на открытый HTTP. Разрешено: диалог подключения предупреждает, что пароль идёт открытым
+  текстом. FTP и SMB этот запрет не затрагивает (свои сокеты). Сертификаты HTTPS — только системные
+  центры; самоподписанный сертификат NAS принимается по выбору пользователя и запоминается (HostKeys).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

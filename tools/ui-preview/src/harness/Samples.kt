@@ -1,0 +1,368 @@
+package harness
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import app.glassfm.core.designsystem.LocalRemoteNav
+import app.glassfm.core.designsystem.glass
+import app.glassfm.core.fs.OpKind
+import app.glassfm.core.fs.OpPhase
+import app.glassfm.core.fs.OpProgress
+import app.glassfm.core.fs.OpSnapshot
+import app.glassfm.core.fs.OpSummary
+import app.glassfm.core.fs.Prompt
+import app.glassfm.core.model.AppSettings
+import app.glassfm.core.model.Bookmark
+import app.glassfm.core.model.DateFilter
+import app.glassfm.core.model.FileCategory
+import app.glassfm.core.model.FileItem
+import app.glassfm.core.model.Location
+import app.glassfm.core.model.SearchQuery
+import app.glassfm.core.model.SizeFilter
+import app.glassfm.core.model.SizedEntry
+import app.glassfm.core.model.SortSpec
+import app.glassfm.core.model.StorageAnalysis
+import app.glassfm.core.model.StorageVolume
+import app.glassfm.core.model.TrashInfo
+import app.glassfm.core.model.ViewMode
+import app.glassfm.core.model.ViewPrefs
+import app.glassfm.core.model.VolumeKind
+import app.glassfm.core.model.arrange
+import app.glassfm.feature.analytics.AnalyticsScreen
+import app.glassfm.feature.analytics.AnalyticsState
+import app.glassfm.feature.browser.Clipboard
+import app.glassfm.feature.browser.PaneUi
+import app.glassfm.feature.browser.Place
+import app.glassfm.feature.browser.PlaceKind
+import app.glassfm.feature.browser.PlacesPanel
+import app.glassfm.feature.browser.PlacesUi
+import app.glassfm.feature.browser.PropertiesUi
+import app.glassfm.feature.browser.SearchScope
+import app.glassfm.feature.browser.SearchUi
+import app.glassfm.feature.browser.ShizukuState
+import app.glassfm.feature.browser.TabUi
+import app.glassfm.feature.browser.WorkspaceScreen
+import app.glassfm.feature.browser.WorkspaceUi
+import app.glassfm.feature.browser.WsDialog
+import app.glassfm.feature.browser.ErrorKind
+import app.glassfm.feature.browser.PaneError
+import app.glassfm.feature.editor.EditorScreen
+import app.glassfm.feature.editor.EditorState
+import app.glassfm.feature.editor.TextFormat
+import app.glassfm.feature.settings.SettingsInfo
+import app.glassfm.feature.settings.SettingsScreen
+
+const val HOME = "/storage/emulated/0"
+private val now = System.currentTimeMillis()
+private const val MIN = 60_000L
+private const val DAY = 86_400_000L
+
+fun dir(name: String, count: Int, ago: Long = 3 * DAY, parent: String = HOME) = FileItem("$parent/$name", name, true, 0, now - ago, childCount = count)
+fun file(name: String, size: Long, ago: Long = 5 * MIN, parent: String = HOME) = FileItem("$parent/$name", name, false, size, now - ago)
+
+val homeItems = listOf(
+    dir("DCIM", 3, 2 * DAY), dir("Download", 128, 20 * MIN), dir("Documents", 24, 9 * DAY), dir("Music", 412, 40 * DAY),
+    dir("Pictures", 57, 3 * DAY), dir("Telegram", 9, 1 * DAY), dir(".thumbnails", 2_311),
+    file("Отпуск 2026 — море, закат.jpg", 4_812_000, 50 * MIN), file("IMG_20261003_141522.jpg", 3_204_000, 2 * DAY),
+    file("Договор аренды.pdf", 1_203_000, 6 * DAY), file("Отчёт за сентябрь.docx", 84_000, 1 * DAY),
+    file("backup-2026-10-01.tar.gz", 1_840_000_000, 4 * DAY), file("GlassFM-0.2.0-debug.apk", 31_000_000, 3 * MIN),
+    file("Заметки.txt", 2_400, 2 * MIN), file("track01.flac", 32_000_000, 30 * DAY), file("Видео с дачи.mp4", 845_000_000, 12 * DAY),
+    file("фото архив.zip", 268_000_000, 60 * DAY), file(".nomedia", 0),
+)
+
+val volumes = listOf(
+    StorageVolume(HOME, 128_000_000_000, 41_300_000_000, "Память устройства", VolumeKind.INTERNAL),
+    StorageVolume("/storage/1A2B-3C4D", 64_000_000_000, 22_800_000_000, "SD-карта SanDisk", VolumeKind.SD_CARD),
+    StorageVolume("/storage/7F01-22AB", 32_000_000_000, 30_100_000_000, "USB-накопитель", VolumeKind.USB),
+)
+
+val places = PlacesUi(
+    volumes = volumes,
+    folders = listOf(
+        Place("Загрузки", "$HOME/Download", PlaceKind.DOWNLOAD), Place("Камера", "$HOME/DCIM/Camera", PlaceKind.CAMERA),
+        Place("Изображения", "$HOME/Pictures", PlaceKind.PICTURES), Place("Документы", "$HOME/Documents", PlaceKind.DOCUMENTS),
+        Place("Музыка", "$HOME/Music", PlaceKind.MUSIC), Place("Android/data", "$HOME/Android/data", PlaceKind.ANDROID_DATA),
+    ),
+    bookmarks = listOf(Bookmark("$HOME/Telegram", "Telegram"), Bookmark("$HOME/Documents/Работа", "Работа")),
+    shizuku = ShizukuState.NEEDS_PERMISSION,
+    trashCount = 14,
+    servers = listOf(
+        app.glassfm.core.model.RemoteServer("1", app.glassfm.core.model.Protocol.SMB, "nas.local", user = "ivan", path = "Public", label = "Домашний NAS"),
+        app.glassfm.core.model.RemoteServer("2", app.glassfm.core.model.Protocol.SFTP, "192.168.1.20", user = "pi", label = "Raspberry Pi"),
+    ),
+)
+
+val roots = mapOf(HOME to "Память устройства", "/storage/1A2B-3C4D" to "SD-карта SanDisk")
+
+fun pane(
+    id: Long,
+    location: Location = Location.Folder(HOME),
+    items: List<FileItem> = homeItems,
+    selected: Set<String> = emptySet(),
+    prefs: ViewPrefs = ViewPrefs(),
+    sorted: Boolean = true,
+) = PaneUi(
+    id = id,
+    location = location,
+    items = if (sorted) arrange(items, prefs.sort, prefs.showHidden) else items,
+    total = items.size,
+    hidden = if (prefs.showHidden) 0 else items.count { it.isHidden },
+    loading = false,
+    selected = selected,
+    selectionMode = selected.size > 1,
+    canBack = true,
+    canForward = false,
+    canUp = location != Location.Folder(HOME),
+    space = 41_300_000_000L to 128_000_000_000L,
+)
+
+fun ui(
+    vararg panes: PaneUi,
+    mode: ViewMode = ViewMode.LIST,
+    tabs: List<TabUi>? = null,
+    settings: AppSettings = AppSettings(view = ViewPrefs(mode = mode)),
+) = WorkspaceUi(
+    tabs = tabs ?: listOf(TabUi(1, panes.map { it.id }, panes.first().id)),
+    activeTabId = (tabs ?: listOf(TabUi(1, emptyList(), 0))).first().id,
+    panes = panes.associateBy { it.id },
+    settings = settings,
+    places = places,
+    roots = roots,
+)
+
+fun op(id: Long, kind: OpKind, title: String, p: OpProgress, summary: OpSummary? = null) = OpSnapshot(id, kind, title, p, summary, now - id * 1000)
+
+fun scenarios(): List<Pair<String, Scenario>> {
+    val home = pane(10)
+    val selected = setOf("$HOME/Отпуск 2026 — море, закат.jpg", "$HOME/IMG_20261003_141522.jpg", "$HOME/Видео с дачи.mp4")
+    val download = pane(
+        11, Location.Folder("$HOME/Download"),
+        listOf(file("GlassFM-0.2.0-debug.apk", 31_000_000, 3 * MIN, "$HOME/Download"), file("Счёт №5.pdf", 220_000, 2 * DAY, "$HOME/Download"), dir("Telegram Desktop", 12, 1 * DAY, "$HOME/Download")),
+    )
+    val searchQuery = SearchQuery("отпуск", category = FileCategory.IMAGES, modified = DateFilter.YEAR)
+    val searchPane = pane(
+        12, Location.Search(HOME, searchQuery),
+        listOf(file("Отпуск 2026 — море, закат.jpg", 4_812_000, 50 * MIN), file("отпуск_2025_горы.jpg", 5_100_000, 300 * DAY, "$HOME/DCIM/Camera"), file("Отпуск план.png", 310_000, 40 * DAY, "$HOME/Pictures/Screenshots")),
+    )
+    val trashPane = pane(
+        13, Location.Trash,
+        listOf(
+            file("старый отчёт.docx", 64_000, 5 * DAY, "$HOME/.Trash-glassfm/files").copy(trash = TrashInfo("$HOME/Documents/старый отчёт.docx", now - 2 * MIN)),
+            dir("Скриншоты 2024", 211, 90 * DAY, "$HOME/.Trash-glassfm/files").copy(trash = TrashInfo("$HOME/Pictures/Скриншоты 2024", now - 3 * DAY)),
+            file("IMG_0042.jpg", 2_900_000, 9 * DAY, "$HOME/.Trash-glassfm/files").copy(trash = TrashInfo("$HOME/DCIM/Camera/IMG_0042.jpg", now - 6 * DAY)),
+        ),
+        sorted = false,
+    )
+    val archive = "$HOME/фото архив.zip"
+    val archivePane = pane(
+        14, Location.Archive(archive, "Лето"),
+        listOf(
+            FileItem("$archive!/Лето/Байкал", "Байкал", true, 0, now - 400 * DAY),
+            FileItem("$archive!/Лето/DSC_0001.jpg", "DSC_0001.jpg", false, 6_200_000, now - 400 * DAY),
+            FileItem("$archive!/Лето/DSC_0002.jpg", "DSC_0002.jpg", false, 5_900_000, now - 400 * DAY),
+            FileItem("$archive!/Лето/маршрут.txt", "маршрут.txt", false, 1_400, now - 400 * DAY),
+        ),
+    )
+    val copying = op(1, OpKind.COPY, "Копирование 3 объектов в «SD-карта»", OpProgress(OpPhase.RUNNING, 1_200_000_000, 520_000_000, 3, 1, "Видео с дачи.mp4", 48_000_000))
+    val conflict = op(
+        2, OpKind.COPY, "Копирование 2 объектов в «Download»",
+        OpProgress(
+            OpPhase.WAITING, 9_000_000, 3_000_000, 2, 1,
+            prompt = Prompt.Conflict(file("Счёт №5.pdf", 230_000, 1 * MIN, "$HOME/Documents"), file("Счёт №5.pdf", 220_000, 2 * DAY, "$HOME/Download")),
+        ),
+    )
+    val failed = op(3, OpKind.MOVE, "Перемещение 4 объектов в «Android/data»", OpProgress(OpPhase.DONE, 0, 0, 4, 4), OpSummary(errors = listOf("game.obb: нет доступа", "save.dat: недостаточно места")))
+    val paused = op(4, OpKind.COPY, "Копирование «Фильмы» на «Домашний NAS»", OpProgress(OpPhase.PAUSED, 14_300_000_000, 6_100_000_000, 12, 5, "Отпуск 2025.mkv", paused = true))
+    val queued = op(5, OpKind.EXTRACT, "Распаковка «фото архив.zip»", OpProgress(OpPhase.QUEUED))
+
+    return listOf(
+        "list" to Scenario { WorkspaceScreen(ui(home), {}, snack()) },
+        "compact" to Scenario { WorkspaceScreen(ui(home, mode = ViewMode.COMPACT), {}, snack()) },
+        "grid" to Scenario { WorkspaceScreen(ui(home, mode = ViewMode.GRID), {}, snack()) },
+        "grid-selection" to Scenario { WorkspaceScreen(ui(pane(10, selected = selected).copy(selectionMode = true), mode = ViewMode.GRID), {}, snack()) },
+        "loading" to Scenario { WorkspaceScreen(ui(pane(10).copy(items = null, loading = true), mode = ViewMode.GRID), {}, snack()) },
+        "loading-list" to Scenario { WorkspaceScreen(ui(pane(10).copy(items = null, loading = true)), {}, snack()) },
+        "empty-trash" to Scenario { WorkspaceScreen(ui(pane(17, Location.Trash, emptyList())), {}, snack()) },
+        "selection" to Scenario { WorkspaceScreen(ui(pane(10, selected = selected).copy(selectionMode = true)), {}, snack()) },
+        "split" to Scenario {
+            WorkspaceScreen(ui(home, download, tabs = listOf(TabUi(1, listOf(10, 11), 11), TabUi(2, listOf(12), 12), TabUi(3, listOf(13), 13))).let { u ->
+                u.copy(panes = u.panes + (12L to searchPane) + (13L to trashPane))
+            }, {}, snack())
+        },
+        // ТВ 1920×1080 при 320 dpi: пульт, панель мест слева, фокус сам на первом элементе.
+        "tv" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(ui(home), {}, snack()) }
+        },
+        "tv-grid" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(ui(home, mode = ViewMode.GRID), {}, snack()) }
+        },
+        "tv-shizuku" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) {
+                WorkspaceScreen(ui(pane(16, Location.Folder("$HOME/Android/data"), emptyList()).copy(error = PaneError("Android/data и Android/obb открываются только через Shizuku. Запустите его и разрешите доступ.", ErrorKind.NEEDS_SHIZUKU))), {}, snack())
+            }
+        },
+        "landscape" to Scenario(w = 892, h = 412) {
+            WorkspaceScreen(ui(home, download.copy(selected = setOf("$HOME/Download/Счёт №5.pdf")), tabs = listOf(TabUi(1, listOf(10, 11), 11)), mode = ViewMode.COMPACT), {}, snack())
+        },
+        "tablet" to Scenario(w = 1280, h = 800, density = 1.5f) {
+            WorkspaceScreen(ui(home, download, tabs = listOf(TabUi(1, listOf(10, 11), 10)), mode = ViewMode.GRID), {}, snack())
+        },
+        "search" to Scenario {
+            WorkspaceScreen(ui(searchPane).copy(search = SearchUi(12, searchQuery, SearchScope.HERE, HOME, showFilters = true)), {}, snack())
+        },
+        "trash" to Scenario { WorkspaceScreen(ui(trashPane.copy(selected = setOf(trashPane.items!!.first().path))), {}, snack()) },
+        "archive" to Scenario { WorkspaceScreen(ui(archivePane), {}, snack()) },
+        "clipboard" to Scenario {
+            WorkspaceScreen(ui(download).copy(clipboard = Clipboard(selected.toList(), cut = false), operations = listOf(copying)), {}, snack())
+        },
+        "empty" to Scenario { WorkspaceScreen(ui(pane(15, Location.Folder("$HOME/Music/Новая папка"), emptyList())), {}, snack()) },
+        "shizuku" to Scenario {
+            WorkspaceScreen(ui(pane(16, Location.Folder("$HOME/Android/data"), emptyList()).copy(error = PaneError("Android/data и Android/obb открываются только через Shizuku. Запустите его и разрешите доступ.", ErrorKind.NEEDS_SHIZUKU))), {}, snack())
+        },
+        "places" to Scenario { Box(Modifier.fillMaxSize().padding(8.dp)) { PlacesPanel(ui(home), {}, {}, Modifier.width(300.dp).glass(RoundedCornerShape(26.dp), fill = 0.1f)) } },
+        "dlg-conflict" to Scenario { WorkspaceScreen(ui(download).copy(operations = listOf(conflict)), {}, snack()) },
+        "dlg-properties" to Scenario {
+            val folder = dir("Pictures", 57, 3 * DAY)
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.Properties(PropertiesUi(
+                items = listOf(folder), title = "Pictures", type = "Папка", location = HOME, sizeBytes = 3_812_334_112, files = 1_204, dirs = 31, computing = false,
+                modified = now - 3 * DAY, created = now - 400 * DAY, permissions = "drwxrws---", owner = "u0_a197:media_rw",
+                breakdown = mapOf(FileCategory.IMAGES to 3_100_000_000, FileCategory.VIDEO to 640_000_000, FileCategory.OTHER to 72_334_112),
+                space = 41_300_000_000L to 128_000_000_000L,
+            ))), {}, snack())
+        },
+        "dlg-file" to Scenario {
+            val photo = homeItems[7]
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.Properties(PropertiesUi(
+                items = listOf(photo), title = photo.name, type = "Изображение JPG", location = HOME, sizeBytes = photo.sizeBytes, computing = false,
+                modified = photo.modifiedMs, permissions = "-rw-rw----", owner = "u0_a197:media_rw",
+                media = listOf("Размеры" to "4000 × 3000 (12.0 Мп)", "Камера" to "Google Pixel 9", "Съёмка" to "f/1.7 · 1/250 с · ISO 64 · 6 мм", "Место" to "55.75580, 37.61730"),
+                checksums = listOf("MD5" to "9e107d9d372bb6826bd81d3542a419d6", "SHA-1" to "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12", "SHA-256" to "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592"),
+            ))), {}, snack())
+        },
+        "dlg-batch" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.BatchRename(homeItems.filter { it.category == FileCategory.IMAGES })), {}, snack()) },
+        "dlg-compress" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.Compress(selected.toList(), "Отпуск")), {}, snack()) },
+        "dlg-extract" to Scenario { WorkspaceScreen(ui(home, download, tabs = listOf(TabUi(1, listOf(10, 11), 10))).copy(dialog = WsDialog.Extract("$HOME/фото архив.zip", null, "", "$HOME/Download")), {}, snack()) },
+        "dlg-new" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.NewItem(folder = true, suggested = "Новая папка")), {}, snack()) },
+        "sheet-ops" to Scenario { WorkspaceScreen(ui(home).copy(operations = listOf(copying, paused, queued, failed), dialog = WsDialog.Operations), {}, snack()) },
+        "discover" to Scenario {
+            val d = app.glassfm.feature.browser.DiscoverUi(network = "Wi-Fi · 192.168.1.0/24", scanning = true, progress = 0.46f, found = lanFound)
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.Discover(d)), {}, snack())
+        },
+        "discover-done" to Scenario {
+            val d = app.glassfm.feature.browser.DiscoverUi(network = "Wi-Fi · 192.168.1.0/24", scanning = false, progress = 1f, found = lanFound)
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.Discover(d)), {}, snack())
+        },
+        "discover-empty" to Scenario {
+            val d = app.glassfm.feature.browser.DiscoverUi(network = "Wi-Fi · 192.168.1.0/24", scanning = false, progress = 1f)
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.Discover(d)), {}, snack())
+        },
+        "discover-permission" to Scenario {
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.Discover(app.glassfm.feature.browser.DiscoverUi(scanning = false, needsPermission = true))), {}, snack())
+        },
+        "dlg-server-shares" to Scenario {
+            val draft = lanFound.first().services.first().draft(lanFound.first())
+            val shares = app.glassfm.feature.browser.SharesUi.Loaded(
+                listOf("Public", "Фото", "Видео", "homes", "Резервные копии").map { app.glassfm.core.model.SmbShare(it) },
+            )
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.ServerEdit(null, draft = draft.copy(user = "ivan", path = "Фото"), shares = shares)), {}, snack())
+        },
+        "sheet-menu-trash" to Scenario {
+            val item = trashPane.items!!.first()
+            WorkspaceScreen(ui(trashPane.copy(selected = setOf(item.path))).copy(dialog = WsDialog.ItemMenu(listOf(item))), {}, snack())
+        },
+        "sheet-menu" to Scenario { WorkspaceScreen(ui(pane(10, selected = setOf(homeItems[7].path))).copy(dialog = WsDialog.ItemMenu(listOf(homeItems[7]))), {}, snack()) },
+        "sheet-view" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.ViewOptions), {}, snack()) },
+        "analytics" to Scenario {
+            AnalyticsScreen(
+                AnalyticsState(
+                    root = HOME, volumes = volumes, loading = false,
+                    analysis = StorageAnalysis(
+                        HOME, 48_211, 3_120,
+                        mapOf(FileCategory.IMAGES to 21_000_000_000, FileCategory.VIDEO to 31_500_000_000, FileCategory.AUDIO to 6_200_000_000, FileCategory.DOCUMENTS to 1_400_000_000, FileCategory.ARCHIVES to 4_100_000_000, FileCategory.APPS to 900_000_000, FileCategory.OTHER to 5_300_000_000),
+                        children = listOf(
+                            SizedEntry("$HOME/DCIM", "DCIM", true, 38_000_000_000, 9_120, now), SizedEntry("$HOME/Telegram", "Telegram", true, 12_400_000_000, 4_011, now),
+                            SizedEntry("$HOME/Music", "Music", true, 6_100_000_000, 412, now), SizedEntry("$HOME/Download", "Download", true, 5_300_000_000, 128, now),
+                        ),
+                        largestFiles = listOf(
+                            SizedEntry("$HOME/backup-2026-10-01.tar.gz", "backup-2026-10-01.tar.gz", false, 1_840_000_000, 1, now),
+                            SizedEntry("$HOME/DCIM/Camera/VID_20260812.mp4", "VID_20260812.mp4", false, 1_210_000_000, 1, now),
+                        ),
+                        engine = "Rust",
+                    ),
+                ),
+                {},
+            )
+        },
+        "editor" to Scenario {
+            EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), modified = true, findOpen = true, find = "хлеб", matches = 1), remember { editorText() }, {}, snack())
+        },
+        "editor-conflict" to Scenario {
+            EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), modified = true, changedOnDisk = true), remember { editorText() }, {}, snack())
+        },
+        "settings" to Scenario {
+            SettingsScreen(AppSettings(), SettingsInfo("0.5.0", "Rust", "Запущен, нужно разрешение", true), {}, {}, {})
+        },
+        "icons" to Scenario(h = 760) { IconSheet() },
+        "launcher" to Scenario(h = 520) { LauncherSheet() },
+        // Смена темы волной: через 200 мс тёмная → светлая; смотреть кадр посередине (theme-wave@560).
+        "theme-wave" to Scenario {
+            var dark by remember { androidx.compose.runtime.mutableStateOf(true) }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                app.glassfm.core.designsystem.awaitFrameTime(200)
+                dark = false
+            }
+            app.glassfm.core.designsystem.GlassTheme(dark) {
+                app.glassfm.core.designsystem.GlassBackground { WorkspaceScreen(ui(home, mode = ViewMode.GRID), {}, snack()) }
+            }
+        },
+        "places-net" to Scenario(h = 1500) { Box(Modifier.fillMaxSize().padding(8.dp)) { PlacesPanel(ui(home), {}, {}, Modifier.width(300.dp).glass(RoundedCornerShape(26.dp), fill = 0.1f)) } },
+        "dlg-server" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.ServerEdit(null)), {}, snack()) },
+        "dlg-server-ftp" to Scenario {
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.ServerEdit(app.glassfm.core.model.RemoteServer("f", app.glassfm.core.model.Protocol.FTP, "192.168.1.10", user = "me"))), {}, snack())
+        },
+        "dlg-server-yandex" to Scenario {
+            val server = app.glassfm.core.model.RemoteServer("y", app.glassfm.core.model.Protocol.WEBDAVS, "webdav.yandex.ru", user = "ivan", label = "Яндекс.Диск")
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.ServerEdit(server)), {}, snack())
+        },
+        "dlg-server-nas" to Scenario {
+            val server = app.glassfm.core.model.RemoteServer(
+                "n", app.glassfm.core.model.Protocol.WEBDAVS, "192.168.1.20", port = 5006, user = "admin", password = "secret",
+                path = "home/Фото", label = "Synology", allowSelfSigned = true,
+            )
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.ServerEdit(server)), {}, snack())
+        },
+        "remote" to Scenario {
+            val root = "smb://ivan@nas.local/Public"
+            val items = listOf(dir("Фильмы", 48, 30 * DAY, root), dir("Фото", 1_204, 2 * DAY, root), file("Отчёт.xlsx", 48_000, 1 * DAY, root))
+            WorkspaceScreen(ui(pane(17, Location.Folder(root), items).copy(space = null)).copy(roots = roots + ("smb://ivan@nas.local/" to "Домашний NAS") + ("smb://ivan@nas.local" to "Домашний NAS")), {}, snack())
+        },
+    ) + viewerScenarios()
+}
+
+/** Находки «Найти в сети» для стенда: NAS, компьютер с Windows, этот телефон (Termux), Nextcloud. */
+private val lanFound = listOf(
+    app.glassfm.core.model.FoundServer(
+        "192.168.1.20", "DiskStation",
+        listOf(
+            app.glassfm.core.model.FoundService(app.glassfm.core.model.Protocol.SMB, 445),
+            app.glassfm.core.model.FoundService(app.glassfm.core.model.Protocol.SFTP, 22, "OpenSSH 8.2p1"),
+            app.glassfm.core.model.FoundService(app.glassfm.core.model.Protocol.WEBDAVS, 5006, "самоподписанный"),
+        ),
+    ),
+    app.glassfm.core.model.FoundServer("192.168.1.34", "DESKTOP-7K2QF", listOf(app.glassfm.core.model.FoundService(app.glassfm.core.model.Protocol.SMB, 445))),
+    app.glassfm.core.model.FoundServer(
+        "192.168.1.37", "Pixel", listOf(app.glassfm.core.model.FoundService(app.glassfm.core.model.Protocol.SFTP, 8022, "OpenSSH 10.5")), isSelf = true,
+    ),
+    app.glassfm.core.model.FoundServer(
+        "192.168.1.50", "cloud",
+        listOf(app.glassfm.core.model.FoundService(app.glassfm.core.model.Protocol.WEBDAV, 80, "Nextcloud", path = "remote.php/dav/files/")),
+    ),
+)

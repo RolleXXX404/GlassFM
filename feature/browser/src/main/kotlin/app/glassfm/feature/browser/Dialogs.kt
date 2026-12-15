@@ -210,7 +210,7 @@ private fun BatchRenameDialog(items: List<FileItem>, folderNames: Set<String>, o
         },
         dismiss = { DialogButton("Отмена", onDismiss) },
     ) {
-        Column(Modifier.heightIn(max = 480.dp)) {
+        Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 GlassChip("По шаблону", template, { template = true })
                 GlassChip("Замена текста", !template, { template = false })

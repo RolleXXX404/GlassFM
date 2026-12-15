@@ -46,6 +46,7 @@ import app.glassfm.core.designsystem.GlassIconButton
 import app.glassfm.core.designsystem.GlassIcons
 import app.glassfm.core.designsystem.GlassMenu
 import app.glassfm.core.designsystem.GlassMenuItem
+import app.glassfm.core.designsystem.GlassTextField
 import app.glassfm.core.designsystem.MenuDivider
 import app.glassfm.core.designsystem.Radius
 import app.glassfm.core.designsystem.Spacing
@@ -103,14 +104,14 @@ private fun RowScope.SelectionBarContent(pane: PaneUi, onAction: (WsAction) -> U
     val selected = pane.selectedItems
     GlassIconButton(GlassIcons.Close, "Снять выделение", { onAction(WsAction.ClearSelection) })
     Column(Modifier.weight(1f)) {
-        Text("Выбрано: ${pane.selected.size}", fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text("Выбрано: ${pane.selected.size}", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val files = selected.filter { !it.isDirectory }
         val folders = selected.size - files.size
         val info = listOfNotNull(
             files.takeIf { it.isNotEmpty() }?.let { formatBytes(it.sumOf { f -> f.sizeBytes }) },
             folders.takeIf { it > 0 }?.let { "папок: $it" },
         ).joinToString(" · ")
-        if (info.isNotEmpty()) Text(info, fontSize = 11.sp, color = GlassColors.TextMid, maxLines = 1)
+        if (info.isNotEmpty()) Text(info, fontSize = 11.sp, color = GlassColors.TextMid, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     GlassIconButton(GlassIcons.SelectAll, "Выделить всё", { onAction(WsAction.SelectAll) })
     var open by remember { mutableStateOf(false) }
@@ -130,17 +131,13 @@ private fun RowScope.SearchBarContent(ui: WorkspaceUi, onAction: (WsAction) -> U
     GlassIconButton(GlassIcons.Back, "Закрыть поиск", { onAction(WsAction.CloseSearch) })
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    TextField(
+    GlassTextField(
         value = s.query.text,
         onValueChange = { onAction(WsAction.UpdateSearch(s.query.copy(text = it), s.scope)) },
-        singleLine = true,
-        placeholder = { Text("Имя, слова или маска *.pdf", color = GlassColors.TextLow) },
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = GlassColors.Aqua,
-        ),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         modifier = Modifier.weight(1f).focusRequester(focus),
+        placeholder = "Имя, слова или маска *.pdf",
+        transparent = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
     )
     if (s.query.text.isNotEmpty()) GlassIconButton(GlassIcons.Close, "Очистить", { onAction(WsAction.UpdateSearch(s.query.copy(text = ""), s.scope)) })
     GlassIconButton(GlassIcons.Filter, "Фильтры поиска", { onAction(WsAction.ToggleSearchFilters) }, active = s.showFilters || s.query.hasFilters || s.query.contents)
@@ -291,19 +288,15 @@ fun NavRow(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
 private fun PathField(text: String, onAction: (WsAction) -> Unit, modifier: Modifier) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    TextField(
+    GlassTextField(
         value = text,
-        onValueChange = { onAction(WsAction.EditPath(it)) },
-        singleLine = true,
-        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = GlassColors.TextHigh),
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = GlassColors.Tint.copy(alpha = 0.06f), unfocusedContainerColor = GlassColors.Tint.copy(alpha = 0.06f),
-            focusedIndicatorColor = GlassColors.Aqua, unfocusedIndicatorColor = Color.Transparent, cursorColor = GlassColors.Aqua,
-        ),
+        onValueChange = { newText -> onAction(WsAction.EditPath(newText)) },
+        modifier = modifier.focusRequester(focus),
+        placeholder = "",
+        transparent = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions(onGo = { onAction(WsAction.SubmitPath) }),
-        trailingIcon = { GlassIconButton(GlassIcons.Done, "Перейти", { onAction(WsAction.SubmitPath) }) },
-        modifier = modifier.focusRequester(focus),
+        trailing = { GlassIconButton(GlassIcons.Done, "Перейти", { onAction(WsAction.SubmitPath) }) },
     )
 }
 

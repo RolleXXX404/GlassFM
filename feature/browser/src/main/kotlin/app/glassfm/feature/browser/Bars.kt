@@ -93,7 +93,7 @@ fun ClipboardBar(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
     val clip = ui.clipboard ?: return
     if (ui.activePane.selected.isNotEmpty()) return
     val writable = ui.activePane.location is Location.Folder
-    Row(Modifier.floatingBar().padding(start = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.floatingBar(), verticalAlignment = Alignment.CenterVertically) {
         Icon(if (clip.cut) GlassIcons.Cut else GlassIcons.Copy, null, Modifier.size(20.dp), tint = GlassColors.Aqua)
         Column(Modifier.weight(1f).padding(horizontal = Spacing.m)) {
             Text(

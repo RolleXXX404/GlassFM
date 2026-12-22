@@ -11,7 +11,6 @@ import app.glassfm.core.fs.NoSpaceException
 import app.glassfm.core.fs.Vfs
 import app.glassfm.core.fs.VfsResolver
 import app.glassfm.core.fs.addByteCount
-import app.glassfm.core.fs.isDirectChildOf
 import app.glassfm.core.fs.partName
 import app.glassfm.core.fs.readVersion
 import app.glassfm.core.fs.swapIn
@@ -29,8 +28,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
 
 /**
  * Архивы как часть файлового движка: просмотр как папки (как «Сжатые папки» Проводника),
@@ -272,18 +269,6 @@ class ArchiveOperations(
         run.item()
     }
 
-    private fun pump(input: InputStream, output: OutputStream, run: OpRun, job: Job, buffer: ByteArray) {
-        while (true) {
-            job.ensureActive()
-            run.checkpointBlocking(job)
-            val n = input.read(buffer)
-            if (n < 0) break
-            if (n == 0) throw IOException("Чтение остановилось — проверьте источник архива")
-            output.write(buffer, 0, n)
-            run.bytes(n.toLong())
-        }
-    }
-
     /** Выполняет [block], спрашивая пароль, пока архив его требует; отказ — отмена операции. */
     private suspend fun <T> withPassword(archivePath: String, run: OpRun, block: () -> T): T {
         while (true) {
@@ -324,92 +309,7 @@ class ArchiveOperations(
         password: String?,
         ctl: OpControl,
     ): OpSummary = withContext(Dispatchers.IO) {
-        val run = OpRun(ctl)
-        val job = currentCoroutineContext().job
-        val items = sources.mapNotNull { p -> vfs(p).stat(p).also { if (it == null) run.error("Не найдено: ${Paths.name(p)}") } }
-        var count = 0L
-        var bytes = 0L
-        val plan = ArrayList<Pair<FileItem, String>>()
-        for (item in items) collect(item, item.name, plan, run) { c, b ->
-            count += c
-            bytes = addByteCount(bytes, b)
-        }
-        run.start(count, bytes)
-
-        val dest = vfs(target)
-        var finalTarget = target
-        var replacing: FileVersion? = null
-        dest.stat(target)?.let { existing ->
-            val source = FileItem(target, Paths.name(target), false, 0, System.currentTimeMillis(), sizeKnown = false)
-            val version = FileVersion(existing, dest)
-            when (run.resolve(Prompt.Conflict(source, existing, allowTypeChange = false))) {
-                Choice.SKIP -> {
-                    run.skipped++
-                    return@withContext run.summary()
-                }
-                Choice.KEEP_BOTH -> {
-                    val parent = Paths.parent(target)!!
-                    finalTarget = Paths.join(parent, Names.unique(Paths.name(target), false) { dest.stat(Paths.join(parent, it)) != null })
-                }
-                Choice.REPLACE -> replacing = version
-                else -> throw IOException("Замена не подтверждена")
-            }
-        }
-        // Архив пишется под скрытым именем и появляется только готовым — недописанный не похож на целый.
-        val writeTo = partName(finalTarget)
-        // 7z пишется только в файл с произвольным доступом: локально — сразу, иначе через временный.
-        val direct = dest.localFile(writeTo)
-        val temp = if (format == ArchiveFormat.SEVEN_Z && direct == null) File(cacheDir, "pack-${System.nanoTime()}.7z") else null
-        var ok = false
-        try {
-            val sinkFile = if (format == ArchiveFormat.SEVEN_Z) temp ?: direct else null
-            val out = if (format == ArchiveFormat.SEVEN_Z) null else dest.openWrite(writeTo)
-            val buffer by lazy(LazyThreadSafetyMode.NONE) { ByteArray(64 * 1024) }
-            ArchiveWriter.open(format, level, password?.takeIf { format.supportsPassword }, out, sinkFile).use { sink ->
-                for ((item, rel) in plan) {
-                    currentCoroutineContext().ensureActive()
-                    run.checkpoint()
-                    run.current(item.name)
-                    if (item.isDirectory) {
-                        sink.directory(rel, item.modifiedMs)
-                    } else {
-                        vfs(item.path).openRead(item.path).use { input ->
-                            sink.file(rel, item.sizeBytes, item.modifiedMs, input) { i, o -> pump(i, o, run, job, buffer) }
-                        }
-                    }
-                    run.item()
-                }
-            }
-            if (temp != null) {
-                temp.inputStream().use { i -> dest.openWrite(writeTo).use { o -> i.copyTo(o, 1 shl 16) } }
-            }
-            replacing?.requireUnchanged()
-            job.ensureActive()
-            if (replacing != null) dest.swapIn(writeTo, finalTarget) else dest.rename(writeTo, finalTarget)
-            ok = true
-        } finally {
-            temp?.delete()
-            if (!ok) runCatching { dest.delete(writeTo) }
-        }
-        if (replacing == null) run.created += finalTarget
-        run.summary()
-    }
-
-    private suspend fun collect(item: FileItem, rel: String, plan: MutableList<Pair<FileItem, String>>, run: OpRun, add: (Long, Long) -> Unit) {
-        currentCoroutineContext().ensureActive()
-        if (item.isSymlink && item.isDirectory) return
-        plan += item to rel
-        add(1, if (item.isDirectory) 0 else item.sizeBytes)
-        if (item.isDirectory) {
-            run.preparing(plan.size.toLong(), item.name)
-            for (child in vfs(item.path).list(item.path)) {
-                // «../x» из чужого листинга превратилось бы в запись, выходящую за папку при распаковке.
-                if (!child.isDirectChildOf(item.path)) {
-                    run.error("«${child.name}» — недопустимое имя, пропущено")
-                    continue
-                }
-                collect(child, "$rel/${child.name}", plan, run, add)
-            }
-        }
+        ArchivePacker(resolver, cacheDir, OpRun(ctl), currentCoroutineContext().job)
+            .pack(sources, target, format, level, password)
     }
 }

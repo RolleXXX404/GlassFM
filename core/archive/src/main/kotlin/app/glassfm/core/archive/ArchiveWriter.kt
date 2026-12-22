@@ -110,10 +110,8 @@ private class SevenZSink(file: File, level: CompressionLevel) : ArchiveSink {
         sevenZ.closeArchiveEntry()
     }
 
-    override fun close() {
-        sevenZ.finish()
-        sevenZ.close()
-    }
+    // close() завершает архив и освобождает канал даже при ошибке finish().
+    override fun close() = sevenZ.close()
 }
 
 private class TarSink(out: OutputStream, format: ArchiveFormat, level: CompressionLevel) : ArchiveSink {
@@ -144,8 +142,5 @@ private class TarSink(out: OutputStream, format: ArchiveFormat, level: Compressi
         tar.closeArchiveEntry()
     }
 
-    override fun close() {
-        tar.finish()
-        tar.close()
-    }
+    override fun close() = tar.close()
 }

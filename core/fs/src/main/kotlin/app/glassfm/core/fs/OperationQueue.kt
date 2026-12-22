@@ -3,10 +3,14 @@ package app.glassfm.core.fs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +21,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.atomic.AtomicLong
 
 /** Снимок операции для интерфейса и уведомления. */
@@ -31,33 +33,40 @@ data class OpSnapshot(
     val startedMs: Long,
 )
 
-class Operation internal constructor(val id: Long, val kind: OpKind, val title: String) {
-    private val _progress = MutableStateFlow(OpProgress())
+class Operation internal constructor(
+    val id: Long,
+    val kind: OpKind,
+    val title: String,
+    internal val sequential: Boolean,
+) {
+    private val _progress = MutableStateFlow(OpProgress(phase = if (kind.heavy) OpPhase.QUEUED else OpPhase.PREPARING))
     val progress: StateFlow<OpProgress> = _progress.asStateFlow()
 
     /** Итог; null — операция отменена. */
-    val result = CompletableDeferred<OpSummary?>()
+    private val completion = CompletableDeferred<OpSummary?>()
+    val result: Deferred<OpSummary?> get() = completion
     val startedMs = System.currentTimeMillis()
 
     @Volatile internal var summary: OpSummary? = null
-    internal var job: Job? = null
+    internal lateinit var job: Job
     @Volatile private var pending: CompletableDeferred<Answer>? = null
-    private val pausedFlow = MutableStateFlow(false)
 
     /** На паузе ли (по просьбе человека; движок встанет в ближайшей точке остановки). */
-    val isPaused: Boolean get() = pausedFlow.value
+    val isPaused: Boolean get() = _progress.value.paused
 
     internal val control = object : OpControl {
-        override fun update(transform: (OpProgress) -> OpProgress) = _progress.update(transform)
+        override fun update(transform: (OpProgress) -> OpProgress) =
+            _progress.update { if (it.isFinished) it else transform(it) }
 
-        override val paused: Boolean get() = pausedFlow.value
+        override val paused: Boolean get() = isPaused
 
         override suspend fun checkpoint() {
-            if (!pausedFlow.value) return
+            currentCoroutineContext().ensureActive()
+            if (!paused) return
             val before = _progress.value.phase
             _progress.update { it.copy(phase = OpPhase.PAUSED, bytesPerSecond = 0) }
             try {
-                pausedFlow.first { !it }
+                _progress.first { !it.paused }
             } finally {
                 _progress.update { it.copy(phase = if (before == OpPhase.PAUSED) OpPhase.RUNNING else before) }
             }
@@ -82,16 +91,14 @@ class Operation internal constructor(val id: Long, val kind: OpKind, val title: 
     }
 
     internal fun setPaused(paused: Boolean) {
-        if (_progress.value.isFinished) return
-        pausedFlow.value = paused
-        // Флаг — и в прогрессе: экран и уведомление видят паузу сразу, ещё до точки остановки.
-        _progress.update { it.copy(paused = paused) }
+        // Экран и уведомление видят паузу сразу, ещё до точки остановки.
+        _progress.update { if (it.isFinished) it else it.copy(paused = paused) }
     }
 
     internal fun finish(phase: OpPhase, summary: OpSummary?) {
         this.summary = summary
-        _progress.update { it.copy(phase = phase, prompt = null) }
-        result.complete(if (phase == OpPhase.CANCELLED) null else summary)
+        _progress.update { it.copy(phase = phase, prompt = null, paused = false, bytesPerSecond = 0) }
+        completion.complete(summary)
     }
 
     fun snapshot() = OpSnapshot(id, kind, title, progress.value, summary, startedMs)
@@ -107,8 +114,10 @@ class OperationQueue(
     /** «По очереди»: тяжёлые операции ([OpKind.heavy]) идут друг за другом, а не одновременно. */
     private val sequential: () -> Boolean = { false },
 ) {
-    /** Пропуск в очередь тяжёлых операций (один на всех, справедливый — по порядку запуска). */
-    private val heavyGate = Semaphore(1)
+    // Кольцевая очередь заявок. Слот освобождается при старте или отмене, а итог остаётся
+    // у самой операции по её id. Быстрая заявка не может затереть чужое завершение.
+    private val waiting = ArrayDeque<Operation>(MAX_WAITING)
+    private val running = HashSet<Operation>()
     private val ids = AtomicLong(1)
     private val _operations = MutableStateFlow<List<Operation>>(emptyList())
     val operations: StateFlow<List<Operation>> = _operations.asStateFlow()
@@ -120,30 +129,59 @@ class OperationQueue(
     }
 
     fun start(kind: OpKind, title: String, block: suspend (OpControl) -> OpSummary): Operation {
-        val op = Operation(ids.getAndIncrement(), kind, title)
-        _operations.update { it + op }
-        op.job = scope.launch(Dispatchers.IO) {
+        val op = Operation(ids.getAndIncrement(), kind, title, kind.heavy && sequential())
+        var phase = OpPhase.CANCELLED
+        var summary: OpSummary? = null
+        op.job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
-                val summary = if (kind.heavy && sequential()) {
-                    op.control.update { it.copy(phase = OpPhase.QUEUED) }
-                    heavyGate.withPermit {
-                        op.control.update { it.copy(phase = OpPhase.PREPARING) }
-                        // Поставленная на паузу в очереди — стартует уже на паузе.
-                        op.control.checkpoint()
-                        block(op.control)
-                    }
-                } else {
-                    block(op.control)
-                }
-                op.finish(OpPhase.DONE, summary)
+                op.control.update { it.copy(phase = OpPhase.PREPARING) }
+                op.control.checkpoint()
+                summary = block(op.control)
+                phase = OpPhase.DONE
             } catch (e: CancellationException) {
-                op.finish(OpPhase.CANCELLED, null)
+                throw e
             } catch (e: Throwable) {
-                op.finish(OpPhase.FAILED, OpSummary(errors = listOf(e.humanMessage())))
+                summary = OpSummary(errors = listOf(e.humanMessage()))
+                phase = OpPhase.FAILED
             }
+        }
+        _operations.update { it + op }
+        if (kind.heavy && !enqueue(op)) {
+            op.job.cancel()
+            op.finish(OpPhase.FAILED, OpSummary(errors = listOf("Очередь заполнена — дождитесь завершения операции и повторите")))
+            prune(op)
+            return op
+        }
+        // Выполняется ровно один раз, даже при отмене до входа в тело корутины.
+        op.job.invokeOnCompletion {
+            if (kind.heavy) synchronized(waiting) {
+                if (!running.remove(op)) waiting.remove(op)
+            }
+            op.finish(phase, summary)
+            if (kind.heavy) dispatch()
             prune(op)
         }
+        if (kind.heavy) dispatch() else op.job.start()
         return op
+    }
+
+    private fun enqueue(op: Operation): Boolean = synchronized(waiting) {
+        if (waiting.size == MAX_WAITING) return false
+        waiting.addLast(op)
+        true
+    }
+
+    /** Режим запоминаем при подаче. Как DRAIN, последовательная заявка ждёт всех предыдущих
+     * и не пускает следующие вперёд, даже если настройка за это время сменилась. */
+    private fun dispatch() {
+        while (true) {
+            val next = synchronized(waiting) {
+                if (waiting.isEmpty() || running.size >= MAX_PARALLEL) return
+                if (running.isNotEmpty() && (waiting.first().sequential || running.any { it.sequential })) return
+                waiting.removeFirst().also { running.add(it) }
+            }
+            next.job.start()
+        }
     }
 
     /**
@@ -151,14 +189,16 @@ class OperationQueue(
      * снекбаром); с ошибками — остаётся, пока его не уберут, но не больше [KEEP_FAILED] штук.
      * Без этого список рос бы весь сеанс, а каждый снимок для экрана перебирал его целиком.
      */
-    private suspend fun prune(op: Operation) {
+    private fun prune(op: Operation) {
         val clean = op.progress.value.phase != OpPhase.FAILED && op.summary?.errors.isNullOrEmpty()
         if (clean) {
-            delay(finishedVisibleMs)
-            _operations.update { list -> list.filterNot { it.id == op.id } }
+            scope.launch {
+                delay(finishedVisibleMs)
+                dismiss(op.id)
+            }
         } else {
             _operations.update { list ->
-                val failed = list.filter { it.progress.value.isFinished }
+                val failed = list.filter { it.progress.value.isFinished && !it.summary?.errors.isNullOrEmpty() }
                 if (failed.size <= KEEP_FAILED) list else list - failed.take(failed.size - KEEP_FAILED).toSet()
             }
         }
@@ -200,6 +240,8 @@ class OperationQueue(
     private fun find(id: Long) = _operations.value.firstOrNull { it.id == id }
 
     private companion object {
+        const val MAX_PARALLEL = 3
+        const val MAX_WAITING = 64
         const val KEEP_FAILED = 20
     }
 }

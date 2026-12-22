@@ -1,0 +1,233 @@
+package app.glassfm.core.fs
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
+
+class QueueInvariantTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @After fun tearDown() = scope.cancel()
+
+    @Test
+    fun `cancellation before dispatch still delivers a terminal result`() = runBlocking {
+        val queue = OperationQueue(scope)
+        scope.cancel()
+        for (kind in listOf(OpKind.RENAME, OpKind.MOVE)) {
+            val op = queue.start(kind, "отменена") { error("не должна стартовать") }
+            assertTrue(op.result.isCompleted)
+            assertNull(op.result.await())
+            assertEquals(OpPhase.CANCELLED, op.progress.value.phase)
+        }
+        assertFalse(queue.hasActive)
+    }
+
+    @Test
+    fun `serial queue preserves order through cancellation saturation and reuse`() = runBlocking {
+        withTimeout(15_000) {
+            val queue = OperationQueue(scope, sequential = { true })
+            val order = ConcurrentLinkedQueue<Int>()
+            val expected = mutableListOf<Int>()
+            val ids = HashSet<Long>()
+            repeat(3) { pass ->
+                val release = CompletableDeferred<Unit>()
+                val entered = CompletableDeferred<Unit>()
+                val first = queue.start(OpKind.MOVE, "занято") {
+                    entered.complete(Unit)
+                    release.await()
+                    OpSummary()
+                }
+                entered.await()
+                fun enqueue(i: Int) = queue.start(OpKind.COPY, i.toString()) {
+                    order.add(i)
+                    OpSummary(skipped = i.toLong())
+                }.also { assertTrue(ids.add(it.id)) }
+
+                val waiting = List(64) { enqueue(pass * 100 + it) }
+                val refused = enqueue(-1)
+                assertEquals(OpPhase.FAILED, refused.progress.value.phase)
+                assertTrue(refused.result.await()!!.errors.isNotEmpty())
+                assertTrue(waiting.all { it.progress.value.phase == OpPhase.QUEUED })
+                val cancelled = waiting[pass + 1]
+                queue.cancel(cancelled.id)
+                assertNull(cancelled.result.await())
+                val accepted = waiting - cancelled + enqueue(pass * 100 + 64)
+                queue.cancel(cancelled.id) // Старая метка не относится к новой заявке.
+                val light = queue.start(OpKind.CREATE, "папка") { OpSummary() }
+                assertEquals(OpSummary(), light.result.await())
+                release.complete(Unit)
+                first.result.await()
+                for (op in accepted) {
+                    val i = op.title.toInt()
+                    expected += i
+                    assertEquals(i.toLong(), op.result.await()!!.skipped)
+                    assertEquals(OpPhase.DONE, op.progress.value.phase)
+                }
+                assertEquals(expected, order.toList())
+            }
+            assertFalse(queue.hasActive)
+        }
+    }
+
+    @Test
+    fun `parallel work is bounded and switching to sequential drains older requests`() = runBlocking {
+        withTimeout(10_000) {
+            var serial = false
+            val queue = OperationQueue(scope, sequential = { serial })
+            val entered = List(3) { CompletableDeferred<Unit>() }
+            val release = List(3) { CompletableDeferred<Unit>() }
+            val active = AtomicInteger()
+            val parallel = List(3) { i ->
+                queue.start(OpKind.COPY, "копия $i") {
+                    active.incrementAndGet()
+                    entered[i].complete(Unit)
+                    release[i].await()
+                    active.decrementAndGet()
+                    OpSummary()
+                }
+            }
+            entered.forEach { it.await() }
+            val next = queue.start(OpKind.EXTRACT, "следующая") { OpSummary() }
+            assertEquals(OpPhase.QUEUED, next.progress.value.phase)
+            serial = true
+            val gate = CompletableDeferred<Unit>()
+            val alone = CompletableDeferred<Int>()
+            val exclusive = queue.start(OpKind.MOVE, "по очереди") {
+                alone.complete(active.get())
+                gate.await()
+                OpSummary()
+            }
+            serial = false
+            val after = queue.start(OpKind.COPY, "последняя") { OpSummary() }
+            release[1].complete(Unit)
+            next.result.await()
+            assertEquals(OpPhase.QUEUED, exclusive.progress.value.phase)
+            release.forEach { it.complete(Unit) }
+            parallel.forEach { it.result.await() }
+            assertEquals(0, alone.await())
+            assertEquals(OpPhase.QUEUED, after.progress.value.phase)
+            gate.complete(Unit)
+            assertEquals(OpSummary(), after.result.await())
+        }
+    }
+
+    @Test
+    fun `concurrent submissions and cancellations return only their own result`() = runBlocking {
+        withTimeout(15_000) {
+            val queue = OperationQueue(scope)
+            val active = AtomicInteger()
+            val peak = AtomicInteger()
+            val started = ConcurrentLinkedQueue<Int>()
+            val operations = List(48) { index ->
+                async(Dispatchers.Default) {
+                    val op = queue.start(OpKind.COPY, index.toString()) {
+                        started.add(index)
+                        peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
+                        try {
+                            yield()
+                            if (index % 5 == 0) throw IOException("сбой $index")
+                            OpSummary(skipped = index.toLong())
+                        } finally {
+                            active.decrementAndGet()
+                        }
+                    }
+                    if (index % 3 == 0) queue.cancel(op.id)
+                    op
+                }
+            }.awaitAll()
+            assertEquals(operations.size, operations.map { it.id }.distinct().size)
+            for ((index, op) in operations.withIndex()) {
+                val result = op.result.await()
+                val progress = op.progress.value
+                when {
+                    result == null -> {
+                        assertEquals(0, index % 3)
+                        assertEquals(OpPhase.CANCELLED, progress.phase)
+                    }
+                    index % 5 == 0 -> {
+                        assertEquals(listOf("сбой $index"), result.errors)
+                        assertEquals(OpPhase.FAILED, progress.phase)
+                    }
+                    else -> {
+                        assertEquals(index.toLong(), result.skipped)
+                        assertEquals(OpPhase.DONE, progress.phase)
+                    }
+                }
+                op.control.update { it.copy(phase = OpPhase.RUNNING) }
+                assertEquals(progress, op.progress.value)
+            }
+            assertEquals(started.size, started.toSet().size)
+            assertTrue(peak.get() in 1..3)
+            assertEquals(0, active.get())
+            assertFalse(queue.hasActive)
+        }
+    }
+
+    @Test
+    fun `shutdown finishes both running and queued requests`() = runBlocking {
+        withTimeout(10_000) {
+            val queue = OperationQueue(scope)
+            val entered = CompletableDeferred<Unit>()
+            val operations = List(32) {
+                queue.start(OpKind.EXTRACT, "распаковка") {
+                    entered.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+            entered.await()
+            scope.cancel()
+            for (op in operations) {
+                assertNull(op.result.await())
+                assertEquals(OpPhase.CANCELLED, op.progress.value.phase)
+            }
+            assertFalse(queue.hasActive)
+        }
+    }
+
+    @Test
+    fun `cancellation releases paused and waiting operations exactly once`() = runBlocking {
+        withTimeout(10_000) {
+            val queue = OperationQueue(scope, sequential = { true })
+            val waiting = queue.start(OpKind.EXTRACT, "пароль") { control ->
+                control.ask(Prompt.Password("a.zip", false))
+                OpSummary()
+            }
+            waiting.progress.first { it.phase == OpPhase.WAITING }
+            val paused = queue.start(OpKind.MOVE, "пауза") { error("не должна стартовать") }
+            queue.pause(paused.id)
+            val last = queue.start(OpKind.COPY, "после отмены") { OpSummary() }
+            queue.cancel(waiting.id)
+            assertNull(waiting.result.await())
+            paused.progress.first { it.phase == OpPhase.PAUSED }
+            queue.cancel(paused.id)
+            assertNull(paused.result.await())
+            assertEquals(OpSummary(), last.result.await())
+            for (op in listOf(paused, waiting)) {
+                queue.answer(op.id, Answer(Choice.OK))
+                queue.pause(op.id)
+                assertNull(op.progress.value.prompt)
+                assertFalse(op.isPaused)
+                assertFalse(op.progress.value.paused)
+                assertEquals(OpPhase.CANCELLED, op.progress.value.phase)
+            }
+        }
+    }
+}

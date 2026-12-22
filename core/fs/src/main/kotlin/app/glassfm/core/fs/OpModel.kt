@@ -18,7 +18,7 @@ enum class OpKind(val verb: String, val heavy: Boolean) {
     IMPORT("Сохранение", true),
 }
 
-/** [QUEUED] — ждёт своей очереди (режим «по очереди»), [PAUSED] — остановлена человеком. */
+/** [QUEUED] — ждёт свободного места для запуска, [PAUSED] — остановлена человеком. */
 enum class OpPhase { QUEUED, PREPARING, RUNNING, WAITING, PAUSED, DONE, FAILED, CANCELLED }
 
 /** Вопрос человеку посреди операции. */

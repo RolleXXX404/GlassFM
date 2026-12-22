@@ -1,10 +1,35 @@
 package app.glassfm.core.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ServerAddressTest {
+    @Test
+    fun `an explicitly invalid port or damaged IPv6 literal cannot select another endpoint`() {
+        for (url in listOf(
+            "sftp://host:0/folder", "sftp://host:65536", "https://host:x", "ftp://host:/a",
+            "http://[::1", "http://[::1]text", "https://host:8080:90/", "smb://host\\folder/",
+            "http://[bad:host]:123", "http://host:+80/",
+        )) assertNull(url, ServerAddress.parse(url))
+        assertFalse(ServerAddress.validHost("nas:2222"))
+        assertFalse(ServerAddress.validHost("user@server"))
+        assertEquals(1, ServerAddress.parse("sftp://host:1")?.port)
+        assertEquals(65535, ServerAddress.parse("https://[::1]:65535/folder")?.port)
+    }
+
+    @Test
+    fun `diagnostics never contain the password supplied in a server link`() {
+        val secret = "секрет-для-теста"
+        val address = ServerAddress.parse("sftp://user:$secret@nas.local:2222/files")!!
+        val server = RemoteServer("1", address.protocol, address.host, password = address.password)
+        assertEquals(secret, server.password)
+        assertFalse(address.toString().contains(secret))
+        assertFalse(server.toString().contains(secret))
+        assertFalse(server.startUrl.contains(secret))
+    }
+
     @Test
     fun `links from server settings fill the dialog`() {
         assertEquals(

@@ -47,6 +47,9 @@ data class RemoteServer(
     val startUrl: String get() = path.trim('/').let { if (it.isEmpty()) rootUrl else "$authority/$it" }
 
     val title: String get() = label.ifBlank { if (user.isNotEmpty()) "$user@$host" else host }
+
+    // Объект входит в состояния экранов и сообщения об ошибках тестов.
+    override fun toString() = "RemoteServer(protocol=$protocol, port=$port)"
 }
 
 /**
@@ -63,6 +66,8 @@ data class ServerAddress(
     val password: String,
     val path: String,
 ) {
+    override fun toString() = "ServerAddress(protocol=$protocol, port=$port)"
+
     companion object {
         private val SCHEMES = mapOf(
             "http" to Protocol.WEBDAV, "dav" to Protocol.WEBDAV, "webdav" to Protocol.WEBDAV,
@@ -77,7 +82,7 @@ data class ServerAddress(
             val t = text.trim()
             if (t.startsWith("\\\\")) {
                 val parts = t.trimStart('\\').split('\\').filter { it.isNotEmpty() }
-                val host = parts.firstOrNull() ?: return null
+                val host = parts.firstOrNull()?.takeIf(::validHost) ?: return null
                 return ServerAddress(Protocol.SMB, host, null, "", "", parts.drop(1).joinToString("/"))
             }
             val scheme = t.substringBefore("://", "").lowercase()
@@ -88,18 +93,33 @@ data class ServerAddress(
             val userInfo = authority.substringBeforeLast('@', "")
             val hostPort = authority.substringAfterLast('@')
             val host: String
-            val portText: String
+            val portText: String?
             if (hostPort.startsWith("[")) {
-                host = hostPort.substringAfter('[').substringBefore(']')
-                portText = hostPort.substringAfter("]:", "")
+                val end = hostPort.indexOf(']')
+                if (end <= 1) return null
+                host = hostPort.substring(1, end)
+                if (':' !in host) return null
+                val tail = hostPort.substring(end + 1)
+                if (tail.isNotEmpty() && !tail.startsWith(':')) return null
+                portText = tail.takeIf { it.isNotEmpty() }?.drop(1)
             } else {
                 host = hostPort.substringBefore(':')
-                portText = hostPort.substringAfter(':', "")
+                portText = if (':' in hostPort) hostPort.substringAfter(':') else null
             }
-            if (host.isBlank() || host.any { it.isWhitespace() }) return null
-            val port = portText.toIntOrNull()?.takeIf { it in 1..65535 && it != protocol.defaultPort }
+            if (!validHost(host)) return null
+            val port = portText?.let { explicit ->
+                if (explicit.any { it !in '0'..'9' }) return null
+                val number = explicit.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+                number.takeUnless { it == protocol.defaultPort }
+            }
             val path = rawPath.split('/').filter { it.isNotEmpty() }.joinToString("/") { decode(it) }
             return ServerAddress(protocol, host, port, decode(userInfo.substringBefore(':')), decode(userInfo.substringAfter(':', "")), path)
+        }
+
+        fun validHost(value: String): Boolean {
+            if (value.isBlank() || value.any { it.isWhitespace() || it.isISOControl() || it in "/\\@?#[]" }) return false
+            // С двоеточием здесь допустим только IPv6. Разбор URI не выполняет сетевых запросов.
+            return ':' !in value || runCatching { java.net.URI("http://[$value]/").host != null }.getOrDefault(false)
         }
 
         private fun decode(s: String): String =

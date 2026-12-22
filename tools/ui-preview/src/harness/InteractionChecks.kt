@@ -46,6 +46,8 @@ import app.glassfm.core.fs.Prompt
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.Location
+import app.glassfm.core.model.Protocol
+import app.glassfm.core.model.RemoteServer
 import app.glassfm.core.model.SearchQuery
 import app.glassfm.core.model.StorageAccess
 import app.glassfm.core.model.StoragePage
@@ -111,9 +113,12 @@ private class Screen(
 
     fun disabled(label: String) = SemanticsProperties.Disabled in button(label).config
 
-    fun type(text: String) {
+    fun type(text: String, replacing: String? = null) {
         val field = scene.semanticsOwners.flatMap { it.rootSemanticsNode.walk() }
-            .last { it.config.getOrNull(SemanticsActions.SetText) != null && !it.boundsInWindow.isEmpty }
+            .last {
+                it.config.getOrNull(SemanticsActions.SetText) != null && !it.boundsInWindow.isEmpty &&
+                    (replacing == null || it.config.getOrNull(SemanticsProperties.EditableText)?.text == replacing)
+            }
         check(field.config[SemanticsActions.SetText].action?.invoke(AnnotatedString(text)) == true)
         settle()
     }
@@ -313,6 +318,45 @@ private fun conflictChecks() {
     println("OK • защита папки при конфликте и безопасный первый выбор с пульта")
 }
 
+private fun serverChecks() {
+    val actions = mutableListOf<WsAction>()
+    val original = RemoteServer(
+        "n", Protocol.WEBDAVS, "nas.local", port = 5006, user = "ivan", password = "первый",
+        path = "docs", allowSelfSigned = true,
+    )
+    val state = ui(pane(1)).copy(dialog = WsDialog.ServerEdit(original))
+    Screen(640, 890) { WorkspaceScreen(state, { actions += it }, snack()) }.use { screen ->
+        fun saved(): RemoteServer {
+            screen.tap("Подключить")
+            return (actions.single() as WsAction.SaveServer).server.also { actions.clear() }
+        }
+        screen.settle()
+        screen.type("work", replacing = "docs")
+        check(saved() == original.copy(path = "work"))
+        screen.tap("Показать пароль")
+        screen.type("files.local", replacing = "nas.local")
+        check(screen.contains("Показать пароль"))
+        val moved = saved()
+        check(moved.host == "files.local" && moved.password.isEmpty() && !moved.allowSelfSigned)
+        screen.type("https://maria:p%40ss@other.local:443/photos", replacing = "files.local")
+        val pasted = saved()
+        check(pasted.password == "p@ss" && pasted.user == "maria" && pasted.host == "other.local")
+        screen.type("alex", replacing = "maria")
+        check(saved().password.isEmpty())
+        screen.type("sftp://alex:test@nas.local:2222", replacing = "other.local")
+        check(saved().password == "test")
+        screen.type("2223", replacing = "2222")
+        check(saved().password.isEmpty())
+        screen.type("655360", replacing = "2223")
+        check(screen.disabled("Подключить"))
+        screen.type("https://test:второй@cloud.local", replacing = "nas.local")
+        check(saved().password == "второй")
+        screen.tap("Яндекс.Диск")
+        check(saved().password.isEmpty())
+    }
+    println("OK • смена сервера, пользователя, порта и шаблона не переносит пароль")
+}
+
 private fun incomingChecks() {
     val actions = mutableListOf<WsAction>()
     var state by mutableStateOf(ui(pane(1, Location.Trash, emptyList())).copy(incoming = IncomingShare(3)))
@@ -421,6 +465,7 @@ internal fun checkInteractions() {
     conflictChecks()
     filterChecks()
     incomingChecks()
+    serverChecks()
     passwordChecks()
     reflectionChecks()
     settingsChecks()

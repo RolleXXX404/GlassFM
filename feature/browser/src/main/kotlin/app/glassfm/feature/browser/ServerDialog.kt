@@ -10,6 +10,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,15 +75,48 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
     var domain by remember(start) { mutableStateOf(start?.domain ?: "") }
     var label by remember(start) { mutableStateOf(start?.label ?: "") }
     var selfSigned by remember(start) { mutableStateOf(start?.allowSelfSigned ?: false) }
+    var passwordCleared by remember(start) { mutableStateOf(false) }
+    var passwordField by remember(start) { mutableIntStateOf(0) }
+    var sharesCurrent by remember(start) { mutableStateOf(true) }
+
+    fun effectivePort(): Int? = if (port.isEmpty()) protocol.defaultPort else port.toIntOrNull()
+
+    /** Сбрасываем доступ синхронно, чтобы даже нажатие сразу после вставки не отправило старый пароль. */
+    fun changeConnection(change: () -> Unit) {
+        val oldProtocol = protocol
+        val oldHost = host.trim()
+        val oldPort = effectivePort()
+        val oldUser = user.trim()
+        val oldDomain = domain.trim()
+        change()
+        val moved = oldProtocol != protocol || !oldHost.equals(host.trim(), ignoreCase = true) || oldPort != effectivePort()
+        if (!moved && oldUser == user.trim() && oldDomain == domain.trim()) return
+        if (moved) selfSigned = false
+        if (password.isNotEmpty()) passwordCleared = true
+        password = ""
+        passwordField++
+        sharesCurrent = false
+    }
 
     /** Ссылка целиком ("https://…/remote.php/dav/files/me", "\\NAS\Public") — по полям. */
     fun applyAddress(text: String): Boolean {
         val a = ServerAddress.parse(text) ?: return false
-        protocol = a.protocol
-        host = a.host
-        port = a.port?.toString() ?: ""
-        if (a.user.isNotEmpty()) user = a.user
-        if (a.password.isNotEmpty()) password = a.password
+        changeConnection {
+            if (!host.trim().equals(a.host, true)) {
+                user = ""
+                domain = ""
+            }
+            protocol = a.protocol
+            host = a.host
+            port = a.port?.toString() ?: ""
+            if (a.user.isNotEmpty()) user = a.user
+        }
+        if (a.password.isNotEmpty()) {
+            password = a.password
+            passwordCleared = false
+            passwordField++
+            sharesCurrent = false
+        }
         path = a.path
         return true
     }
@@ -136,12 +171,12 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
         if (k != Kind.YANDEX && label == DavPreset.YANDEX.label) label = ""
     }
 
-    val invalidPort = port.isNotBlank() && (port.toIntOrNull() ?: 0) !in 1..65535
+    val invalidPort = port.isNotEmpty() && (port.any { it !in '0'..'9' } || (port.toIntOrNull() ?: 0) !in 1..65535)
     val error = when {
         invalidPort -> "Порт должен быть от 1 до 65535"
         host.isBlank() -> "Укажите адрес сервера"
-        "://" in host && ServerAddress.parse(host) == null -> "Ссылка неполная — нужен адрес сервера после «://»"
-        "://" !in host && (host.contains('/') || host.contains(' ')) -> "Укажите имя или IP без «/». Для папки есть отдельное поле."
+        "://" in host && ServerAddress.parse(host) == null -> "Проверьте адрес и порт в ссылке"
+        "://" !in host && !ServerAddress.validHost(host.trim()) -> "Укажите имя или IP. Для порта и папки есть отдельные поля."
         preset == DavPreset.NEXTCLOUD && path.trim('/') == NEXTCLOUD_FILES.trim('/') -> "Укажите пользователя — папка Nextcloud называется по нему"
         else -> null
     }
@@ -179,7 +214,7 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                Kind.entries.forEach { k -> GlassChip(k.label, k == kind, { choose(k) }) }
+                Kind.entries.forEach { k -> GlassChip(k.label, k == kind, { changeConnection { choose(k) } }) }
             }
             Text(kind.caption, fontSize = 12.sp, color = GlassColors.TextMid)
             if (kind == Kind.WEBDAV) {
@@ -189,21 +224,24 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Подставить:", fontSize = 12.sp, color = GlassColors.TextMid)
-                    listOf(DavPreset.NEXTCLOUD, DavPreset.SYNOLOGY).forEach { p -> GlassChip(p.label, p == preset, { applyPreset(p) }) }
+                    listOf(DavPreset.NEXTCLOUD, DavPreset.SYNOLOGY).forEach { p -> GlassChip(p.label, p == preset, { changeConnection { applyPreset(p) } }) }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 GlassTextField(
                     host,
-                    // Вставили ссылку (длина выросла скачком) — сразу по полям; набранную — при уходе из поля.
-                    { v -> if (!(v.length - host.length > 1 && applyAddress(v))) host = v },
+                    // При замене адреса вставленная ссылка может быть и короче старой.
+                    { v ->
+                        val pasted = v.length - host.length > 1 || ("://" in v && "://" !in host)
+                        if (!pasted || !applyAddress(v)) changeConnection { host = v }
+                    },
                     Modifier.weight(1f).onFocusChanged { if (!it.isFocused && "://" in host) applyAddress(host) },
                     label = "Адрес сервера",
                     placeholder = if (dav) "cloud.example.com" else "nas.local",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                 )
                 GlassTextField(
-                    port, { port = it.filter(Char::isDigit).take(5) }, Modifier.width(96.dp),
+                    port, { v -> changeConnection { port = v } }, Modifier.width(96.dp),
                     label = "Порт", placeholder = protocol.defaultPort.toString(), isError = invalidPort,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                 )
@@ -214,7 +252,7 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
                 { v ->
                     // Папка Nextcloud называется по пользователю — меняется вместе с ним.
                     if (path == NEXTCLOUD_FILES + user.trim()) path = NEXTCLOUD_FILES + v.trim()
-                    user = v
+                    changeConnection { user = v }
                 },
                 Modifier.fillMaxWidth(),
                 label = if (preset == DavPreset.YANDEX) "Логин Яндекса" else "Пользователь",
@@ -225,9 +263,18 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
                     else -> "Пользователь (пусто — гость)"
                 },
             )
-            GlassPasswordField(password, { password = it }, Modifier.fillMaxWidth(), label = if (preset == DavPreset.YANDEX) "Пароль приложения" else "Пароль")
+            if (passwordCleared) Text(
+                "Пароль очищен. Для нового подключения введите его заново.",
+                color = GlassColors.Amber, fontSize = 12.sp,
+            )
+            key(start, passwordField) {
+                GlassPasswordField(
+                    password, { password = it; passwordCleared = false; sharesCurrent = false }, Modifier.fillMaxWidth(),
+                    label = if (preset == DavPreset.YANDEX) "Пароль приложения" else "Пароль",
+                )
+            }
             if (protocol == Protocol.SMB) {
-                GlassTextField(domain, { domain = it }, Modifier.fillMaxWidth(), label = "Домен Windows", placeholder = "Необязательно")
+                GlassTextField(domain, { v -> changeConnection { domain = v } }, Modifier.fillMaxWidth(), label = "Домен Windows", placeholder = "Необязательно")
             }
             GlassTextField(
                 path, { path = it }, Modifier.fillMaxWidth(),
@@ -239,15 +286,23 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
                 },
             )
             if (protocol == Protocol.SMB) {
-                SharesPicker(shares, enabled = host.isNotBlank() && "://" !in host, chosen = path.trim('/').substringBefore('/'), onLoad = { onAction(WsAction.LoadShares(build())) }) { path = it }
+                SharesPicker(
+                    shares.takeIf { sharesCurrent }, enabled = error == null && "://" !in host,
+                    chosen = path.trim('/').substringBefore('/'),
+                    onLoad = { sharesCurrent = true; onAction(WsAction.LoadShares(build())) },
+                ) { path = it }
             }
             GlassTextField(label, { label = it }, Modifier.fillMaxWidth(), label = "Название", placeholder = "Необязательно")
             when (kind) {
-                Kind.FTP -> CheckRow("Шифрование TLS (FTPS)", protocol == Protocol.FTPS, { protocol = if (it) Protocol.FTPS else Protocol.FTP })
+                Kind.FTP -> CheckRow("Шифрование TLS (FTPS)", protocol == Protocol.FTPS, { tls ->
+                    changeConnection { protocol = if (tls) Protocol.FTPS else Protocol.FTP }
+                })
                 Kind.WEBDAV -> CheckRow("Шифрование HTTPS", protocol == Protocol.WEBDAVS, { https ->
-                    protocol = if (https) Protocol.WEBDAVS else Protocol.WEBDAV
-                    // У Synology порты WebDAV парные: 5005 — HTTP, 5006 — HTTPS.
-                    if (port == "5005" || port == SYNOLOGY_PORT) port = if (https) SYNOLOGY_PORT else "5005"
+                    changeConnection {
+                        protocol = if (https) Protocol.WEBDAVS else Protocol.WEBDAV
+                        // У Synology порты WebDAV парные: 5005 — HTTP, 5006 — HTTPS.
+                        if (port == "5005" || port == SYNOLOGY_PORT) port = if (https) SYNOLOGY_PORT else "5005"
+                    }
                 })
                 else -> Unit
             }

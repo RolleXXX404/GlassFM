@@ -65,6 +65,7 @@ class FileOperations(
             // Перенос внутри тома мгновенный: такие объекты не обходим ради подсчёта байтов.
             measureAll(items, run) { item -> move && vfs(item.path) === dest && dest.canRename(item.path, destDir) }
             checkSpace(destDir, run.plannedBytes)
+            val separate = protectSelection(items, dest, destDir, move)
             for (item in items) {
                 currentCoroutineContext().ensureActive()
                 guarded(run, item) {
@@ -75,7 +76,7 @@ class FileOperations(
                             run.skipped++
                             run.advance(1, 0)
                         }
-                        else -> place(item, Paths.join(destDir, item.name), move, run, record = true)
+                        else -> place(item, separate[item.path] ?: Paths.join(destDir, item.name), move, run, record = true)
                     }
                 }
             }
@@ -83,6 +84,35 @@ class FileOperations(
         }
 
     private fun sameDir(a: String?, b: String): Boolean = a != null && a.trimEnd('/') == b.trimEnd('/')
+
+    /**
+     * В результатах поиска могут быть выбраны и a/y, и b/y. При вставке в a нельзя
+     * заменить a/y или объединить с ним папку, даже если его самого уже скопировали.
+     * Отдельные имена выбираем до записей, в стабильном порядке. Сами операции идут
+     * в порядке выбора пользователя.
+     */
+    private suspend fun protectSelection(items: List<FileItem>, dest: Vfs, dir: String, move: Boolean): Map<String, String> {
+        if (items.size < 2) return emptyMap()
+        val prefix = dir.trimEnd('/') + "/"
+        val sourceRoots = items.asSequence().filter { it.path.startsWith(prefix) }
+            .map { it.path.removePrefix(prefix).substringBefore('/').lowercase() }.toHashSet()
+        if (sourceRoots.isEmpty()) return emptyMap()
+        fun alreadyHere(item: FileItem) = sameDir(Paths.parent(item.path), dir)
+        val reserved = items.mapTo(HashSet()) { it.name.lowercase() }
+        val targets = HashMap<String, String>()
+        val conflicts = items.filter { it.name.lowercase() in sourceRoots && !(move && alreadyHere(it)) }
+        for (item in conflicts.sortedWith(compareBy<FileItem> { !alreadyHere(it) }.thenBy { it.path })) {
+            currentCoroutineContext().ensureActive()
+            // На томе с учётом регистра «Y» может быть свободно при занятом «y».
+            if (!alreadyHere(item) && dest.stat(Paths.join(dir, item.name)) == null) continue
+            val name = Names.unique(item.name, item.isDirectory) { candidate ->
+                candidate.lowercase() in reserved || dest.stat(Paths.join(dir, candidate)) != null
+            }
+            reserved += name.lowercase()
+            targets[item.path] = Paths.join(dir, name)
+        }
+        return targets
+    }
 
     /** Локальный путь назначения может вести в источник через ссылку или его другое имя. */
     private fun pointsInside(dest: Vfs, directory: String, source: String): Boolean {

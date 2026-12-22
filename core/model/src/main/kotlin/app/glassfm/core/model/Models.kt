@@ -15,8 +15,11 @@ data class FileItem(
     /** Сервер может не сообщить размер. В этом случае sizeBytes равен нулю для отображения. */
     val sizeKnown: Boolean = true,
 ) {
-    /** Расширение без точки, в нижнем регистре. У «.bashrc» расширения нет — это скрытое имя. */
-    val extension: String get() = if (isDirectory) "" else extensionOf(name)
+    // У неизменяемого имени расширение одно. При сортировке по типу оно нужно много раз,
+    // при простом листинге невыведенные на экран строки обходятся без его вычисления.
+    @Volatile private var cachedExtension: String? = null
+    val extension: String
+        get() = if (isDirectory) "" else cachedExtension ?: extensionOf(name).also { cachedExtension = it }
     val category: FileCategory get() = if (isDirectory) FileCategory.OTHER else FileCategory.fromExtension(extension)
 }
 

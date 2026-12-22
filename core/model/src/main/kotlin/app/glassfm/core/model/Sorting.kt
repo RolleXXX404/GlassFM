@@ -20,37 +20,56 @@ data class SortSpec(
  * Без выделения памяти: при сортировке папки на сто тысяч файлов сравнений — миллионы.
  */
 object NaturalOrder : Comparator<String> {
+    private fun digit(code: Int): Int = when {
+        code in 48..57 -> code - 48
+        code < 128 -> -1
+        else -> Character.digit(code, 10)
+    }
+
+    private fun digitAt(s: String, index: Int) = if (index < s.length) digit(s.codePointAt(index)) else -1
+
     override fun compare(a: String, b: String): Int {
         var i = 0
         var j = 0
         while (i < a.length && j < b.length) {
-            val ca = a[i]
-            val cb = b[j]
-            if (ca.isDigit() && cb.isDigit()) {
-                val si = i
-                val sj = j
-                while (i < a.length && a[i].isDigit()) i++
-                while (j < b.length && b[j].isDigit()) j++
-                // Значащие цифры: без ведущих нулей.
-                var za = si
-                while (za < i - 1 && a[za] == '0') za++
-                var zb = sj
-                while (zb < j - 1 && b[zb] == '0') zb++
-                val la = i - za
-                val lb = j - zb
-                if (la != lb) return la - lb
-                for (k in 0 until la) {
-                    val d = a[za + k] - b[zb + k]
-                    if (d != 0) return d
+            val ca = a.codePointAt(i)
+            val cb = b.codePointAt(j)
+            var da = digit(ca)
+            var db = digit(cb)
+            if (da >= 0 && db >= 0) {
+                var zeros = 0
+                while (da == 0) {
+                    zeros++
+                    i += Character.charCount(a.codePointAt(i))
+                    da = digitAt(a, i)
                 }
-                val zeros = (i - si) - (j - sj)
+                while (db == 0) {
+                    zeros--
+                    j += Character.charCount(b.codePointAt(j))
+                    db = digitAt(b, j)
+                }
+                // Сначала длина значащей части в цифрах, затем первая разная цифра.
+                // Число может быть длиннее Long, а цифра — занимать два Char.
+                var difference = 0
+                while (da >= 0 && db >= 0) {
+                    if (difference == 0) difference = da - db
+                    i += Character.charCount(a.codePointAt(i))
+                    j += Character.charCount(b.codePointAt(j))
+                    da = digitAt(a, i)
+                    db = digitAt(b, j)
+                }
+                if (da >= 0) return 1
+                if (db >= 0) return -1
+                if (difference != 0) return difference
                 if (zeros != 0) return zeros
             } else {
-                val la = ca.lowercaseChar()
-                val lb = cb.lowercaseChar()
+                // Все алфавиты используют одно место чисел в порядке символов.
+                // Иначе сравнения числа, буквы и цифры другого алфавита образуют цикл.
+                val la = if (da >= 0) '0'.code else Character.toLowerCase(ca)
+                val lb = if (db >= 0) '0'.code else Character.toLowerCase(cb)
                 if (la != lb) return la.compareTo(lb)
-                i++
-                j++
+                i += Character.charCount(ca)
+                j += Character.charCount(cb)
             }
         }
         val rest = (a.length - i) - (b.length - j)
@@ -58,27 +77,38 @@ object NaturalOrder : Comparator<String> {
     }
 }
 
-fun SortSpec.comparator(): Comparator<FileItem> {
-    val byName = Comparator<FileItem> { x, y -> NaturalOrder.compare(x.name, y.name) }
-    val base: Comparator<FileItem> = when (key) {
-        SortKey.NAME -> byName
-        // Папки «весят» столько, сколько в них объектов — так сортирует Dolphin.
-        SortKey.SIZE -> compareBy<FileItem> { if (it.isDirectory) it.childCount.toLong() else it.sizeBytes }.then(byName)
-        SortKey.MODIFIED -> compareBy<FileItem> { it.modifiedMs }.then(byName)
-        SortKey.TYPE -> compareBy<FileItem> { it.extension }.then(byName)
+private fun FileItem.sortSize() = if (isDirectory) childCount.toLong() else sizeBytes
+
+fun SortSpec.comparator(): Comparator<FileItem> = Comparator { left, right ->
+    if (foldersFirst && left.isDirectory != right.isDirectory) {
+        return@Comparator if (left.isDirectory) -1 else 1
     }
-    val directed = if (descending) base.reversed() else base
-    return if (foldersFirst) compareByDescending<FileItem> { it.isDirectory }.then(directed) else directed
+    val a = if (descending) right else left
+    val b = if (descending) left else right
+    // Прямые сравнения чисел не создают объектов Long на каждую пару.
+    val byKey = when (key) {
+        SortKey.NAME -> 0
+        SortKey.SIZE -> a.sortSize().compareTo(b.sortSize())
+        SortKey.MODIFIED -> a.modifiedMs.compareTo(b.modifiedMs)
+        SortKey.TYPE -> a.extension.compareTo(b.extension)
+    }
+    if (byKey != 0) return@Comparator byKey
+    val byName = NaturalOrder.compare(a.name, b.name)
+    if (byName != 0) byName else a.path.compareTo(b.path)
 }
 
-/** Что увидит человек: без скрытых (если не просили), отфильтровано по подстроке, отсортировано. */
-fun arrange(items: List<FileItem>, sort: SortSpec, showHidden: Boolean, filter: String = ""): List<FileItem> {
+/** null сохраняет порядок источника (недавние файлы, корзина). Входной список не изменяем. */
+fun arrange(items: List<FileItem>, sort: SortSpec?, showHidden: Boolean, filter: String = ""): List<FileItem> {
     val needle = filter.trim().lowercase()
-    return items.asSequence()
-        .filter { showHidden || !it.isHidden }
-        .filter { needle.isEmpty() || it.name.lowercase().contains(needle) }
-        .sortedWith(sort.comparator())
-        .toList()
+    if (sort == null && showHidden && needle.isEmpty()) return items
+    val visible = if (needle.isEmpty()) ArrayList<FileItem>(items.size) else ArrayList()
+    for (item in items) {
+        if (!showHidden && item.isHidden) continue
+        if (needle.isNotEmpty() && !item.name.lowercase().contains(needle)) continue
+        visible.add(item)
+    }
+    if (sort != null && visible.size > 1) visible.sortWith(sort.comparator())
+    return visible
 }
 
 enum class ViewMode(val label: String) {

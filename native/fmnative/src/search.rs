@@ -198,7 +198,7 @@ pub fn search(root: &Path, q: &Query, mut limit: usize, checker: &Checker) -> io
             }
             let path = entry.path();
             if let Some(text) = needle {
-                if !contents.matches(&path, size, text, checker) {
+                if !contents.matches(&path, &meta, text, checker) {
                     continue;
                 }
             }

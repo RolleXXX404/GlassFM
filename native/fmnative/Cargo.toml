@@ -12,6 +12,10 @@ jni = "0.21"
 # RAR 4/5: официальный UnRAR (исходник RARLAB, распаковка разрешена его лицензией).
 unrar-ng-sys = "0.7.7"
 
+[target.'cfg(unix)'.dependencies]
+# Флаги открытия без перехода по ссылке и ожидания канала при смене типа файла.
+libc = "0.2"
+
 [profile.release]
 opt-level = 3
 lto = true

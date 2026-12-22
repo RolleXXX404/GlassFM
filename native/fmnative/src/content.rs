@@ -2,13 +2,26 @@
 //! для всего обхода. Кодировка выбирается по всему файлу, включая конец.
 
 use crate::cancel::Checker;
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{self, Read, Seek};
 use std::path::Path;
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const BLOCK: usize = 128 * 1024;
 const BINARY_PROBE: usize = 8192;
+
+fn same_file(expected: &Metadata, current: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if expected.dev() != current.dev() || expected.ino() != current.ino() {
+            return false;
+        }
+    }
+    current.is_file()
+        && expected.len() == current.len()
+        && expected.modified().ok() == current.modified().ok()
+}
 
 #[derive(Default)]
 pub(super) struct ContentSearch {
@@ -20,18 +33,32 @@ impl ContentSearch {
     pub(super) fn matches(
         &mut self,
         path: &Path,
-        size: u64,
+        expected: &Metadata,
         needle: &str,
         checker: &Checker,
     ) -> bool {
-        if size == 0 || size > MAX_BYTES || checker.stop() {
+        let size = expected.len();
+        if !expected.is_file() || size == 0 || size > MAX_BYTES || checker.stop() {
             return false;
         }
-        let Ok(mut file) = File::open(path) else {
+        let mut options = File::options();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let Ok(mut file) = options.open(path) else {
             return false;
         };
-        self.search(&mut file, size as usize, needle, checker)
-            .unwrap_or(false)
+        // Между readdir, открытием и выдачей результата имя может перейти к другому файлу.
+        file.metadata().is_ok_and(|m| same_file(expected, &m))
+            && self
+                .search(&mut file, size as usize, needle, checker)
+                .unwrap_or(false)
+            && path
+                .symlink_metadata()
+                .is_ok_and(|m| same_file(expected, &m))
     }
 
     fn search(

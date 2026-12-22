@@ -42,6 +42,8 @@ object NativeCheck {
         val sandbox = Files.createTempDirectory("glassfm-native").toFile()
         try {
             val root = Trees.varied(File(sandbox, "tree"))
+            File(root, "доклад.txt").writeText("На столе лежит ЗЕЛЁНАЯ ТЕТРАДЬ")
+            File(root, "диалог.md").writeText("Встреча №7", charset("windows-1251"))
             report.check("native.list", "Листинг: Rust против java.io") { c -> list(c, root) }
             report.check("native.search", "Поиск: Rust против Kotlin") { c -> search(c, root) }
             report.check("native.scan", "Анализ места: Rust против Kotlin") { c -> scan(c, root) }
@@ -122,12 +124,17 @@ object NativeCheck {
             SearchQuery("внутри", includeHidden = true),
             SearchQuery("ссылк"),
             SearchQuery("файл"),
+            SearchQuery("зелёная тетрадь", contents = true),
+            SearchQuery("встреча №7", category = FileCategory.DOCUMENTS, contents = true),
         )
         val now = System.currentTimeMillis()
         for (q in queries) {
             val rust = runBlocking { analyzer.search(root.path, q, 1000) }
             val kotlin = runBlocking { analyzer.kotlinSearch(root.path, q, 1000, now) }
             val label = describe(q)
+            if (q.contents && (rust.size != 1 || kotlin.size != 1)) {
+                c.error("NAT-002", "Запрос $label: ожидалось одно совпадение в тексте, Rust ${rust.size}, Kotlin ${kotlin.size}")
+            }
             val onlyRust = rust.map { it.path }.toSet() - kotlin.map { it.path }.toSet()
             val onlyKotlin = kotlin.map { it.path }.toSet() - rust.map { it.path }.toSet()
             if (onlyRust.isNotEmpty() || onlyKotlin.isNotEmpty()) {
@@ -152,6 +159,7 @@ object NativeCheck {
         q.category?.let { append(" тип=").append(it.name) }
         if (q.size != SizeFilter.ANY) append(" размер=").append(q.size.name)
         if (q.includeHidden) append(" +скрытые")
+        if (q.contents) append(" +текст")
     }
 
     private fun scan(c: Check, root: File) {

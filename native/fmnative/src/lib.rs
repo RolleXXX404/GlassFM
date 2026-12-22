@@ -388,6 +388,27 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn content_open_refuses_a_file_replaced_by_a_link() {
+        let root = tree("content-link");
+        let source = root.join("notes.txt");
+        let original = root.join("original.txt");
+        let expected = fs::symlink_metadata(&source).unwrap();
+        let check = Checker::new(0);
+        let mut reader = content::ContentSearch::default();
+        assert!(reader.matches(&source, &expected, "молоко", &check));
+        fs::rename(&source, &original).unwrap();
+        std::os::unix::fs::symlink(&original, &source).unwrap();
+        let follows_link = reader.matches(&source, &expected, "молоко", &check);
+        fs::remove_file(&source).unwrap();
+        fs::copy(&original, &source).unwrap();
+        let switched_file = reader.matches(&source, &expected, "молоко", &check);
+        fs::remove_dir_all(root).unwrap();
+        assert!(!follows_link);
+        assert!(!switched_file);
+    }
+
+    #[test]
     fn category_follows_kotlin_rules() {
         assert_eq!(category::category_of("A.PNG"), 0);
         assert_eq!(category::category_of("app.apk"), 5);

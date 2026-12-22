@@ -178,7 +178,9 @@ class HybridStorageAnalyzer : StorageAnalyzer {
     }
 
     internal suspend fun kotlinSearch(root: String, q: SearchQuery, limit: Int, now: Long): List<FileItem> {
+        if (!q.isRunnable || limit <= 0) return emptyList()
         val tokens = NameMatcher.tokens(q.text)
+        val content = if (q.contents && q.text.isNotBlank()) ContentMatcher(q.text) else null
         val after = q.modifiedAfterMs(now)
         val fileFilters = q.category != null || q.size.min != null || q.size.max != null
         val out = ArrayList<FileItem>()
@@ -201,13 +203,21 @@ class HybridStorageAnalyzer : StorageAnalyzer {
                 val passes = (after == null || mtime >= after) && (!fileFilters || (!isDir &&
                     (q.category == null || FileCategory.fromExtension(extensionOf(name)) == q.category) &&
                     (q.size.min == null || size >= q.size.min!!) && (q.size.max == null || size <= q.size.max!!)))
-                if (passes && NameMatcher.matches(name, tokens)) {
-                    out += FileItem(f.path, name, isDir, size, mtime, isSymlink = attrs.isSymbolicLink)
-                    if (out.size >= limit) break
-                }
                 if (isDir && !attrs.isSymbolicLink) stack.add(f)
+                if (!passes) continue
+                if (!NameMatcher.matches(name, tokens)) {
+                    if (content == null || !attrs.isRegularFile) continue
+                    val category = q.category ?: FileCategory.fromExtension(extensionOf(name))
+                    if (!mayContainText(category) || !content.matches(f.toPath(), attrs, context)) continue
+                }
+                out += FileItem(f.path, name, isDir, size, mtime, isSymlink = attrs.isSymbolicLink)
+                if (out.size >= limit) break
             }
         }
+        context.ensureActive()
         return out
     }
+
+    private fun mayContainText(category: FileCategory): Boolean =
+        category == FileCategory.DOCUMENTS || category == FileCategory.OTHER
 }

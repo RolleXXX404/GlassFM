@@ -13,6 +13,36 @@ class ByteCountTest {
     @get:Rule val tmp = TemporaryFolder()
 
     @Test
+    fun `mixed sizes keep the known space check and use item progress in both input orders`() = runTest {
+        val local = LocalVfs()
+        val known = tmp.newFile("a").apply { writeText("12345") }
+        val unknown = tmp.newFile("b").apply { writeText("1234567") }
+        var free = 4L
+        val v = object : Vfs by local {
+            override fun stat(path: String) = local.stat(path)?.let {
+                if (path == unknown.path) it.copy(sizeKnown = false, sizeBytes = 0) else it
+            }
+            override fun freeSpace(path: String) = free
+        }
+        val resolver = VfsResolver { v }
+        val ops = FileOperations(resolver, TrashStore(resolver, { emptyList() }))
+        val paths = listOf(known.path, unknown.path)
+        for (order in listOf(paths, paths.reversed())) {
+            val out = tmp.newFolder()
+            free = 4L
+            assertTrue(runCatching { ops.copy(order, out.path, SilentControl()) }.exceptionOrNull() is NoSpaceException)
+            assertTrue(out.list()!!.isEmpty())
+            free = 100L
+            val ctl = SilentControl()
+            val summary = ops.copy(order, out.path, ctl)
+            assertTrue(summary.errors.toString(), summary.errors.isEmpty())
+            assertEquals(0L, ctl.last.totalBytes)
+            assertEquals(12L, ctl.last.doneBytes)
+            assertEquals("2 из 2", ctl.last.amountLabel())
+        }
+    }
+
+    @Test
     fun `overflow from a listing cannot disable free space preflight`() = runTest {
         val v = LocalVfs()
         val a = tmp.newFile("a")

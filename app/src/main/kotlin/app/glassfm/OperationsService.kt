@@ -18,9 +18,6 @@ import app.glassfm.core.fs.OpPhase
 import app.glassfm.core.fs.OpSnapshot
 import app.glassfm.core.fs.QueueCommand
 import app.glassfm.core.fs.foregroundOperation
-import app.glassfm.core.model.formatBytes
-import app.glassfm.core.model.formatEta
-import app.glassfm.core.model.formatSpeed
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.sample
@@ -119,14 +116,7 @@ class OperationsService : Service() {
             OpPhase.QUEUED -> "В очереди"
             OpPhase.PREPARING -> "Подсчёт объектов…"
             OpPhase.WAITING -> "Нужен ваш ответ — откройте Glass FM"
-            OpPhase.PAUSED -> "На паузе · ${formatBytes(p.doneBytes)} из ${formatBytes(p.totalBytes)}"
-            else -> buildString {
-                if (p.totalBytes > 0) append("${formatBytes(p.doneBytes)} из ${formatBytes(p.totalBytes)}") else append("${p.doneItems} из ${p.totalItems}")
-                if (p.bytesPerSecond > 0) {
-                    append(" · ${formatSpeed(p.bytesPerSecond)}")
-                    if (p.totalBytes > 0) append(" · ${formatEta((p.totalBytes - p.doneBytes).coerceAtLeast(0) / p.bytesPerSecond)}")
-                }
-            }
+            else -> p.transferLabel()
         }
         val f = p.fraction
         b.setContentTitle(title).setContentText(text)

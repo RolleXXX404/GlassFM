@@ -365,6 +365,11 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "sheet-view-small" to Scenario(w = 320, h = 480, fontScale = 1.3f) { WorkspaceScreen(ui(home).copy(dialog = WsDialog.ViewOptions), {}, snack()) },
         "dlg-new" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.NewItem(folder = true, suggested = "Новая папка")), {}, snack()) },
         "sheet-ops" to Scenario { WorkspaceScreen(ui(home).copy(operations = listOf(copying, paused, queued, failed), dialog = WsDialog.Operations), {}, snack()) },
+        "sheet-ops-small" to Scenario(w = 320, h = 640, fontScale = 1.2f) {
+            val transfer = copying.copy(progress = copying.progress.copy(totalBytes = 0))
+            val stopped = paused.copy(progress = paused.progress.copy(totalBytes = 0))
+            WorkspaceScreen(ui(home).copy(operations = listOf(transfer, stopped, failed), dialog = WsDialog.Operations), {}, snack())
+        },
         "discover" to Scenario {
             val d = app.glassfm.feature.browser.DiscoverUi(network = "Wi-Fi · 192.168.1.0/24", scanning = true, progress = 0.46f, found = lanFound)
             WorkspaceScreen(ui(home).copy(dialog = WsDialog.Discover(d)), {}, snack())

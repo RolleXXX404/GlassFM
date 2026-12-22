@@ -151,7 +151,7 @@ class ArchiveOperations(
         val all = entries ?: withPassword(archivePath, run) { source.entries() }
         val wanted = all.filter { selected(it) && it.path.startsWith(prefix) }
         val total = wanted.fold(0L) { bytes, entry -> addByteCount(bytes, entry.size) }
-        run.start(wanted.size.toLong(), total)
+        run.start(wanted.size.toLong(), total, sizeKnown = wanted.all { it.isDirectory || it.sizeKnown })
         val dest = vfs(destDir)
         // Размеры записей известны заранее — «архивная бомба» или большой архив не начнёт
         // распаковываться на почти полный носитель.

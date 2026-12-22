@@ -146,40 +146,47 @@ class FileOperations(
         item
     }
 
-    private suspend fun measureAll(items: List<FileItem>, run: OpRun, shallow: (FileItem) -> Boolean) {
+    private class Estimate {
         var count = 0L
         var bytes = 0L
-        for (item in items) {
-            if (shallow(item)) {
-                count++
-            } else {
-                val (c, b) = measure(item, run, count)
-                count += c
-                bytes = addByteCount(bytes, b)
-            }
-        }
-        run.start(count, bytes)
+        var sizeKnown = true
     }
 
-    /** (объектов, байтов) в поддереве; ссылки на папки не раскрываются. */
-    private suspend fun measure(item: FileItem, run: OpRun, before: Long): Pair<Long, Long> {
-        if (!item.isDirectory || item.isSymlink) return 1L to item.sizeBytes
+    private suspend fun measureAll(items: List<FileItem>, run: OpRun, shallow: (FileItem) -> Boolean) {
+        val total = Estimate()
+        for (item in items) {
+            if (shallow(item)) {
+                total.count++
+                total.sizeKnown = false
+            } else {
+                measure(item, run, total)
+            }
+        }
+        run.start(total.count, total.bytes, total.sizeKnown)
+    }
+
+    /** Один счётчик на весь обход. При неизвестной длине прогресс идёт по объектам. */
+    private suspend fun measure(item: FileItem, run: OpRun, total: Estimate) {
         currentCoroutineContext().ensureActive()
-        var count = 1L
-        var bytes = 0L
-        run.preparing(before, item.name)
+        total.count++
+        if (!item.isDirectory || item.isSymlink) {
+            if (item.sizeKnown) total.bytes = addByteCount(total.bytes, item.sizeBytes) else total.sizeKnown = false
+            return
+        }
+        run.preparing(total.count, item.name)
         val children = try {
             vfs(item.path).list(item.path)
         } catch (_: IOException) {
-            emptyList()
+            total.sizeKnown = false
+            return
         }
         for (child in children) {
-            if (!child.isDirectChildOf(item.path)) continue
-            val (c, b) = measure(child, run, before + count)
-            count += c
-            bytes = addByteCount(bytes, b)
+            if (!child.isDirectChildOf(item.path)) {
+                total.sizeKnown = false
+                continue
+            }
+            measure(child, run, total)
         }
-        return count to bytes
     }
 
     /**

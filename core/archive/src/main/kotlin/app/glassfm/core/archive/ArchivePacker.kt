@@ -51,7 +51,7 @@ internal class ArchivePacker(
             roots += name
             collect(item, name)
         }
-        run.start(plan.size.toLong(), bytes)
+        run.start(plan.size.toLong(), bytes, sizeKnown = plan.all { it.item.isDirectory || it.item.sizeKnown })
         if (plan.isEmpty()) {
             if (run.errors.isEmpty()) run.error("Нет объектов для сжатия")
             return run.summary()

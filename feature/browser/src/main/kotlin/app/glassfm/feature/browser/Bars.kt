@@ -267,7 +267,8 @@ fun OperationsPill(ops: List<OpSnapshot>, onAction: (WsAction) -> Unit, modifier
                         waiting -> append(" · нужен ответ")
                         paused -> append(" · пауза")
                         first.progress.phase == OpPhase.QUEUED -> append(" · в очереди")
-                        else -> f?.let { append(" · ${(it * 100).toInt()}%") }
+                        f == 1f -> append(" · завершение")
+                        f != null -> append(" · ${(f * 100).toInt()}%")
                     }
                     if (active > 1) append(" (+${active - 1})")
                 },

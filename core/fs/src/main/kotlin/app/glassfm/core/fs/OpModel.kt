@@ -1,6 +1,10 @@
 package app.glassfm.core.fs
 
 import app.glassfm.core.model.FileItem
+import app.glassfm.core.model.formatBytes
+import app.glassfm.core.model.formatEta
+import app.glassfm.core.model.formatSpeed
+import app.glassfm.core.model.objectsLabel
 
 /** [heavy] — гоняет данные по диску или сети: в режиме «по очереди» такие идут друг за другом. */
 enum class OpKind(val verb: String, val heavy: Boolean) {
@@ -68,13 +72,41 @@ data class OpProgress(
     /** У каждого показа вопроса свой номер, даже если его текст совпал с предыдущим. */
     val promptId: Long = 0,
 ) {
+    private val byteEstimate: Boolean get() = totalBytes > 0 && doneBytes in 0..totalBytes
+    private val itemEstimate: Boolean get() = totalItems > 0 && doneItems in 0..totalItems
+
     /** Доля выполненного 0..1; null — пока неизвестно. */
     val fraction: Float?
         get() = when {
-            totalBytes > 0 -> (doneBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
-            totalItems > 0 -> (doneItems.toFloat() / totalItems).coerceIn(0f, 1f)
+            phase == OpPhase.PREPARING || phase == OpPhase.QUEUED -> null
+            byteEstimate -> doneBytes.toFloat() / totalBytes
+            itemEstimate -> doneItems.toFloat() / totalItems
             else -> null
         }
+
+    /** Для карточки и системного уведомления используем одну оценку. */
+    fun amountLabel(): String = when {
+        byteEstimate -> "${formatBytes(doneBytes)} из ${formatBytes(totalBytes)}"
+        itemEstimate -> "$doneItems из $totalItems"
+        doneBytes > 0 -> formatBytes(doneBytes)
+        doneItems > 0 -> objectsLabel(doneItems)
+        else -> "Подготовка…"
+    }
+
+    fun transferLabel(): String = when {
+        phase == OpPhase.PAUSED -> "На паузе · ${amountLabel()}"
+        paused -> "Останавливается…"
+        else -> buildString {
+            append(amountLabel())
+            if (bytesPerSecond > 0) {
+                append(" · ${formatSpeed(bytesPerSecond)}")
+                if (byteEstimate && doneBytes < totalBytes) {
+                    val seconds = 1 + (totalBytes - doneBytes - 1) / bytesPerSecond
+                    append(" · ${formatEta(seconds)}")
+                }
+            }
+        }
+    }
 
     val isFinished: Boolean get() = phase == OpPhase.DONE || phase == OpPhase.FAILED || phase == OpPhase.CANCELLED
 }

@@ -83,9 +83,7 @@ import app.glassfm.core.model.Paths
 import app.glassfm.core.model.SortKey
 import app.glassfm.core.model.formatBytes
 import app.glassfm.core.model.formatDate
-import app.glassfm.core.model.formatEta
 import app.glassfm.core.model.formatFullDate
-import app.glassfm.core.model.formatSpeed
 import app.glassfm.core.model.objectsLabel
 import java.util.Locale
 
@@ -612,21 +610,11 @@ fun OperationCard(op: OpSnapshot, onAction: (WsAction) -> Unit) {
                     OpPhase.QUEUED -> if (p.paused) "В очереди · на паузе" else "В очереди — начнётся после текущей"
                     OpPhase.PREPARING -> "Подсчёт: ${objectsLabel(p.totalItems)}"
                     OpPhase.WAITING -> "Ждёт вашего ответа"
-                    OpPhase.PAUSED -> buildString {
-                        append("На паузе · ")
-                        if (p.totalBytes > 0) append("${formatBytes(p.doneBytes)} из ${formatBytes(p.totalBytes)}") else append("${p.doneItems} из ${p.totalItems}")
-                    }
-                    OpPhase.RUNNING -> if (p.paused) "Останавливается…" else buildString {
-                        if (p.totalBytes > 0) append("${formatBytes(p.doneBytes)} из ${formatBytes(p.totalBytes)}") else append("${p.doneItems} из ${p.totalItems}")
-                        if (p.bytesPerSecond > 0) {
-                            append(" · ${formatSpeed(p.bytesPerSecond)}")
-                            val left = (p.totalBytes - p.doneBytes).coerceAtLeast(0)
-                            if (p.totalBytes > 0) append(" · ${formatEta(left / p.bytesPerSecond.coerceAtLeast(1))}")
-                        }
-                    }
+                    OpPhase.PAUSED, OpPhase.RUNNING -> p.transferLabel()
                     OpPhase.DONE -> op.summary?.let { s ->
-                        listOfNotNull("готово", s.skipped.takeIf { it > 0 }?.let { "пропущено: $it" }, s.errors.size.takeIf { it > 0 }?.let { "ошибок: $it" }).joinToString(" · ")
-                    } ?: "готово"
+                        val outcome = if (s.errors.isEmpty()) "Готово" else "Завершено с ошибками"
+                        listOfNotNull(outcome, s.skipped.takeIf { it > 0 }?.let { "пропущено $it" }).joinToString(" · ")
+                    } ?: "Готово"
                     OpPhase.FAILED -> "не удалось"
                     OpPhase.CANCELLED -> "отменено"
                 }

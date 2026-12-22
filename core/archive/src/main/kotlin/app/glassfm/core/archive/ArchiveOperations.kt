@@ -1,6 +1,7 @@
 package app.glassfm.core.archive
 
 import app.glassfm.core.fs.Choice
+import app.glassfm.core.fs.FileVersion
 import app.glassfm.core.fs.OpControl
 import app.glassfm.core.fs.OpRun
 import app.glassfm.core.fs.OpSummary
@@ -228,11 +229,12 @@ class ArchiveOperations(
         fresh: HashSet<String>, run: OpRun, job: Job, checkParents: () -> Unit,
     ) {
         var target = targetPath
-        var replacing = false
+        var replacing: FileVersion? = null
         val existing = v.stat(target)
         if (existing != null) {
-            val source = FileItem(entry.path, entry.name, false, entry.size, entry.modifiedMs)
-            when (runBlocking(job) { run.resolve(Prompt.Conflict(source, existing)) }) {
+            val source = FileItem(entry.path, entry.name, false, entry.size, entry.modifiedMs, sizeKnown = entry.sizeKnown)
+            val version = FileVersion(existing, v)
+            when (runBlocking(job) { run.resolve(Prompt.Conflict(source, existing, allowTypeChange = false)) }) {
                 Choice.SKIP -> {
                     run.skipped++
                     run.advance(1, entry.size)
@@ -242,11 +244,8 @@ class ArchiveOperations(
                     val parent = Paths.parent(target)!!
                     target = Paths.join(parent, Names.unique(entry.name, false) { v.stat(Paths.join(parent, it)) != null })
                 }
-                else -> if (existing.isDirectory) {
-                    throw IOException("«${entry.name}»: на этом месте папка — файл из архива не записан")
-                } else {
-                    replacing = true
-                }
+                Choice.REPLACE -> replacing = version
+                else -> throw IOException("Замена не подтверждена")
             }
             // За время вопроса о замене каталог мог стать ссылкой.
             checkParents()
@@ -271,7 +270,9 @@ class ArchiveOperations(
                 throw IOException("«${entry.name}»: файл записан не целиком — проверьте носитель")
             }
             if (entry.modifiedMs > 0) v.setModified(writeTo, entry.modifiedMs)
-            if (replacing) v.swapIn(writeTo, target) else v.rename(writeTo, target)
+            replacing?.requireUnchanged()
+            job.ensureActive()
+            if (replacing != null) v.swapIn(writeTo, target) else v.rename(writeTo, target)
             ok = true
         } finally {
             if (!ok) runCatching {
@@ -279,7 +280,7 @@ class ArchiveOperations(
                 v.delete(writeTo)
             }
         }
-        if (!replacing) noteCreated(target, fresh, run)
+        if (replacing == null) noteCreated(target, fresh, run)
         run.item()
     }
 
@@ -362,18 +363,23 @@ class ArchiveOperations(
 
         val dest = vfs(target)
         var finalTarget = target
+        var replacing: FileVersion? = null
         dest.stat(target)?.let { existing ->
-            val source = FileItem(target, Paths.name(target), false, bytes, System.currentTimeMillis())
-            when (run.resolve(Prompt.Conflict(source, existing))) {
-                Choice.SKIP -> return@withContext run.summary()
+            val source = FileItem(target, Paths.name(target), false, 0, System.currentTimeMillis(), sizeKnown = false)
+            val version = FileVersion(existing, dest)
+            when (run.resolve(Prompt.Conflict(source, existing, allowTypeChange = false))) {
+                Choice.SKIP -> {
+                    run.skipped++
+                    return@withContext run.summary()
+                }
                 Choice.KEEP_BOTH -> {
                     val parent = Paths.parent(target)!!
                     finalTarget = Paths.join(parent, Names.unique(Paths.name(target), false) { dest.stat(Paths.join(parent, it)) != null })
                 }
-                else -> Unit
+                Choice.REPLACE -> replacing = version
+                else -> throw IOException("Замена не подтверждена")
             }
         }
-        val replacing = dest.stat(finalTarget) != null
         // Архив пишется под скрытым именем и появляется только готовым — недописанный не похож на целый.
         val writeTo = partName(finalTarget)
         // 7z пишется только в файл с произвольным доступом: локально — сразу, иначе через временный.
@@ -401,13 +407,15 @@ class ArchiveOperations(
             if (temp != null) {
                 temp.inputStream().use { i -> dest.openWrite(writeTo).use { o -> i.copyTo(o, 1 shl 16) } }
             }
-            if (replacing) dest.swapIn(writeTo, finalTarget) else dest.rename(writeTo, finalTarget)
+            replacing?.requireUnchanged()
+            job.ensureActive()
+            if (replacing != null) dest.swapIn(writeTo, finalTarget) else dest.rename(writeTo, finalTarget)
             ok = true
         } finally {
             temp?.delete()
             if (!ok) runCatching { dest.delete(writeTo) }
         }
-        if (!replacing) run.created += finalTarget
+        if (replacing == null) run.created += finalTarget
         run.summary()
     }
 

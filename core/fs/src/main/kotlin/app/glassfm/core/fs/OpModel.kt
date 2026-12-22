@@ -23,17 +23,31 @@ enum class OpPhase { QUEUED, PREPARING, RUNNING, WAITING, PAUSED, DONE, FAILED, 
 
 /** Вопрос человеку посреди операции. */
 sealed interface Prompt {
+    val canApplyToAll: Boolean get() = false
+
     /** В папке назначения уже есть объект с таким именем. */
-    data class Conflict(val source: FileItem, val target: FileItem) : Prompt
+    data class Conflict(val source: FileItem, val target: FileItem, val allowTypeChange: Boolean = true) : Prompt {
+        val sameType: Boolean get() = source.isDirectory == target.isDirectory
+        val canReplace: Boolean get() = !target.isSymlink && (sameType || allowTypeChange)
+        override val canApplyToAll: Boolean get() = sameType && !source.isSymlink && !target.isSymlink
+    }
 
     /** Корзины для объекта нет (сеть, корень устройства, другой том): удалить безвозвратно? */
-    data class NoTrash(val item: FileItem, val reason: String) : Prompt
+    data class NoTrash(val item: FileItem, val reason: String) : Prompt {
+        override val canApplyToAll: Boolean get() = !item.isSymlink
+    }
 
     /** Архив зашифрован; [retry] — предыдущий пароль не подошёл. */
     data class Password(val archiveName: String, val retry: Boolean) : Prompt
 }
 
 enum class Choice { REPLACE, SKIP, KEEP_BOTH, DELETE, CANCEL, OK }
+
+internal fun Prompt.accepts(choice: Choice): Boolean = choice == Choice.CANCEL || when (this) {
+    is Prompt.Conflict -> choice == Choice.KEEP_BOTH || choice == Choice.SKIP || (choice == Choice.REPLACE && canReplace)
+    is Prompt.NoTrash -> choice == Choice.DELETE || choice == Choice.SKIP
+    is Prompt.Password -> choice == Choice.OK
+}
 
 data class Answer(val choice: Choice, val applyToAll: Boolean = false, val password: String? = null)
 

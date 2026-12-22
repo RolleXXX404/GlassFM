@@ -57,6 +57,7 @@ import app.glassfm.core.designsystem.GlassPasswordField
 import app.glassfm.core.designsystem.GlassSheet
 import app.glassfm.core.designsystem.GlassTextField
 import app.glassfm.core.designsystem.InfoRow
+import app.glassfm.core.designsystem.LocalRemoteNav
 import app.glassfm.core.designsystem.MenuDivider
 import app.glassfm.core.designsystem.ModePicker
 import app.glassfm.core.designsystem.RadioRow
@@ -279,31 +280,7 @@ private fun PromptDialog(op: OpSnapshot, onAction: (WsAction) -> Unit) {
     var all by remember(op.id, prompt) { mutableStateOf(false) }
     fun answer(choice: Choice, password: String? = null) = onAction(WsAction.AnswerPrompt(op.id, Answer(choice, all, password)))
     when (prompt) {
-        is Prompt.Conflict -> {
-            val folders = prompt.source.isDirectory && prompt.target.isDirectory
-            GlassDialog(
-                title = if (folders) "Такая папка уже есть" else "Такой файл уже есть",
-                onDismiss = { answer(Choice.SKIP) },
-                confirm = { DialogButton("Отменить всё", { answer(Choice.CANCEL) }, danger = true) },
-            ) {
-                Column {
-                    Text("«${prompt.target.name}»", fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-                    Spacer(Modifier.height(Spacing.s))
-                    // Как в Проводнике: три крупных варианта с пояснением, а не три тесные кнопки.
-                    ChoiceCard(
-                        if (folders) "Объединить" else "Заменить",
-                        if (folders) "Обе папки объединятся. Для совпадающих файлов можно выбрать действие отдельно." else "Записать новый поверх имеющегося",
-                        accent = true,
-                    ) { answer(Choice.REPLACE) }
-                    ChoiceCard("Пропустить", "Оставить как есть, этот объект не трогать") { answer(Choice.SKIP) }
-                    ChoiceCard("Оставить оба", "Новый получит имя «${Names.numbered(prompt.source.name, 1, prompt.source.isDirectory)}»") { answer(Choice.KEEP_BOTH) }
-                    Spacer(Modifier.height(Spacing.xs))
-                    Compare("Новый", prompt.source, prompt.target)
-                    Compare("Имеющийся", prompt.target, prompt.source)
-                    CheckRow("Для всех таких случаев", all, { all = it })
-                }
-            }
-        }
+        is Prompt.Conflict -> ConflictDialog(prompt, all, { all = it }) { answer(it) }
         is Prompt.NoTrash -> GlassDialog(
             title = "Корзина недоступна",
             onDismiss = { answer(Choice.SKIP) },
@@ -316,8 +293,9 @@ private fun PromptDialog(op: OpSnapshot, onAction: (WsAction) -> Unit) {
             Column {
                 Text("«${prompt.item.name}» нельзя переместить в корзину: ${prompt.reason.lowercase()}.", maxLines = 4, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(Spacing.xs))
-                Text("Удалить безвозвратно?", color = GlassColors.TextMid)
-                CheckRow("Для всех таких случаев", all, { all = it })
+                val folder = prompt.item.isDirectory && !prompt.item.isSymlink
+                Text(if (folder) "Удалить папку со всем содержимым безвозвратно?" else "Удалить безвозвратно?", color = GlassColors.Danger)
+                if (prompt.canApplyToAll) CheckRow(if (folder) "Для всех таких папок" else "Для всех таких файлов", all, { all = it })
             }
         }
         is Prompt.Password -> PasswordDialog(prompt.archiveName, prompt.retry, onDismiss = { answer(Choice.CANCEL) }) { answer(Choice.OK, it) }
@@ -325,17 +303,68 @@ private fun PromptDialog(op: OpSnapshot, onAction: (WsAction) -> Unit) {
 }
 
 @Composable
+private fun ConflictDialog(prompt: Prompt.Conflict, all: Boolean, onAll: (Boolean) -> Unit, answer: (Choice) -> Unit) {
+    val folder = prompt.target.isDirectory
+    val title = when {
+        prompt.target.isSymlink -> "Это имя занято ссылкой"
+        !prompt.sameType && folder -> "На месте файла папка"
+        !prompt.sameType -> "На месте папки файл"
+        folder -> "Такая папка уже есть"
+        else -> "Такой файл уже есть"
+    }
+    GlassDialog(
+        title = title,
+        onDismiss = { answer(Choice.SKIP) },
+        confirm = { DialogButton("Отменить всё", { answer(Choice.CANCEL) }, danger = true) },
+    ) {
+        Column {
+            val first = remember { FocusRequester() }
+            if (LocalRemoteNav.current) LaunchedEffect(prompt) { first.requestFocus() }
+            Text("«${prompt.target.name}»", fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(Spacing.s))
+            ChoiceCard(
+                "Оставить оба", if (prompt.source.isDirectory) "Подобрать свободное имя для новой папки" else "Подобрать свободное имя для нового файла",
+                modifier = Modifier.focusRequester(first), accent = true,
+            ) { answer(Choice.KEEP_BOTH) }
+            ChoiceCard("Пропустить", "Сохранить только имеющийся объект") { answer(Choice.SKIP) }
+            when {
+                !prompt.canReplace -> Unit
+                !prompt.sameType -> ChoiceCard(
+                    if (folder) "Заменить папку файлом" else "Заменить файл папкой",
+                    if (folder) "Папка и всё её содержимое будут удалены без корзины" else "Имеющийся файл будет удалён без корзины",
+                    danger = true,
+                ) { answer(Choice.REPLACE) }
+                folder -> ChoiceCard("Объединить", "Для совпадающих файлов можно выбрать действие отдельно") { answer(Choice.REPLACE) }
+                else -> ChoiceCard("Заменить", "Записать новый файл поверх имеющегося") { answer(Choice.REPLACE) }
+            }
+            Spacer(Modifier.height(Spacing.xs))
+            Compare(if (prompt.source.isDirectory) "Новая папка" else "Новый файл", prompt.source, prompt.target)
+            Compare(when {
+                prompt.target.isSymlink -> "Ссылка"
+                folder -> "Имеющаяся папка"
+                else -> "Имеющийся файл"
+            }, prompt.target, prompt.source)
+            if (prompt.canApplyToAll) CheckRow(if (folder) "Для всех таких папок" else "Для всех таких файлов", all, onAll)
+        }
+    }
+}
+
+@Composable
 private fun Compare(label: String, item: FileItem, other: FileItem) {
     val notes = listOfNotNull(
-        "новее".takeIf { item.modifiedMs > other.modifiedMs + 1000 },
-        "больше".takeIf { !item.isDirectory && item.sizeBytes > other.sizeBytes },
+        "новее".takeIf { item.modifiedMs > 0 && other.modifiedMs > 0 && item.modifiedMs - other.modifiedMs > 1000 },
+        "больше".takeIf { !item.isDirectory && !other.isDirectory && item.sizeKnown && other.sizeKnown && item.sizeBytes > other.sizeBytes },
     )
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         FileGlyph(item, 32.dp, thumbnails = true)
         Column(Modifier.padding(start = Spacing.s).weight(1f)) {
             Text(label + if (notes.isNotEmpty()) " — " + notes.joinToString(", ") else "", fontSize = 13.sp, color = if (notes.isNotEmpty()) GlassColors.Aqua else GlassColors.TextHigh)
             Text(
-                listOfNotNull(if (item.isDirectory) null else formatBytes(item.sizeBytes), formatDate(item.modifiedMs)).joinToString(" · "),
+                listOfNotNull(when {
+                    item.isDirectory -> null
+                    item.sizeKnown -> formatBytes(item.sizeBytes)
+                    else -> "Размер неизвестен"
+                }, formatDate(item.modifiedMs)).joinToString(" · "),
                 fontSize = 12.sp,
                 color = GlassColors.TextMid,
             )
@@ -689,18 +718,26 @@ private fun ShortcutsDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun ChoiceCard(title: String, subtitle: String, accent: Boolean = false, onClick: () -> Unit) {
+private fun ChoiceCard(
+    title: String, subtitle: String, modifier: Modifier = Modifier,
+    accent: Boolean = false, danger: Boolean = false, onClick: () -> Unit,
+) {
+    val tint = when {
+        danger -> GlassColors.Danger
+        accent -> GlassColors.Aqua
+        else -> GlassColors.Tint
+    }
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
             .focusRing(RoundedCornerShape(Radius.m))
             .clip(RoundedCornerShape(Radius.m))
-            .background(if (accent) GlassColors.Aqua.copy(alpha = 0.14f) else GlassColors.Tint.copy(alpha = 0.06f))
+            .background(tint.copy(alpha = if (accent || danger) 0.14f else 0.06f))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = Spacing.m, vertical = Spacing.s),
     ) {
-        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (accent) GlassColors.Aqua else GlassColors.TextHigh)
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (accent || danger) tint else GlassColors.TextHigh)
         Text(subtitle, fontSize = 13.sp, color = GlassColors.TextMid)
     }
 }

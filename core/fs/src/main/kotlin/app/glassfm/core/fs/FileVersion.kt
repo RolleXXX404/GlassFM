@@ -8,14 +8,14 @@ import java.io.IOException
  * от другого с теми же размером и временем. На остальных Vfs доступны только метаданные.
  * Между проверкой и изменением всё ещё возможна гонка с другим процессом.
  */
-internal class FileVersion(val item: FileItem, val vfs: Vfs) {
+class FileVersion(internal val item: FileItem, internal val vfs: Vfs) {
     private val key = vfs.fileKey(item.path)
 
     fun requireUnchanged() = checkVersion(afterChildren = false)
 
     /** У опустевшей папки меняется время. Сверяем ключ и отдельно проверяем пустоту:
      * некоторые серверы исполняют DELETE каталога рекурсивно. */
-    fun deleteAfterCopy(keepNonEmpty: Boolean = false) {
+    internal fun deleteAfterCopy(keepNonEmpty: Boolean = false) {
         checkVersion(afterChildren = item.isDirectory)
         if (item.isDirectory && vfs.list(item.path).isNotEmpty()) {
             if (keepNonEmpty) return
@@ -25,7 +25,7 @@ internal class FileVersion(val item: FileItem, val vfs: Vfs) {
     }
 
     /** После переименования сравниваем объект под новым именем, если ответ сервиса потерян. */
-    fun matches(now: FileItem?, afterChildren: Boolean = false): Boolean =
+    internal fun matches(now: FileItem?, afterChildren: Boolean = false): Boolean =
         now != null && now.isDirectory == item.isDirectory && now.isSymlink == item.isSymlink &&
             now.sizeKnown == item.sizeKnown && now.sizeBytes == item.sizeBytes &&
             (afterChildren || now.modifiedMs == item.modifiedMs) &&

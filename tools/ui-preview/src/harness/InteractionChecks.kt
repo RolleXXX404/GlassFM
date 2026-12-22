@@ -36,6 +36,8 @@ import app.glassfm.core.designsystem.LocalGlassTilt
 import app.glassfm.core.designsystem.LocalRemoteNav
 import app.glassfm.core.designsystem.StorageAccessScreen
 import app.glassfm.core.designsystem.glass
+import app.glassfm.core.fs.Answer
+import app.glassfm.core.fs.Choice
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.SearchQuery
@@ -95,6 +97,10 @@ private class Screen(
     }
 
     fun visible(label: String) = !button(label).boundsInWindow.isEmpty
+
+    fun contains(label: String) = scene.semanticsOwners.any { owner ->
+        owner.rootSemanticsNode.walk().any { label in it.labels() }
+    }
 
     fun disabled(label: String) = SemanticsProperties.Disabled in button(label).config
 
@@ -267,6 +273,32 @@ private fun undoChecks() {
     println("OK • кнопка отмены в сообщении о результате операции")
 }
 
+private fun conflictChecks() {
+    for (archive in listOf(false, true)) {
+        val actions = mutableListOf<WsAction>()
+        val state = folderConflict(archive)
+        Screen(320, 600) {
+            WorkspaceScreen(state, { actions += it }, snack())
+        }.use { screen ->
+            screen.settle()
+            check(!screen.contains("Для всех таких файлов") && !screen.contains("Для всех таких папок"))
+            check(screen.contains("Заменить папку файлом") == !archive)
+            screen.tap("Оставить оба")
+            check(actions == listOf(WsAction.AnswerPrompt(2, Answer(Choice.KEEP_BOTH)))) { "Ответ при конфликте $actions" }
+        }
+    }
+    val actions = mutableListOf<WsAction>()
+    val state = folderConflict()
+    Screen(960, 540) {
+        CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(state, { actions += it }, snack()) }
+    }.use { screen ->
+        screen.settle()
+        screen.press(Key.Enter)
+        check(actions == listOf(WsAction.AnswerPrompt(2, Answer(Choice.KEEP_BOTH)))) { "Начальный фокус при конфликте $actions" }
+    }
+    println("OK • защита папки при конфликте и безопасный первый выбор с пульта")
+}
+
 private fun storageChecks() {
     for (unavailable in listOf(false, true)) {
         val actions = mutableListOf<String>()
@@ -300,6 +332,7 @@ private fun storageChecks() {
 
 internal fun checkInteractions() {
     storageChecks()
+    conflictChecks()
     reflectionChecks()
     settingsChecks()
     browserChecks()

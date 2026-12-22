@@ -147,6 +147,16 @@ fun ui(
 
 fun op(id: Long, kind: OpKind, title: String, p: OpProgress, summary: OpSummary? = null) = OpSnapshot(id, kind, title, p, summary, now - id * 1000)
 
+fun folderConflict(archive: Boolean = false): WorkspaceUi {
+    val name = "Копия важных документов за декабрь 2026 года.zip"
+    val prompt = Prompt.Conflict(
+        file(name, 0, parent = "$HOME/Documents").copy(sizeKnown = false),
+        dir(name, 13, parent = "$HOME/Download"), allowTypeChange = !archive,
+    )
+    val kind = if (archive) OpKind.COMPRESS else OpKind.COPY
+    return ui(pane(1)).copy(operations = listOf(op(2, kind, kind.verb, OpProgress(OpPhase.WAITING, prompt = prompt))))
+}
+
 @androidx.compose.runtime.Composable
 private fun UndoPreview(pane: PaneUi) {
     val host = snack()
@@ -280,6 +290,11 @@ fun scenarios(): List<Pair<String, Scenario>> {
         },
         "places" to Scenario { Box(Modifier.fillMaxSize().padding(8.dp)) { PlacesPanel(ui(home), {}, {}, Modifier.width(300.dp).glass(RoundedCornerShape(26.dp), fill = 0.1f)) } },
         "dlg-conflict" to Scenario { WorkspaceScreen(ui(download).copy(operations = listOf(conflict)), {}, snack()) },
+        "dlg-folder" to Scenario(w = 320, h = 600, fontScale = 1.15f) { WorkspaceScreen(folderConflict(), {}, snack()) },
+        "dlg-folder-tv" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(folderConflict(), {}, snack()) }
+        },
+        "dlg-archive-folder" to Scenario { WorkspaceScreen(folderConflict(archive = true), {}, snack()) },
         "dlg-properties" to Scenario {
             val folder = dir("Pictures", 57, 3 * DAY)
             WorkspaceScreen(ui(home).copy(dialog = WsDialog.Properties(PropertiesUi(

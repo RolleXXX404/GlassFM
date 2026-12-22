@@ -40,6 +40,90 @@ class ArchiveBoundaryTest {
     }
 
     @Test
+    fun `an archive never replaces a directory even with a replace answer`() = runTest {
+        val source = tmp.newFile().apply { writeText("данные") }
+        for (choice in listOf(Choice.REPLACE, Choice.KEEP_BOTH, Choice.SKIP)) {
+            val root = tmp.newFolder()
+            val dir = File(root, "копия.zip").apply { mkdir() }
+            val child = File(dir, "важное").apply { writeText("сохранить") }
+            val result = runCatching {
+                engine().compress(listOf(source.path), dir.path, ArchiveFormat.ZIP, CompressionLevel.NORMAL, null, SilentControl(Answer(choice)))
+            }
+            assertEquals("сохранить", child.readText())
+            assertEquals(choice == Choice.REPLACE, result.exceptionOrNull() is IOException)
+            assertEquals(choice == Choice.KEEP_BOTH, File(root, "копия (1).zip").isFile)
+            assertTrue(root.list()!!.none { it.startsWith(".") })
+        }
+    }
+
+    @Test
+    fun `only the version confirmed by the user may be replaced when packing or extracting`() = runTest {
+        for (pack in listOf(false, true)) {
+            val root = tmp.newFolder()
+            val target = File(root, "копия.zip").apply { writeText("первая") }
+            val zip = archive(target.name)
+            val ctl = object : OpControl by SilentControl() {
+                override suspend fun ask(prompt: Prompt): Answer {
+                    target.writeText("совсем другая версия")
+                    return Answer(Choice.REPLACE)
+                }
+            }
+            val result = runCatching {
+                if (pack) engine().compress(listOf(zip.path), target.path, ArchiveFormat.ZIP, CompressionLevel.NORMAL, null, ctl)
+                else engine().extract(zip.path, root.path, null, "", ctl)
+            }
+            assertTrue(result.exceptionOrNull() is IOException)
+            assertEquals("совсем другая версия", target.readText())
+            assertEquals(listOf(target.name), root.list()!!.toList())
+        }
+    }
+
+    @Test
+    fun `a newly occupied name is never treated as permission to overwrite`() = runTest {
+        for (keepBoth in listOf(false, true)) {
+            val root = tmp.newFolder()
+            val source = tmp.newFile().apply { writeText("источник") }
+            val target = File(root, "копия.zip")
+            if (keepBoth) target.writeText("первый")
+            val free = if (keepBoth) File(root, "копия (1).zip") else target
+            val local = LocalVfs()
+            val occupied = object : Vfs by local {
+                override fun stat(path: String) = local.stat(path).also { item ->
+                    if (path == free.path && item == null) free.writeText("успели занять")
+                }
+            }
+            val ops = ArchiveOperations(VfsResolver { occupied }, tmp.newFolder())
+            val result = runCatching {
+                ops.compress(listOf(source.path), target.path, ArchiveFormat.ZIP, CompressionLevel.NORMAL, null, SilentControl(Answer(Choice.KEEP_BOTH)))
+            }
+            assertTrue(result.exceptionOrNull() is IOException)
+            if (keepBoth) assertEquals("первый", target.readText())
+            assertEquals("успели занять", free.readText())
+            assertTrue(root.list()!!.none { it.startsWith(".") })
+        }
+    }
+
+    @Test
+    fun `a folder in the middle of replace all during extraction needs a fresh decision`() = runTest {
+        val zip = archive("один", "два", "три")
+        val root = tmp.newFolder()
+        val files = listOf("один", "три").map { File(root, it).apply { writeText("старый") } }
+        val child = File(root, "два/важное").apply { parentFile.mkdirs(); writeText("сохранить") }
+        val questions = mutableListOf<Prompt.Conflict>()
+        val ctl = object : OpControl by SilentControl() {
+            override suspend fun ask(prompt: Prompt): Answer {
+                questions += prompt as Prompt.Conflict
+                return Answer(if (prompt.canReplace) Choice.REPLACE else Choice.KEEP_BOTH, true)
+            }
+        }
+        engine().extract(zip.path, root.path, null, "", ctl)
+        assertEquals(listOf(true, false), questions.map { it.canReplace })
+        assertTrue(files.all { it.readText() == "из архива" })
+        assertEquals("из архива", File(root, "два (1)").readText())
+        assertEquals("сохранить", child.readText())
+    }
+
+    @Test
     fun `all parents stay below the extraction root even when the last directory exists`() = runTest {
         val zip = archive("выбор/путь/внутри/текст")
         for (existing in listOf(false, true)) for (selection in listOf(false, true)) {

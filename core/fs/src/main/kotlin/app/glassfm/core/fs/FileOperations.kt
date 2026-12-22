@@ -213,16 +213,15 @@ class FileOperations(
                         return
                     }
                     Choice.KEEP_BOTH -> target = uniqueSibling(dstVfs, target, src.isDirectory)
-                    else -> {
+                    Choice.REPLACE -> {
                         version.requireUnchanged()
                         return when {
-                            src.isDirectory && existing.isDirectory && existing.isSymlink ->
-                                throw IOException("«${existing.name}» — ссылка. Выберите другую папку для объединения")
                             src.isDirectory && existing.isDirectory -> placeInto(src, target, merge = true, move, run, record)
                             src.isDirectory || existing.isDirectory -> replaceAcrossTypes(src, version, target, move, run, record)
                             else -> placeFile(src, target, move, run, record, replacing = version)
                         }
                     }
+                    else -> throw IOException("Замена не подтверждена")
                 }
             }
         }
@@ -543,9 +542,15 @@ class FileOperations(
                 run.trashed += trash.moveToTrash(item)
                 run.item()
             } catch (e: TrashUnavailableException) {
-                when (run.resolve(Prompt.NoTrash(item, e.humanMessage()))) {
-                    Choice.DELETE -> guarded(run, item) { removeTree(vfs(item.path), item, null); run.item() }
-                    else -> { run.skipped++; run.item() }
+                guarded(run, item) {
+                    val version = FileVersion(item, vfs(item.path))
+                    if (run.resolve(Prompt.NoTrash(item, e.humanMessage())) == Choice.DELETE) {
+                        version.requireUnchanged()
+                        removeTree(version.vfs, item, null)
+                    } else {
+                        run.skipped++
+                    }
+                    run.item()
                 }
             } catch (e: IOException) {
                 run.error("${item.name}: ${e.humanMessage()}")

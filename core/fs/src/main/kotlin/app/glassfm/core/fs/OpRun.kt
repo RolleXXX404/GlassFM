@@ -19,7 +19,8 @@ fun addByteCount(total: Long, bytes: Long): Long {
 class OpRun(private val ctl: OpControl) {
     private var filePolicy: Choice? = null
     private var dirPolicy: Choice? = null
-    private var noTrashPolicy: Choice? = null
+    private var noTrashFilePolicy: Choice? = null
+    private var noTrashDirPolicy: Choice? = null
 
     // Один буфер принадлежит одной операции до её завершения. Копирование и проверка
     // идут по очереди, а при transferTo без проверки этот буфер вообще не выделяется.
@@ -128,19 +129,21 @@ class OpRun(private val ctl: OpControl) {
 
     /** Решение по вопросу: из запомненного «для всех» или у человека. Отмена бросает исключение. */
     suspend fun resolve(prompt: Prompt): Choice {
-        val remembered = when (prompt) {
+        // Смена типа может означать удаление целого дерева. Запрашиваем её отдельно каждый раз.
+        val remembered = if (!prompt.canApplyToAll) null else when (prompt) {
             is Prompt.Conflict -> if (prompt.source.isDirectory) dirPolicy else filePolicy
-            is Prompt.NoTrash -> noTrashPolicy
+            is Prompt.NoTrash -> if (prompt.item.isDirectory) noTrashDirPolicy else noTrashFilePolicy
             is Prompt.Password -> null
         }
         if (remembered != null) return remembered
         emit(force = true)
         val answer = ctl.ask(prompt)
         if (answer.choice == Choice.CANCEL) throw CancellationException("Отменено")
-        if (answer.applyToAll) {
+        if (!prompt.accepts(answer.choice)) throw IOException("Недопустимый ответ на запрос операции")
+        if (answer.applyToAll && prompt.canApplyToAll) {
             when (prompt) {
                 is Prompt.Conflict -> if (prompt.source.isDirectory) dirPolicy = answer.choice else filePolicy = answer.choice
-                is Prompt.NoTrash -> noTrashPolicy = answer.choice
+                is Prompt.NoTrash -> if (prompt.item.isDirectory) noTrashDirPolicy = answer.choice else noTrashFilePolicy = answer.choice
                 is Prompt.Password -> Unit
             }
         }

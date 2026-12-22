@@ -272,13 +272,13 @@ class ArchiveOperations(
         run.item()
     }
 
-    private fun pump(input: InputStream, output: OutputStream, run: OpRun, job: Job) {
-        val buffer = ByteArray(1 shl 16)
+    private fun pump(input: InputStream, output: OutputStream, run: OpRun, job: Job, buffer: ByteArray) {
         while (true) {
             job.ensureActive()
             run.checkpointBlocking(job)
             val n = input.read(buffer)
             if (n < 0) break
+            if (n == 0) throw IOException("Чтение остановилось — проверьте источник архива")
             output.write(buffer, 0, n)
             run.bytes(n.toLong())
         }
@@ -364,6 +364,7 @@ class ArchiveOperations(
         try {
             val sinkFile = if (format == ArchiveFormat.SEVEN_Z) temp ?: direct else null
             val out = if (format == ArchiveFormat.SEVEN_Z) null else dest.openWrite(writeTo)
+            val buffer by lazy(LazyThreadSafetyMode.NONE) { ByteArray(64 * 1024) }
             ArchiveWriter.open(format, level, password?.takeIf { format.supportsPassword }, out, sinkFile).use { sink ->
                 for ((item, rel) in plan) {
                     currentCoroutineContext().ensureActive()
@@ -373,7 +374,7 @@ class ArchiveOperations(
                         sink.directory(rel, item.modifiedMs)
                     } else {
                         vfs(item.path).openRead(item.path).use { input ->
-                            sink.file(rel, item.sizeBytes, item.modifiedMs, input) { i, o -> pump(i, o, run, job) }
+                            sink.file(rel, item.sizeBytes, item.modifiedMs, input) { i, o -> pump(i, o, run, job, buffer) }
                         }
                     }
                     run.item()

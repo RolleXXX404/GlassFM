@@ -62,13 +62,17 @@ object ArchiveReader {
             zip.close()
             throw e
         }
-        val names = raw.map { decodeName(it) }
         val encrypted = raw.any { it.generalPurposeBit.usesEncryption() }
-        if (!encrypted) return ZipSession(zip, raw, names)
+        if (!encrypted) return try {
+            ZipSession(zip, raw)
+        } catch (e: Throwable) {
+            zip.close()
+            throw e
+        }
         zip.close()
         if (password == null) throw PasswordRequiredException(wrong = false)
         // Шифрованный ZIP читает zip4j; имена — наши, по тем же записям центрального каталога.
-        return Zip4jSession(file, password, names, raw)
+        return Zip4jSession(file, password, raw.map { decodeName(it) }, raw)
     }
 
     /** Имя записи ZIP: UTF-8 по флагу или по валидности байтов, иначе CP866. */
@@ -85,7 +89,7 @@ object ArchiveReader {
 
 /** Достраивает отсутствующие записи папок: многие архиваторы их не пишут. */
 internal fun withParents(entries: List<ArchiveEntry>): List<ArchiveEntry> {
-    val known = entries.map { it.path }.toHashSet()
+    val known = entries.mapTo(HashSet()) { it.path }
     val extra = LinkedHashMap<String, ArchiveEntry>()
     for (e in entries) {
         var p = e.path.substringBeforeLast('/', "")
@@ -94,32 +98,46 @@ internal fun withParents(entries: List<ArchiveEntry>): List<ArchiveEntry> {
             p = p.substringBeforeLast('/', "")
         }
     }
-    return entries + extra.values
+    return if (extra.isEmpty()) entries else entries + extra.values
 }
 
 /** Пустые данные — у папок. */
 internal val NoData = EntryData { _, _ -> }
 
-/** Данные из потока: копирование кусками по 64 КБ. */
-internal fun streamData(input: InputStream) = EntryData { out, progress ->
-    val buffer = ByteArray(1 shl 16)
-    while (true) {
-        val n = input.read(buffer)
-        if (n < 0) break
-        if (n == 0) throw IOException("Чтение архива остановилось — проверьте файл")
-        out.write(buffer, 0, n)
-        progress(n)
+/** Один последовательный проход владеет буфером. Пропущенные записи не выделяют память под данные. */
+private class EntryStream {
+    private val buffer by lazy(LazyThreadSafetyMode.NONE) { ByteArray(64 * 1024) }
+
+    fun data(input: InputStream) = EntryData { out, progress ->
+        val block = buffer
+        while (true) {
+            val n = input.read(block)
+            if (n < 0) break
+            if (n == 0) throw IOException("Чтение архива остановилось — проверьте файл")
+            out.write(block, 0, n)
+            progress(n)
+        }
     }
 }
 
 /** Достроенные папки: их нет среди записей архива, но создать их тоже нужно. */
 private fun ArchiveSession.syntheticDirs(seen: Set<String>, wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
-    entries.filter { it.path !in seen && wanted(it) }.forEach { use(it, NoData) }
+    for (entry in entries) {
+        if (entry.isDirectory && entry.path !in seen && wanted(entry)) use(entry, NoData)
+    }
 }
 
-private class ZipSession(private val zip: ZipFile, raw: List<ZipArchiveEntry>, names: List<String>) : ArchiveSession {
-    private val mapped: List<Pair<ZipArchiveEntry, ArchiveEntry>> = raw.zip(names).mapNotNull { (e, name) ->
-        val path = EntryNames.normalize(name) ?: return@mapNotNull null
+/** В ZIP физический каталог уже в памяти. withParents добавляет недостающие папки в конец. */
+private fun ArchiveSession.zipParents(count: Int, wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
+    for (i in count until entries.size) {
+        val entry = entries[i]
+        if (wanted(entry)) use(entry, NoData)
+    }
+}
+
+private class ZipSession(private val zip: ZipFile, raw: List<ZipArchiveEntry>) : ArchiveSession {
+    private val mapped: List<Pair<ZipArchiveEntry, ArchiveEntry>> = raw.mapNotNull { e ->
+        val path = EntryNames.normalize(ArchiveReader.decodeName(e)) ?: return@mapNotNull null
         e to ArchiveEntry(
             path, e.isDirectory, e.size.coerceAtLeast(0), e.time.coerceAtLeast(0),
             sizeKnown = e.size >= 0, crc32 = e.crc.takeIf { it >= 0 },
@@ -128,6 +146,7 @@ private class ZipSession(private val zip: ZipFile, raw: List<ZipArchiveEntry>, n
     override val entries: List<ArchiveEntry> = withParents(mapped.map { it.second })
 
     override fun forEach(wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
+        val stream = EntryStream()
         for ((raw, entry) in mapped) {
             if (!wanted(entry)) continue
             if (entry.isDirectory) {
@@ -135,9 +154,9 @@ private class ZipSession(private val zip: ZipFile, raw: List<ZipArchiveEntry>, n
                 continue
             }
             if (!zip.canReadEntryData(raw)) throw IOException("Метод сжатия «${entry.name}» не поддерживается")
-            zip.getInputStream(raw).use { use(entry, streamData(it)) }
+            zip.getInputStream(raw).use { use(entry, stream.data(it)) }
         }
-        syntheticDirs(mapped.map { it.second.path }.toHashSet(), wanted, use)
+        zipParents(mapped.size, wanted, use)
     }
 
     override fun close() = zip.close()
@@ -167,6 +186,7 @@ private class Zip4jSession(
     override val entries: List<ArchiveEntry> = withParents(mapped.map { it.second })
 
     override fun forEach(wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
+        val stream = EntryStream()
         for ((header, entry) in mapped) {
             if (!wanted(entry)) continue
             if (entry.isDirectory) {
@@ -174,13 +194,13 @@ private class Zip4jSession(
                 continue
             }
             try {
-                zip.getInputStream(header).use { use(entry, streamData(it)) }
+                zip.getInputStream(header).use { use(entry, stream.data(it)) }
             } catch (e: ZipException) {
                 if (e.type == ZipException.Type.WRONG_PASSWORD) throw PasswordRequiredException(wrong = true)
                 throw IOException(e.message ?: "Ошибка чтения ZIP", e)
             }
         }
-        syntheticDirs(mapped.map { it.second.path }.toHashSet(), wanted, use)
+        zipParents(mapped.size, wanted, use)
     }
 
     override fun close() = zip.close()
@@ -212,6 +232,7 @@ private class SevenZSession(private val file: File, private val password: String
     )
 
     override fun forEach(wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
+        val stream = EntryStream()
         val seen = HashSet<String>()
         while (true) {
             val e = sevenZ.nextEntry ?: break
@@ -225,7 +246,7 @@ private class SevenZSession(private val file: File, private val password: String
                 continue
             }
             try {
-                use(entry, streamData(ReadGuard(sevenZ.getInputStream(e))))
+                use(entry, stream.data(ReadGuard(sevenZ.getInputStream(e))))
             } catch (x: org.apache.commons.compress.PasswordRequiredException) {
                 throw PasswordRequiredException(wrong = false)
             } catch (x: ArchiveReadException) {
@@ -261,13 +282,14 @@ private class TarSession(private val file: File, private val format: ArchiveForm
     }
 
     override fun forEach(wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
+        val blocks = EntryStream()
         val seen = HashSet<String>()
         stream().use { tar ->
             while (true) {
                 val e = tar.nextEntry ?: break
                 val entry = convert(e) ?: continue
                 seen += entry.path
-                if (wanted(entry)) use(entry, if (entry.isDirectory) NoData else streamData(tar))
+                if (wanted(entry)) use(entry, if (entry.isDirectory) NoData else blocks.data(tar))
             }
         }
         syntheticDirs(seen, wanted, use)
@@ -285,7 +307,7 @@ private class SingleSession(private val file: File, private val format: ArchiveF
     override fun forEach(wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
         val entry = entries.single()
         if (!wanted(entry)) return
-        ArchiveReader.decompress(BufferedInputStream(FileInputStream(file), 1 shl 16), format).use { use(entry, streamData(it)) }
+        ArchiveReader.decompress(BufferedInputStream(FileInputStream(file), 1 shl 16), format).use { use(entry, EntryStream().data(it)) }
     }
 
     override fun close() = Unit

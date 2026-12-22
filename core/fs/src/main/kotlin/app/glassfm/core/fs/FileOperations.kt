@@ -67,20 +67,30 @@ class FileOperations(
             checkSpace(destDir, run.plannedBytes)
             for (item in items) {
                 currentCoroutineContext().ensureActive()
-                when {
-                    item.isDirectory && Paths.isSameOrInside(destDir, item.path) ->
-                        run.error("Нельзя поместить «${item.name}» внутрь самой себя")
-                    move && sameDir(Paths.parent(item.path), destDir) -> {
-                        run.skipped++
-                        run.advance(1, 0)
+                guarded(run, item) {
+                    when {
+                        item.isDirectory && pointsInside(dest, destDir, item.path) ->
+                            run.error("Нельзя поместить «${item.name}» внутрь самой себя")
+                        move && sameDir(Paths.parent(item.path), destDir) -> {
+                            run.skipped++
+                            run.advance(1, 0)
+                        }
+                        else -> place(item, Paths.join(destDir, item.name), move, run, record = true)
                     }
-                    else -> guarded(run, item) { place(item, Paths.join(destDir, item.name), move, run, record = true) }
                 }
             }
             run.summary()
         }
 
     private fun sameDir(a: String?, b: String): Boolean = a != null && a.trimEnd('/') == b.trimEnd('/')
+
+    /** Локальный путь назначения может вести в источник через ссылку или его другое имя. */
+    private fun pointsInside(dest: Vfs, directory: String, source: String): Boolean {
+        if (Paths.isSameOrInside(directory, source)) return true
+        val to = dest.localFile(directory) ?: return false
+        val from = vfs(source).localFile(source) ?: return false
+        return Paths.isSameOrInside(to.canonicalPath, from.canonicalPath)
+    }
 
     /** Объём известен заранее — проверяем место до первой записи, а не на середине. */
     private fun checkSpace(destDir: String, need: Long) {
@@ -134,7 +144,7 @@ class FileOperations(
             emptyList()
         }
         for (child in children) {
-            if (!Names.isSafeEntryName(child.name)) continue
+            if (!child.isDirectChildOf(item.path)) continue
             val (c, b) = measure(child, run, before + count)
             count += c
             bytes += b
@@ -176,6 +186,8 @@ class FileOperations(
                     else -> {
                         version.requireUnchanged()
                         return when {
+                            src.isDirectory && existing.isDirectory && existing.isSymlink ->
+                                throw IOException("«${existing.name}» — ссылка. Выберите другую папку для объединения")
                             src.isDirectory && existing.isDirectory -> placeInto(src, target, merge = true, move, run, record)
                             src.isDirectory || existing.isDirectory -> replaceAcrossTypes(src, version, target, move, run, record)
                             else -> placeFile(src, target, move, run, record, replacing = version)
@@ -205,7 +217,7 @@ class FileOperations(
         if (!merge) dstVfs.mkdir(target)
         if (record && !merge) run.transfers += Transfer(src.path, target)
         for (child in srcVfs.list(src.path)) {
-            if (!Names.isSafeEntryName(child.name)) {
+            if (!child.isDirectChildOf(src.path)) {
                 // Имя из чужого источника вида «../x» увело бы копию за пределы папки.
                 run.error("«${child.name}» — недопустимое имя, пропущено")
                 run.skipped++
@@ -296,7 +308,7 @@ class FileOperations(
         if (item.isDirectory) {
             if (item.isSymlink) throw IOException("Ссылки на папки не копируются")
             for (child in source.vfs.list(item.path)) {
-                if (!Names.isSafeEntryName(child.name) || child.path != Paths.join(item.path, child.name)) {
+                if (!child.isDirectChildOf(item.path)) {
                     throw IOException("«${child.name}» — недопустимое имя, замена отменена")
                 }
                 val childPath = Paths.join(path, child.name)
@@ -479,8 +491,9 @@ class FileOperations(
         run?.current(item.name)
         if (item.isDirectory && !item.isSymlink) {
             for (child in v.list(item.path)) {
-                // Имя «..» из чужого листинга не должно увести удаление выше по дереву.
-                if (Names.isSafeEntryName(child.name)) removeTree(v, child, run)
+                // Нельзя удалять и родителя с некорректным листингом: DELETE сервера бывает рекурсивным.
+                if (!child.isDirectChildOf(item.path)) throw IOException("Некорректный путь «${child.name}» — удаление остановлено")
+                removeTree(v, child, run)
             }
         }
         v.delete(item.path)

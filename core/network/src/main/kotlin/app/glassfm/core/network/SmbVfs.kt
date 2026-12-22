@@ -90,6 +90,10 @@ class SmbVfs(private val server: RemoteServer) : Vfs {
     /** (ресурс, путь внутри ресурса с обратными слешами). */
     private fun split(path: String): Pair<String, String> {
         val r = path.removePrefix(Paths.authorityPrefix(path)).trim('/')
+        // На другом носителе обратный слеш мог быть частью имени. В SMB он сменил бы каталог.
+        if ('\\' in r || (r.isNotEmpty() && r.split('/').any { !Names.isSafeEntryName(it) })) {
+            throw NetError("Недопустимый путь SMB — проверьте имена папок и файла")
+        }
         return r.substringBefore('/') to r.substringAfter('/', "").replace('/', '\\')
     }
 
@@ -156,6 +160,9 @@ class SmbVfs(private val server: RemoteServer) : Vfs {
 
     private fun isDir(attrs: Long) = attrs and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value != 0L
 
+    // В том числе junction: рекурсивный обход не должен выходить в другое дерево.
+    private fun isLink(attrs: Long) = attrs and FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.value != 0L
+
     private fun isHidden(attrs: Long, name: String) = name.startsWith('.') || attrs and FileAttributes.FILE_ATTRIBUTE_HIDDEN.value != 0L
 
     override fun stat(path: String): FileItem? {
@@ -176,6 +183,7 @@ class SmbVfs(private val server: RemoteServer) : Vfs {
                     sizeBytes = if (isDir(attrs)) 0 else info.standardInformation.endOfFile,
                     modifiedMs = info.basicInformation.lastWriteTime.toEpochMillis(),
                     isHidden = isHidden(attrs, Paths.name(path)),
+                    isSymlink = isLink(attrs),
                 )
             }
         } catch (e: IOException) {
@@ -240,6 +248,7 @@ class SmbVfs(private val server: RemoteServer) : Vfs {
                     sizeBytes = if (isDir(attrs)) 0 else f.endOfFile,
                     modifiedMs = f.lastWriteTime.toEpochMillis(),
                     isHidden = isHidden(attrs, f.fileName),
+                    isSymlink = isLink(attrs),
                 )
             }
         }

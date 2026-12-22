@@ -8,6 +8,7 @@ import app.glassfm.core.fs.Prompt
 import app.glassfm.core.fs.NoSpaceException
 import app.glassfm.core.fs.Vfs
 import app.glassfm.core.fs.VfsResolver
+import app.glassfm.core.fs.isDirectChildOf
 import app.glassfm.core.fs.partName
 import app.glassfm.core.fs.swapIn
 import app.glassfm.core.model.ArchivePaths
@@ -405,7 +406,7 @@ class ArchiveOperations(
             run.preparing(plan.size.toLong(), item.name)
             for (child in vfs(item.path).list(item.path)) {
                 // «../x» из чужого листинга превратилось бы в запись, выходящую за папку при распаковке.
-                if (!Names.isSafeEntryName(child.name)) {
+                if (!child.isDirectChildOf(item.path)) {
                     run.error("«${child.name}» — недопустимое имя, пропущено")
                     continue
                 }

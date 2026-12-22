@@ -1,6 +1,7 @@
 package app.glassfm.core.fs
 
 import app.glassfm.core.model.FileItem
+import app.glassfm.core.model.Names
 import app.glassfm.core.model.Paths
 import app.glassfm.core.model.formatBytes
 import app.glassfm.core.model.SearchQuery
@@ -63,6 +64,10 @@ interface Vfs {
     /** Домашняя папка пользователя на сервере (SFTP, FTP) для пути с тем же сервером; null — нет такой. */
     fun home(path: String): String? = null
 }
+
+/** Запись листинга обязана указывать на одно звено именно запрошенного каталога. */
+fun FileItem.isDirectChildOf(directory: String): Boolean =
+    Names.isSafeEntryName(name) && path == Paths.join(directory, name)
 
 /**
  * Подменяет [target] готовым [replacement] (оба — в одной папке). Прежний [target] отводится

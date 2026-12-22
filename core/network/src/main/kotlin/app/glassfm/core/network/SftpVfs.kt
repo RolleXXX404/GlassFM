@@ -126,13 +126,14 @@ class SftpVfs(private val server: RemoteServer, private val hostKeys: HostKeys) 
         throw networkError(e, server.host)
     }
 
-    /** Есть ли объект (сама ссылка, а не её цель: висячая ссылка тоже «есть»). */
-    private fun present(s: SFTPClient, r: String): Boolean = try {
+    /** Как в листинге, видим саму ссылку, в том числе висячую. */
+    private fun attributes(s: SFTPClient, r: String): FileAttributes? = try {
         s.lstat(r)
-        true
     } catch (e: SFTPException) {
-        if (e.statusCode == Response.StatusCode.NO_SUCH_FILE || e.statusCode == Response.StatusCode.NO_SUCH_PATH) false else throw e
+        if (e.statusCode == Response.StatusCode.NO_SUCH_FILE || e.statusCode == Response.StatusCode.NO_SUCH_PATH) null else throw e
     }
+
+    private fun present(s: SFTPClient, r: String) = attributes(s, r) != null
 
     private fun sftpError(e: SFTPException): IOException = NetError(
         when (e.statusCode) {
@@ -161,7 +162,7 @@ class SftpVfs(private val server: RemoteServer, private val hostKeys: HostKeys) 
         )
     }
 
-    override fun stat(path: String): FileItem? = call { s -> s.statExistence(remote(path))?.let { item(path, it, s) } }
+    override fun stat(path: String): FileItem? = call { s -> attributes(s, remote(path))?.let { item(path, it, s) } }
 
     override fun list(path: String): List<FileItem> = call { s ->
         // Имя с «/» или «..» от чужого сервера увело бы копию за пределы папки — такие не показываем.

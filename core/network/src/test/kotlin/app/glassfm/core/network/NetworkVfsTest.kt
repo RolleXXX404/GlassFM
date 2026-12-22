@@ -41,6 +41,7 @@ import java.io.IOException
 import java.math.BigInteger
 import java.net.ServerSocket
 import java.nio.file.CopyOption
+import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -171,6 +172,41 @@ class NetworkVfsTest {
         val remoteRoot = tmp.newFolder("sftp-root")
         val port = startSftp(remoteRoot)
         roundTrip(RemoteServer("s", Protocol.SFTP, "127.0.0.1", port, "me", "secret"), remoteRoot)
+    }
+
+    @Test
+    fun `sftp stat and listing agree on links including dangling links`() = runTest {
+        val root = tmp.newFolder("sftp-links")
+        File(root, "dir").mkdir()
+        val original = File(root, "dir/file").apply { writeText("оригинал") }
+        Files.createSymbolicLink(File(root, "alias").toPath(), Path.of("dir"))
+        Files.createSymbolicLink(File(root, "dangling").toPath(), Path.of("absent"))
+        val server = RemoteServer("s", Protocol.SFTP, "127.0.0.1", startSftp(root), "me", "secret")
+        val net = NetworkFileSystems({ listOf(server) }, File(tmp.root, "kh-links"))
+        val vfs = net.vfsFor(server.rootUrl)
+        val listed = vfs.list(server.rootUrl).associateBy { it.name }
+        for (name in listOf("alias", "dangling")) {
+            assertTrue(name, listed.getValue(name).isSymlink)
+            assertTrue(name, vfs.stat(Paths.join(server.rootUrl, name))?.isSymlink == true)
+        }
+        assertNull(vfs.stat(Paths.join(server.rootUrl, "absent")))
+        val paths = listOf("alias", "dangling").map { Paths.join(server.rootUrl, it) }
+        val deleted = engine(net).delete(paths, SilentControl())
+        assertTrue(deleted.errors.toString(), deleted.errors.isEmpty())
+        assertEquals("оригинал", original.readText())
+        assertEquals(listOf("dir"), root.list()!!.toList())
+    }
+
+    @Test
+    fun `smb path conversion never reinterprets a foreign name as a path`() {
+        val server = RemoteServer("s", Protocol.SMB, "localhost")
+        val vfs = SmbVfs(server)
+        val dir = Paths.join(server.rootUrl, "Public/books")
+        assertTrue(vfs.canRename(dir, Paths.join(dir, "имя.txt")))
+        for (name in listOf("..\\чужой", "a\\b", "../z", "./имя", "a//b")) {
+            val result = runCatching { vfs.canRename(dir, Paths.join(dir, name)) }
+            assertTrue(name, result.exceptionOrNull() is NetError)
+        }
     }
 
     @Test

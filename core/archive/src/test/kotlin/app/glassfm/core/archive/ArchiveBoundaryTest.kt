@@ -6,6 +6,7 @@ import app.glassfm.core.fs.LocalVfs
 import app.glassfm.core.fs.OpControl
 import app.glassfm.core.fs.Prompt
 import app.glassfm.core.fs.SilentControl
+import app.glassfm.core.fs.Vfs
 import app.glassfm.core.fs.VfsResolver
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -92,6 +93,23 @@ class ArchiveBoundaryTest {
         Files.createSymbolicLink(cached.toPath(), other.toPath())
         assertTrue(runCatching { ops.extractForOpen(zip.path, "книги/текст") }.exceptionOrNull() is IOException)
         assertEquals("не запись архива", other.readText())
+    }
+
+    @Test
+    fun `compression refuses a path that does not match the listed directory`() = runTest {
+        val dir = tmp.newFolder()
+        val outside = tmp.newFile().apply { writeText("нельзя читать") }
+        val local = LocalVfs()
+        val listing = object : Vfs by local {
+            override fun list(path: String) = if (path == dir.path) {
+                listOf(local.stat(outside.path)!!.copy(name = "дочерний"))
+            } else local.list(path)
+        }
+        val ops = ArchiveOperations(VfsResolver { listing }, tmp.newFolder())
+        val output = File(tmp.newFolder(), "папка.zip")
+        val result = ops.compress(listOf(dir.path), output.path, ArchiveFormat.ZIP, CompressionLevel.NORMAL, null, SilentControl())
+        assertEquals(1, result.errors.size)
+        assertTrue(ops.entries(output.path).all { it.isDirectory })
     }
 
     @Test

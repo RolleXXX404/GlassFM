@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -15,6 +16,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import app.glassfm.core.fs.OpPhase
 import app.glassfm.core.fs.OpSnapshot
+import app.glassfm.core.fs.QueueCommand
+import app.glassfm.core.fs.foregroundOperation
 import app.glassfm.core.model.formatBytes
 import app.glassfm.core.model.formatEta
 import app.glassfm.core.model.formatSpeed
@@ -38,14 +41,16 @@ class OperationsService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val graph = (application as GlassFmApp).graph
+        val target = intent?.data?.schemeSpecificPart
         when (intent?.action) {
-            ACTION_CANCEL -> graph.queue.operations.value.filter { !it.progress.value.isFinished }.forEach { graph.queue.cancel(it.id) }
-            ACTION_PAUSE -> graph.queue.pauseAll()
-            ACTION_RESUME -> graph.queue.resumeAll()
+            ACTION_CANCEL -> graph.queue.control(target, QueueCommand.CANCEL)
+            ACTION_PAUSE -> graph.queue.control(target, QueueCommand.PAUSE)
+            ACTION_RESUME -> graph.queue.control(target, QueueCommand.RESUME)
         }
         ensureChannel(this)
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, build(emptyList()), type)
+        val initial = graph.queue.operations.value.mapNotNull { it.snapshot().takeUnless { op -> op.progress.isFinished } }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, build(initial), type)
         if (job == null) {
             @OptIn(FlowPreview::class)
             job = graph.appScope.launch {
@@ -85,14 +90,6 @@ class OperationsService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        val cancel = PendingIntent.getService(this, 1, Intent(this, OperationsService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE)
-        val paused = active.isNotEmpty() && active.all { it.progress.paused }
-        val toggle = PendingIntent.getService(
-            this, 2,
-            Intent(this, OperationsService::class.java).setAction(if (paused) ACTION_RESUME else ACTION_PAUSE),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val first = active.firstOrNull()
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_glassfm)
             .setOngoing(true)
@@ -100,9 +97,22 @@ class OperationsService : Service() {
             .setSilent(true)
             .setContentIntent(open)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .addAction(0, if (paused) "Продолжить" else "Пауза", toggle)
-            .addAction(0, "Отменить", cancel)
-        if (first == null) return b.setContentTitle("Glass FM").setContentText("Операции с файлами").build()
+        val first = active.foregroundOperation() ?: return b.setContentTitle("Glass FM").setContentText("Операции с файлами").build()
+        // Данные входят в идентичность PendingIntent. Старая кнопка не получает новые цели.
+        val target = (application as GlassFmApp).graph.queue.commandTarget(active)
+        val uri = Uri.fromParts("glassfm", target, null)
+        fun command(action: String) = PendingIntent.getService(
+            this, 1, Intent(this, OperationsService::class.java).setAction(action).setData(uri), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val paused = active.all { it.progress.paused }
+        val many = active.size > 1
+        val toggle = if (paused) {
+            if (many) "Продолжить все" else "Продолжить"
+        } else {
+            if (many) "Пауза для всех" else "Пауза"
+        }
+        b.addAction(0, toggle, command(if (paused) ACTION_RESUME else ACTION_PAUSE))
+            .addAction(0, if (many) "Отменить все" else "Отменить", command(ACTION_CANCEL))
         val p = first.progress
         val title = first.title + if (active.size > 1) " (+${active.size - 1})" else ""
         val text = when (p.phase) {

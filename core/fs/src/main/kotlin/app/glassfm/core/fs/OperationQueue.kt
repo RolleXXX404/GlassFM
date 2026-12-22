@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -33,6 +34,22 @@ data class OpSnapshot(
     val summary: OpSummary?,
     val startedMs: Long,
 )
+
+enum class QueueCommand { PAUSE, RESUME, CANCEL }
+
+/** Плашка и уведомление показывают первый вопрос, затем выполняемую операцию. */
+fun List<OpSnapshot>.foregroundOperation(): OpSnapshot? {
+    var active: OpSnapshot? = null
+    var first: OpSnapshot? = null
+    for (op in this) {
+        val p = op.progress
+        if (p.isFinished) continue
+        if (p.phase == OpPhase.WAITING) return op
+        if (first == null) first = op
+        if (active == null && !p.paused && (p.phase == OpPhase.RUNNING || p.phase == OpPhase.PREPARING)) active = op
+    }
+    return active ?: first
+}
 
 class Operation internal constructor(
     val id: Long,
@@ -134,6 +151,7 @@ class OperationQueue(
     private val waiting = ArrayDeque<Operation>(MAX_WAITING)
     private val running = HashSet<Operation>()
     private val ids = AtomicLong(1)
+    private val session = UUID.randomUUID().toString()
     private val _operations = MutableStateFlow<List<Operation>>(emptyList())
     val operations: StateFlow<List<Operation>> = _operations.asStateFlow()
 
@@ -231,10 +249,27 @@ class OperationQueue(
         find(id)?.setPaused(false)
     }
 
-    /** Все идущие — на паузу (кнопка в уведомлении) и обратно. */
-    fun pauseAll() = _operations.value.forEach { it.setPaused(true) }
+    /** В команду попадают только показанные номера. После перезапуска номера могут повториться. */
+    fun commandTarget(snapshot: List<OpSnapshot>): String = buildString {
+        append(session)
+        for (op in snapshot) if (!op.progress.isFinished) append('/').append(op.id)
+    }
 
-    fun resumeAll() = _operations.value.forEach { it.setPaused(false) }
+    fun control(target: String?, command: QueueCommand) {
+        val parts = target?.split('/') ?: return
+        if (parts.size < 2 || parts.first() != session) return
+        val requested = parts.drop(1).mapTo(HashSet()) { it.toLongOrNull() ?: return }
+        val selected = _operations.value.filter { it.id in requested && !it.progress.value.isFinished }
+        when (command) {
+            QueueCommand.PAUSE -> selected.forEach { it.setPaused(true) }
+            QueueCommand.RESUME -> selected.forEach { it.setPaused(false) }
+            QueueCommand.CANCEL -> {
+                // Сначала убираем ожидающие заявки. Иначе завершение первой может запустить следующую.
+                synchronized(waiting) { waiting.removeAll(selected.toSet()) }
+                selected.forEach { it.job.cancel() }
+            }
+        }
+    }
 
     val anyPaused: Boolean get() = _operations.value.any { it.isPaused && !it.progress.value.isFinished }
 

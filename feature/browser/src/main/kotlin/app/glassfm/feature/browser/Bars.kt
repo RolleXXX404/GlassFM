@@ -59,6 +59,7 @@ import app.glassfm.core.designsystem.glass
 import app.glassfm.core.designsystem.icon
 import app.glassfm.core.fs.OpPhase
 import app.glassfm.core.fs.OpSnapshot
+import app.glassfm.core.fs.foregroundOperation
 import app.glassfm.core.model.ArchivePaths
 import app.glassfm.core.model.Location
 import app.glassfm.core.model.Paths
@@ -234,10 +235,11 @@ fun ClipboardBar(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
 /** Плашка идущих операций; касание — подробности, отмена, ошибки. */
 @Composable
 fun OperationsPill(ops: List<OpSnapshot>, onAction: (WsAction) -> Unit, modifier: Modifier = Modifier) {
-    val active = ops.filter { !it.progress.isFinished }
-    val failed = ops.filter { it.progress.phase == OpPhase.DONE && !it.summary?.errors.isNullOrEmpty() || it.progress.phase == OpPhase.FAILED }
-    if (active.isEmpty() && failed.isEmpty()) return
-    val first = active.firstOrNull()
+    val first = ops.foregroundOperation()
+    val failed = if (first != null) 0 else ops.count {
+        it.progress.phase == OpPhase.FAILED || it.progress.phase == OpPhase.DONE && !it.summary?.errors.isNullOrEmpty()
+    }
+    if (first == null && failed == 0) return
     Row(
         modifier
             .padding(Spacing.xs).heightIn(min = 44.dp)
@@ -248,6 +250,7 @@ fun OperationsPill(ops: List<OpSnapshot>, onAction: (WsAction) -> Unit, modifier
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (first != null) {
+            val active = ops.count { !it.progress.isFinished }
             val f = first.progress.fraction
             val paused = first.progress.paused
             if (f != null) {
@@ -266,7 +269,7 @@ fun OperationsPill(ops: List<OpSnapshot>, onAction: (WsAction) -> Unit, modifier
                         first.progress.phase == OpPhase.QUEUED -> append(" · в очереди")
                         else -> f?.let { append(" · ${(it * 100).toInt()}%") }
                     }
-                    if (active.size > 1) append(" (+${active.size - 1})")
+                    if (active > 1) append(" (+${active - 1})")
                 },
                 fontSize = 13.sp,
                 color = if (waiting) GlassColors.Amber else GlassColors.TextHigh,
@@ -274,7 +277,7 @@ fun OperationsPill(ops: List<OpSnapshot>, onAction: (WsAction) -> Unit, modifier
         } else {
             Icon(GlassIcons.Warning, null, Modifier.size(18.dp), tint = GlassColors.Amber)
             Spacer(Modifier.width(Spacing.s))
-            Text("Ошибки операций: ${failed.size}", fontSize = 13.sp, color = GlassColors.Amber)
+            Text("Ошибки операций: $failed", fontSize = 13.sp, color = GlassColors.Amber)
         }
     }
 }

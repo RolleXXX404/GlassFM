@@ -324,6 +324,9 @@ fun scenarios(): List<Pair<String, Scenario>> {
         },
         "places" to Scenario { Box(Modifier.fillMaxSize().padding(8.dp)) { PlacesPanel(ui(home), {}, {}, Modifier.width(300.dp).glass(RoundedCornerShape(26.dp), fill = 0.1f)) } },
         "dlg-conflict" to Scenario { WorkspaceScreen(ui(download).copy(operations = listOf(conflict)), {}, snack()) },
+        "dlg-ops-waiting" to Scenario {
+            WorkspaceScreen(ui(download).copy(operations = listOf(copying, conflict.copy(kind = OpKind.MOVE), queued)), {}, snack())
+        },
         "dlg-folder" to Scenario(w = 320, h = 600, fontScale = 1.15f) { WorkspaceScreen(folderConflict(), {}, snack()) },
         "dlg-folder-tv" to Scenario(w = 960, h = 540) {
             CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(folderConflict(), {}, snack()) }

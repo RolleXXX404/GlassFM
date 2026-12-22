@@ -29,6 +29,78 @@ class QueueInvariantTest {
     @After fun tearDown() = scope.cancel()
 
     @Test
+    fun `a notification can control only the operations in its snapshot`() = runBlocking {
+        withTimeout(10_000) {
+            val queue = OperationQueue(scope, sequential = { true })
+            val entered = CompletableDeferred<Unit>()
+            val first = queue.start(OpKind.COPY, "копия") {
+                entered.complete(Unit)
+                awaitCancellation()
+            }
+            entered.await()
+            val started = AtomicInteger()
+            val queued = List(8) {
+                queue.start(OpKind.MOVE, "в очереди") {
+                    started.incrementAndGet()
+                    OpSummary()
+                }
+            }
+            val shown = queue.commandTarget(queue.operations.value.map { it.snapshot() })
+            val ready = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val later = queue.start(OpKind.COPY, "новая копия") {
+                ready.complete(Unit)
+                finish.await()
+                OpSummary()
+            }
+            val foreign = OperationQueue(scope)
+            val other = foreign.start(OpKind.COPY, "после перезапуска") { awaitCancellation() }
+            assertEquals(first.id, other.id)
+            foreign.control(shown, QueueCommand.PAUSE)
+            assertFalse(other.isPaused)
+            foreign.control(shown, QueueCommand.CANCEL)
+            assertFalse(other.result.isCompleted)
+            foreign.cancel(other.id)
+            queue.control(null, QueueCommand.PAUSE)
+            queue.control("$shown/неверный", QueueCommand.PAUSE)
+            assertFalse(first.isPaused)
+            queue.control(shown, QueueCommand.PAUSE)
+            assertTrue(first.isPaused && queued.all { it.isPaused })
+            assertFalse(later.isPaused)
+            queue.control(shown, QueueCommand.RESUME)
+            assertFalse(first.isPaused || queued.any { it.isPaused })
+            queue.control(shown, QueueCommand.CANCEL)
+            assertNull(first.result.await())
+            queued.forEach { assertNull(it.result.await()) }
+            ready.await()
+            assertEquals(0, started.get())
+            queue.control(shown, QueueCommand.CANCEL)
+            assertFalse(later.result.isCompleted)
+            finish.complete(Unit)
+            assertEquals(OpSummary(), later.result.await())
+        }
+    }
+
+    @Test
+    fun `a question takes priority over a running or queued operation in any order`() {
+        fun op(phase: OpPhase) = OpSnapshot(
+            phase.ordinal.toLong(), OpKind.COPY, phase.name, OpProgress(phase), null, 0,
+        )
+        val waiting = op(OpPhase.WAITING)
+        val running = op(OpPhase.RUNNING)
+        val paused = op(OpPhase.PAUSED)
+        val queued = op(OpPhase.QUEUED)
+        val done = op(OpPhase.DONE)
+        val all = listOf(done, paused, running, queued, waiting)
+        for (i in all.indices) {
+            val order = all.drop(i) + all.take(i)
+            assertEquals(waiting, order.foregroundOperation())
+            assertEquals(running, (order - waiting).foregroundOperation())
+        }
+        assertNull(listOf(done).foregroundOperation())
+    }
+
+    @Test
     fun `cancellation before dispatch still delivers a terminal result`() = runBlocking {
         val queue = OperationQueue(scope)
         scope.cancel()

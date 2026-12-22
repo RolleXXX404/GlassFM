@@ -14,6 +14,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 import java.util.Locale
+import java.util.UUID
 
 /**
  * Корзина по образцу freedesktop.org (её же ведёт Dolphin): в корне каждого тома папка
@@ -39,6 +40,7 @@ class TrashStore(
         val v = vfs(item.path)
         val root = v.trashRoot(item.path) ?: throw TrashUnavailableException("Для этого места корзины нет")
         if (Paths.isSameOrInside(item.path, trashDir(root))) throw TrashUnavailableException("Объект уже в корзине")
+        val source = FileVersion(item, v)
         val metadata = infoText(item.path, clock()).toByteArray()
         if (metadata.size > MAX_INFO_BYTES) throw IOException("Путь слишком длинный для корзины — сократите его")
         ensureLayout(v, root)
@@ -51,6 +53,12 @@ class TrashStore(
         var infoPath = ""
         var reserved = false
         for (n in 1..MAX_NAME_ATTEMPTS) {
+            // Длинное имя может помещаться само, но не вместе с ".trashinfo".
+            // Отображаемое и восстанавливаемое имя всё равно берётся из записи.
+            if ("$name.trashinfo".toByteArray().size >= 255) {
+                val ext = Names.split(item.name, item.isDirectory).second.takeIf { it.toByteArray().size <= 32 }.orEmpty()
+                name = "item-${UUID.randomUUID()}$ext"
+            }
             infoPath = Paths.join(info, "$name.trashinfo")
             if (v.stat(Paths.join(files, name)) == null) {
                 try {
@@ -65,15 +73,32 @@ class TrashStore(
             name = Names.numbered(item.name, n, item.isDirectory)
         }
         if (!reserved) throw TrashUnavailableException("Не удалось подобрать имя в корзине")
+        val trashed = Paths.join(files, name)
         try {
-            v.openWrite(infoPath).use { it.write(metadata) }
-            val trashed = Paths.join(files, name)
-            v.rename(item.path, trashed)
-            return TrashedEntry(item.path, trashed)
+            v.openWrite(infoPath, metadata.size.toLong()).use { it.write(metadata) }
+            val saved = v.openRead(infoPath).use { it.readAtMost(metadata.size + 1) }
+            if (!metadata.contentEquals(saved)) throw IOException("Не удалось проверить запись корзины — файл оставлен на месте")
+            source.requireUnchanged()
         } catch (e: IOException) {
             runCatching { v.delete(infoPath) }
-            throw TrashUnavailableException(e.humanMessage())
+            throw e
         }
+        val entry = TrashedEntry(item.path, trashed)
+        try {
+            v.rename(item.path, trashed)
+        } catch (e: IOException) {
+            // Потеря ответа не означает отказ. Если исход неясен, сохраняем запись и
+            // не предлагаем удалить заново: по прежнему пути уже может быть другой файл.
+            val before = v.stat(item.path)
+            val after = v.stat(trashed)
+            if (before == null && source.matches(after)) return entry
+            if (after == null && source.matches(before)) {
+                runCatching { v.delete(infoPath) }
+                throw TrashUnavailableException(e.humanMessage())
+            }
+            throw IOException("Не удалось подтвердить перенос — проверьте корзину и исходную папку", e)
+        }
+        return entry
     }
 
     private fun ensureLayout(v: Vfs, root: String) {

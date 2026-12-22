@@ -24,13 +24,15 @@ internal class FileVersion(val item: FileItem, val vfs: Vfs) {
         vfs.delete(item.path)
     }
 
+    /** После переименования сравниваем объект под новым именем, если ответ сервиса потерян. */
+    fun matches(now: FileItem?, afterChildren: Boolean = false): Boolean =
+        now != null && now.isDirectory == item.isDirectory && now.isSymlink == item.isSymlink &&
+            now.sizeKnown == item.sizeKnown && now.sizeBytes == item.sizeBytes &&
+            (afterChildren || now.modifiedMs == item.modifiedMs) &&
+            (key == null || vfs.fileKey(now.path) == key)
+
     private fun checkVersion(afterChildren: Boolean) {
-        val now = vfs.stat(item.path)
-        if (now == null || now.isDirectory != item.isDirectory || now.isSymlink != item.isSymlink ||
-            now.sizeKnown != item.sizeKnown || now.sizeBytes != item.sizeBytes ||
-            (!afterChildren && now.modifiedMs != item.modifiedMs) ||
-            (key != null && vfs.fileKey(item.path) != key)
-        ) {
+        if (!matches(vfs.stat(item.path), afterChildren)) {
             throw IOException("«${item.name}» изменён во время операции — проверьте файлы и повторите")
         }
     }

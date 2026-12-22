@@ -5,7 +5,7 @@
 use crate::cancel::Checker;
 use crate::category::{category_of, is_binary_category};
 use crate::content::ContentSearch;
-use crate::meta::{entries, mtime_ms, Payload};
+use crate::meta::{entries, mtime_ms, utf8_name, Payload};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -166,7 +166,7 @@ pub fn search(root: &Path, q: &Query, mut limit: usize, checker: &Checker) -> io
                 break 'outer;
             }
             let file_name = entry.file_name();
-            let name = file_name.to_string_lossy();
+            let name = utf8_name(&file_name)?;
             if !q.include_hidden && name.starts_with('.') {
                 continue;
             }
@@ -177,14 +177,14 @@ pub fn search(root: &Path, q: &Query, mut limit: usize, checker: &Checker) -> io
             if is_dir {
                 stack.push(entry.path());
             }
-            if !q.accepts_type(&name, is_dir) {
+            if !q.accepts_type(name, is_dir) {
                 continue;
             }
-            let by_name = q.name_matches(&name, &mut scratch);
+            let by_name = q.name_matches(name, &mut scratch);
             let needle = q.content.as_deref().filter(|_| {
                 !by_name
                     && ft.is_file()
-                    && !is_binary_category(q.category.unwrap_or_else(|| category_of(&name)))
+                    && !is_binary_category(q.category.unwrap_or_else(|| category_of(name)))
             });
             // Имя и тип доступны из readdir. lstat нужен только для кандидатов.
             if !by_name && needle.is_none() {
@@ -209,7 +209,8 @@ pub fn search(root: &Path, q: &Query, mut limit: usize, checker: &Checker) -> io
             } else {
                 "-"
             };
-            hits.record(format_args!("{flags}/{size}/{mtime}/{}", path.display()));
+            let path = utf8_name(path.as_os_str())?;
+            hits.record(format_args!("{flags}/{size}/{mtime}/{path}"));
             limit -= 1;
             if limit == 0 {
                 break 'outer;

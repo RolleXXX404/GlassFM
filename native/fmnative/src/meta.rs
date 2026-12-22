@@ -1,10 +1,21 @@
 //! Время, обход дерева и запись результата для Kotlin.
 
+use std::ffi::OsStr;
 use std::fmt::{self, Write};
 use std::fs::{self, Metadata, ReadDir};
 use std::io;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
+
+/// Замена неверных байтов на U+FFFD может выдать путь другого существующего файла.
+pub fn utf8_name(name: &OsStr) -> io::Result<&str> {
+    name.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "в папке есть имя, которое нельзя прочитать в UTF-8",
+        )
+    })
+}
 
 pub fn mtime_ms(meta: &Metadata) -> i64 {
     match meta.modified() {

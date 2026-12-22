@@ -2,6 +2,7 @@ package app.glassfm.core.nativebridge
 
 import app.glassfm.core.fs.DirectoryLister
 import app.glassfm.core.fs.StorageAnalyzer
+import app.glassfm.core.fs.listLocalNames
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.NameMatcher
@@ -107,8 +108,8 @@ class HybridStorageAnalyzer : StorageAnalyzer {
         }
     }
 
-    private fun children(dir: File, root: File): Array<File>? {
-        val entries = dir.listFiles()
+    private fun children(dir: File, root: File): Array<String>? {
+        val entries = dir.listLocalNames()
         if (entries == null && dir == root) {
             throw IOException(when {
                 !dir.exists() -> "Папка не найдена"
@@ -136,17 +137,18 @@ class HybridStorageAnalyzer : StorageAnalyzer {
             val (dir, owner) = stack.removeLast()
             val list = children(dir, start) ?: continue
             dirs++
-            for (f in list) {
+            for (name in list) {
                 context.ensureActive()
+                val f = File(dir, name)
                 val attrs = runCatching { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }.getOrNull() ?: continue
                 if (attrs.isSymbolicLink) continue
-                val slot = owner ?: ScanChild(f.name, attrs.isDirectory, attrs.lastModifiedTime().toMillis()).also(children::add)
+                val slot = owner ?: ScanChild(name, attrs.isDirectory, attrs.lastModifiedTime().toMillis()).also(children::add)
                 if (attrs.isDirectory) {
                     stack.add(f to slot)
                 } else if (attrs.isRegularFile) {
                     val len = attrs.size()
                     files++
-                    bytes[FileCategory.fromExtension(extensionOf(f.name)).ordinal] += len
+                    bytes[FileCategory.fromExtension(extensionOf(name)).ordinal] += len
                     slot.bytes += len
                     slot.files++
                     if (topN <= 0) continue
@@ -156,7 +158,7 @@ class HybridStorageAnalyzer : StorageAnalyzer {
                         if (rank(len, modified, f.path, top.element()) >= 0) continue
                         top.poll()
                     }
-                    top += SizedEntry(f.path, f.name, false, len, 1, modified)
+                    top += SizedEntry(f.path, name, false, len, 1, modified)
                 }
             }
         }
@@ -182,21 +184,25 @@ class HybridStorageAnalyzer : StorageAnalyzer {
         val out = ArrayList<FileItem>()
         val stack = ArrayDeque<File>()
         val start = File(root)
+        val context = currentCoroutineContext()
         stack.add(start)
         while (stack.isNotEmpty() && out.size < limit) {
-            currentCoroutineContext().ensureActive()
-            val children = children(stack.removeLast(), start) ?: continue
-            for (f in children) {
-                if (!q.includeHidden && f.name.startsWith('.')) continue
+            context.ensureActive()
+            val dir = stack.removeLast()
+            val children = children(dir, start) ?: continue
+            for (name in children) {
+                context.ensureActive()
+                if (!q.includeHidden && name.startsWith('.')) continue
+                val f = File(dir, name)
                 val attrs = runCatching { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }.getOrNull() ?: continue
                 val isDir = attrs.isDirectory
                 val size = if (attrs.isRegularFile) attrs.size() else 0
                 val mtime = attrs.lastModifiedTime().toMillis()
                 val passes = (after == null || mtime >= after) && (!fileFilters || (!isDir &&
-                    (q.category == null || FileCategory.fromExtension(extensionOf(f.name)) == q.category) &&
+                    (q.category == null || FileCategory.fromExtension(extensionOf(name)) == q.category) &&
                     (q.size.min == null || size >= q.size.min!!) && (q.size.max == null || size <= q.size.max!!)))
-                if (passes && NameMatcher.matches(f.name, tokens)) {
-                    out += FileItem(f.path, f.name, isDir, size, mtime, isSymlink = attrs.isSymbolicLink)
+                if (passes && NameMatcher.matches(name, tokens)) {
+                    out += FileItem(f.path, name, isDir, size, mtime, isSymlink = attrs.isSymbolicLink)
                     if (out.size >= limit) break
                 }
                 if (isDir && !attrs.isSymbolicLink) stack.add(f)

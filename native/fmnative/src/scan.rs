@@ -3,7 +3,7 @@
 
 use crate::cancel::Checker;
 use crate::category::{category_of, CATS};
-use crate::meta::{entries, mtime_ms, Payload};
+use crate::meta::{entries, mtime_ms, utf8_name, Payload};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::io;
@@ -83,13 +83,13 @@ pub fn scan(root: &Path, top_n: usize, checker: &Checker) -> io::Result<Scan> {
             if checker.stop() {
                 break 'outer;
             }
+            let file_name = entry.file_name();
+            let name = utf8_name(&file_name)?;
             // DirEntry::metadata делает lstat. Тип уже есть в результате.
             let Ok(meta) = entry.metadata() else { continue };
             if meta.is_symlink() {
                 continue;
             }
-            let file_name = entry.file_name();
-            let name = file_name.to_string_lossy();
             let slot = owner.unwrap_or_else(|| {
                 s.children.push(Child {
                     name: name.to_string(),
@@ -105,7 +105,7 @@ pub fn scan(root: &Path, top_n: usize, checker: &Checker) -> io::Result<Scan> {
             } else if meta.is_file() {
                 let len = meta.len();
                 s.files += 1;
-                s.bytes[category_of(&name)] += len;
+                s.bytes[category_of(name)] += len;
                 s.children[slot].bytes += len;
                 s.children[slot].files += 1;
 
@@ -118,19 +118,19 @@ pub fn scan(root: &Path, top_n: usize, checker: &Checker) -> io::Result<Scan> {
                 // Путь для сравнения собираем в буфере папки. Владеют своей строкой
                 // только вошедшие в топ, даже при тысячах файлов равного размера.
                 dir.push(&file_name);
-                let path = dir.to_string_lossy();
+                let path = utf8_name(dir.as_os_str())?;
                 if heap.len() < top_n {
                     heap.push(RankedFile {
                         bytes: len,
                         changed,
-                        path: path.into_owned(),
+                        path: path.to_owned(),
                     });
                 } else if let Some(mut last) = heap.peek_mut() {
-                    if last.compare(len, changed, &path).is_gt() {
+                    if last.compare(len, changed, path).is_gt() {
                         last.bytes = len;
                         last.changed = changed;
                         last.path.clear();
-                        last.path.push_str(&path);
+                        last.path.push_str(path);
                     }
                 }
                 dir.pop();

@@ -10,11 +10,36 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
+
+/**
+ * java.io заменяет недекодируемые байты символом U+FFFD. При совпадении имён stat,
+ * копирование и удаление обратились бы к чужому файлу. В редком случае U+FFFD сверяем
+ * имена с путями NIO, где можно отличить настоящий символ от подстановки.
+ */
+fun File.listLocalNames(): Array<String>? {
+    val names = list() ?: return null
+    if (names.none { '\uFFFD' in it }) return names
+    val checked = ArrayList<String>(names.size)
+    val dir = toPath()
+    try {
+        Files.newDirectoryStream(dir).use { entries ->
+            for (child in entries) {
+                val name = child.fileName.toString()
+                if (dir.resolve(name) != child) throw IOException("В папке есть имя, которое нельзя прочитать в UTF-8")
+                checked += name
+            }
+        }
+    } catch (e: DirectoryIteratorException) {
+        throw e.cause ?: IOException("Не удалось прочитать папку", e)
+    }
+    return checked.toTypedArray()
+}
 
 /**
  * Обычные файлы через java.io/java.nio. [lister] — быстрый листинг (Rust), [countChildren] —
@@ -59,7 +84,7 @@ class LocalVfs(
         val counts = countChildren()
         lister?.list(path, counts)?.let { return it }
         val dir = File(path)
-        val names = dir.list() ?: throw IOException(
+        val names = dir.listLocalNames() ?: throw IOException(
             when {
                 !dir.exists() -> "Папка не найдена"
                 !dir.isDirectory -> "Это не папка"

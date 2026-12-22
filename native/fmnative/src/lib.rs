@@ -302,6 +302,44 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn invalid_names_never_alias_a_real_replacement_character() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = tree("invalid-bytes");
+        let valid = root.join("doc-�.txt");
+        let invalid = root.join(std::ffi::OsStr::from_bytes(b"doc-\xff.txt"));
+        write(&valid, "valid").unwrap();
+        write(&invalid, "raw").unwrap();
+        let check = Checker::new(0);
+        assert_eq!(
+            list::list(&root, false).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            search::search(&root, &q("doc-"), 100, &check)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert!(matches!(
+            scan::scan(&root, 100, &check),
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData
+        ));
+        fs::remove_file(invalid).unwrap();
+        assert!(list::list(&root, false).unwrap().contains("/doc-�.txt"));
+        assert_eq!(
+            search_paths(&root, &q("doc-"), 100, &check),
+            vec![valid.to_str().unwrap()]
+        );
+        assert!(scan::scan(&root, 100, &check)
+            .unwrap()
+            .top
+            .iter()
+            .any(|(_, _, p)| Path::new(p) == valid));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn unavailable_root_is_not_an_empty_directory() {
         let root = tree("missing");
         let checker = Checker::new(0);

@@ -1,5 +1,10 @@
 package app.glassfm.core.nativebridge
 
+import app.glassfm.core.fs.FileOperations
+import app.glassfm.core.fs.LocalVfs
+import app.glassfm.core.fs.SilentControl
+import app.glassfm.core.fs.TrashStore
+import app.glassfm.core.fs.VfsResolver
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.SearchQuery
 import kotlinx.coroutines.runBlocking
@@ -11,6 +16,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.net.URI
 import java.nio.file.Files
 
 /** Проверяем реальный ответ JNI вместе с разбором и запасным обходом на Kotlin. */
@@ -22,6 +28,44 @@ class NativeWalkTest {
     @Before
     fun load() {
         assertTrue("Не загрузилась libfmnative.so", NativeBridge.isLoaded)
+    }
+
+    @Test
+    fun `raw names cannot be published using the path of a different unicode file`() = runBlocking {
+        org.junit.Assume.assumeTrue(File.separatorChar == '/')
+        val valid = tmp.newFile("doc-�.txt").apply { writeText("сохранить") }
+        val raw = java.nio.file.Paths.get(URI.create(tmp.root.toPath().toUri().toASCIIString() + "doc-%FF.txt"))
+        assertTrue("Подготовить два разных имени на диске", raw != valid.toPath())
+        val query = SearchQuery("doc-")
+        val walks: List<suspend () -> Any> = listOf(
+            { LocalVfs().list(root) },
+            { LocalVfs(NativeLister()).list(root) },
+            { analyzer.kotlinScan(root, 10) },
+            { analyzer.analyze(root, 10) },
+            { analyzer.kotlinSearch(root, query, 10, System.currentTimeMillis()) },
+            { analyzer.search(root, query, 10) },
+        )
+        try {
+            Files.write(raw, "другой".toByteArray())
+            for ((i, walk) in walks.withIndex()) {
+                val error = runCatching { walk() }.exceptionOrNull()
+                assertTrue("обход $i: $error", error is IOException && "UTF-8" in error.message.orEmpty())
+            }
+            for (fs in listOf(LocalVfs(), LocalVfs(NativeLister()))) {
+                val resolver = VfsResolver { fs }
+                val ops = FileOperations(resolver, TrashStore(resolver, { emptyList() }))
+                val result = ops.delete(listOf(root), SilentControl())
+                assertTrue(result.errors.isNotEmpty())
+                assertEquals("другой", String(Files.readAllBytes(raw)))
+                assertEquals("сохранить", valid.readText())
+            }
+        } finally {
+            Files.deleteIfExists(raw)
+        }
+        for (walk in walks) walk()
+        assertEquals(valid.path, LocalVfs().list(root).single().path)
+        assertEquals(valid.path, analyzer.search(root, query, 10).single().path)
+        assertEquals("сохранить", valid.readText())
     }
 
     @Test

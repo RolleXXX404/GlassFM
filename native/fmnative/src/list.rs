@@ -1,6 +1,6 @@
 //! Листинг сразу в ответ JNI. Для обычной записи достаточно одного lstat.
 
-use crate::meta::{mtime_ms, Payload};
+use crate::meta::{mtime_ms, utf8_name, Payload};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -9,6 +9,8 @@ pub fn list(path: &Path, count_children: bool) -> io::Result<String> {
     let mut out = Payload::default();
     for entry in fs::read_dir(path)? {
         let entry = entry?;
+        let file_name = entry.file_name();
+        let name = utf8_name(&file_name)?;
         let Ok(lmeta) = entry.metadata() else {
             continue;
         };
@@ -35,11 +37,7 @@ pub fn list(path: &Path, count_children: bool) -> io::Result<String> {
         };
         let size = if meta.is_file() { meta.len() } else { 0 };
         let time = mtime_ms(&meta);
-        let name = entry.file_name();
-        out.record(format_args!(
-            "{flags}/{size}/{time}/{count}/{}",
-            name.to_string_lossy()
-        ));
+        out.record(format_args!("{flags}/{size}/{time}/{count}/{name}"));
     }
     Ok(out.finish())
 }

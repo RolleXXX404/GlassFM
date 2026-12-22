@@ -51,9 +51,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -62,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.glassfm.core.designsystem.Appear
 import app.glassfm.core.designsystem.AppearWindow
+import app.glassfm.core.designsystem.DialogButton
 import app.glassfm.core.designsystem.FolderArt
 import app.glassfm.core.designsystem.GlassColors
 import app.glassfm.core.designsystem.GlassIconButton
@@ -83,7 +90,6 @@ import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Location
 import app.glassfm.core.model.ViewMode
 import app.glassfm.core.model.formatBytes
-import app.glassfm.core.model.objectsLabel
 
 internal sealed class PaneScroll(val mode: ViewMode) {
     abstract val index: Int
@@ -171,7 +177,9 @@ fun PaneView(
     val shape = RoundedCornerShape(Radius.l)
     Column(modifier.then(if (showHeader) Modifier.accentBorder(shape, active) else Modifier)) {
         if (showHeader) PaneHeader(pane, look.roots, active) { onAction(WsAction.FocusPane(pane.id)) }
-        if (pane.filter != null) FilterField(pane, onAction)
+        val noMatches = pane.error == null && pane.items?.isEmpty() == true && !pane.filter.isNullOrBlank() && pane.total > pane.hidden
+        val reset = if (noMatches) remember(pane.id) { FocusRequester() } else null
+        if (pane.filter != null) FilterField(pane, active, reset, onAction)
         if (pane.loading && pane.items != null) {
             ThinProgress(null, Modifier.fillMaxWidth().padding(horizontal = Spacing.l).height(2.dp))
         } else {
@@ -182,6 +190,15 @@ fun PaneView(
             when {
                 pane.error != null -> ErrorBox(pane.error, pane.location, onAction)
                 items == null -> Skeleton(look.mode)
+                reset != null -> CenterMessage(
+                    "Нет совпадений",
+                    if (pane.truncated) "Фильтр применён к первым ${pane.total} результатам" else "Измените фильтр по имени или сбросьте его",
+                    GlassIcons.Filter,
+                ) {
+                    Box(Modifier.focusRequester(reset)) {
+                        DialogButton("Сбросить фильтр", { onAction(WsAction.SetFilter(null, pane.id)) }, accent = true)
+                    }
+                }
                 items.isEmpty() -> EmptyBox(pane)
                 else -> Items(pane, items, look.mode, look.thumbnails, look.folderCounts, cb, memory, bottomPadding, active)
             }
@@ -369,16 +386,24 @@ private fun PaneHeader(pane: PaneUi, roots: Map<String, String>, active: Boolean
 }
 
 @Composable
-private fun FilterField(pane: PaneUi, onAction: (WsAction) -> Unit) {
+private fun FilterField(pane: PaneUi, active: Boolean, reset: FocusRequester?, onAction: (WsAction) -> Unit) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(pane.id, pane.location.key) { runCatching { focus.requestFocus() } }
+    if (active) LaunchedEffect(pane.id, pane.location.key) { focus.requestFocus() }
+    val remote = LocalRemoteNav.current
     GlassTextField(
         value = pane.filter.orEmpty(),
-        onValueChange = { onAction(WsAction.SetFilter(it)) },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.xs).focusRequester(focus),
+        onValueChange = { onAction(WsAction.SetFilter(it, pane.id)) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.xs)
+            .focusRequester(focus)
+            .onFocusChanged { if (it.isFocused && !active) onAction(WsAction.FocusPane(pane.id)) }
+            .onPreviewKeyEvent { event ->
+                if (!remote || reset == null || event.key != Key.DirectionDown) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyDown) reset.requestFocus()
+                true
+            },
         placeholder = "Фильтр по имени",
         leading = { Icon(GlassIcons.Filter, null, Modifier.size(18.dp), tint = GlassColors.TextMid) },
-        trailing = { GlassIconButton(GlassIcons.Close, "Закрыть фильтр", { onAction(WsAction.SetFilter(null)) }) },
+        trailing = { GlassIconButton(GlassIcons.Close, "Закрыть фильтр", { onAction(WsAction.SetFilter(null, pane.id)) }) },
     )
 }
 
@@ -386,17 +411,10 @@ private fun FilterField(pane: PaneUi, onAction: (WsAction) -> Unit) {
 private fun StatusLine(pane: PaneUi) {
     val items = pane.items ?: return
     val selected = pane.selectedItems
-    val text = buildList {
-        if (selected.isNotEmpty()) {
-            val files = selected.filter { !it.isDirectory }
-            add("выбрано ${selected.size} из ${items.size}" + if (files.isNotEmpty()) " · ${formatBytes(files.sumOf { it.sizeBytes })}" else "")
-        } else {
-            add(objectsLabel(items.size.toLong()))
-            if (pane.hidden > 0) add("скрытых: ${pane.hidden}")
-            if (pane.filter != null && pane.total > items.size) add("из ${pane.total}")
-            if (pane.truncated) add("показаны первые ${items.size}")
-        }
-    }.joinToString(" · ")
+    val text = if (selected.isNotEmpty()) {
+        val files = selected.filter { !it.isDirectory }
+        "выбрано ${selected.size} из ${items.size}" + if (files.isNotEmpty()) " · ${formatBytes(files.sumOf { it.sizeBytes })}" else ""
+    } else pane.summary() ?: return
     Text(
         text,
         Modifier.fillMaxWidth().padding(horizontal = Spacing.l, vertical = 3.dp),
@@ -422,7 +440,6 @@ private fun EmptyBox(pane: PaneUi) {
         Location.Recent -> "Недавних файлов нет" to null
         is Location.Category -> "Нет файлов: ${loc.category.label.lowercase()}" to null
         else -> when {
-            !pane.filter.isNullOrEmpty() && pane.total > 0 -> "Нет совпадений" to "Измените фильтр по имени"
             pane.hidden > 0 -> "Здесь только скрытые объекты" to "Откройте меню и выберите «Показывать скрытые»"
             loc is Location.Archive -> "В архиве нет объектов" to null
             else -> "Папка пуста" to "Создайте папку или файл кнопкой «+»"
@@ -466,29 +483,57 @@ private fun ErrorBox(error: PaneError, location: Location, onAction: (WsAction) 
  * [icon] — значок места (поиск, корзина…); без него — пустая папка.
  */
 @Composable
-fun CenterMessage(title: String, hint: String? = null, icon: ImageVector? = null) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.l).fadeSlideIn(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(Modifier.size(156.dp), contentAlignment = Alignment.Center) {
-            val glow = if (icon == null) GlassColors.palette.folderBottom else GlassColors.Aqua
-            Box(Modifier.size(150.dp).pulse(intensity = 0.06f, durationMs = 3800).clip(CircleShape).background(Brush.radialGradient(listOf(glow.copy(alpha = 0.30f), glow.copy(alpha = 0.08f), Color.Transparent))))
-            Box(Modifier.floating(), contentAlignment = Alignment.Center) {
-                if (icon == null) {
-                    FolderArt(100.dp, papers = false)
-                } else {
-                    Box(Modifier.size(84.dp).glass(CircleShape, fill = 0.12f), contentAlignment = Alignment.Center) {
-                        Icon(icon, null, Modifier.size(42.dp), tint = GlassColors.Aqua)
+private fun CenterMessage(title: String, hint: String? = null, icon: ImageVector? = null, action: (@Composable () -> Unit)? = null) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val scale = LocalDensity.current.fontScale
+        val compact = maxHeight < (if (action == null) 248.dp else 320.dp) * scale
+        val tight = maxHeight < (if (action == null) 120.dp else 195.dp) * scale
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = Spacing.l, vertical = if (compact) Spacing.s else Spacing.l)
+                .fadeSlideIn(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            if (!tight) {
+                when {
+                    !compact -> MessageArt(icon)
+                    icon == null -> FolderArt(54.dp, papers = false)
+                    else -> Box(Modifier.size(48.dp).glass(CircleShape, fill = 0.12f), contentAlignment = Alignment.Center) {
+                        Icon(icon, null, Modifier.size(26.dp), tint = GlassColors.Aqua)
                     }
                 }
+                Spacer(Modifier.height(Spacing.s))
             }
-            Icon(GlassIcons.Sparkles, null, Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 10.dp).size(24.dp).twinkle(0), tint = GlassColors.Amber)
-            Icon(GlassIcons.Sparkles, null, Modifier.align(Alignment.BottomStart).padding(bottom = 24.dp, start = 10.dp).size(18.dp).twinkle(650), tint = GlassColors.Aqua)
-            Icon(GlassIcons.Sparkles, null, Modifier.align(Alignment.TopStart).padding(top = 30.dp, start = 6.dp).size(13.dp).twinkle(1250), tint = GlassColors.Violet)
+            Text(title, color = GlassColors.TextHigh, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = TextAlign.Center)
+            if (hint != null && (!tight || action == null)) {
+                Spacer(Modifier.height(Spacing.xs))
+                Text(hint, color = GlassColors.TextMid, fontSize = 13.sp, textAlign = TextAlign.Center)
+            }
+            if (action != null) {
+                Spacer(Modifier.height(if (compact) Spacing.s else Spacing.m))
+                action()
+            }
         }
-        Spacer(Modifier.height(Spacing.s))
-        Text(title, color = GlassColors.TextHigh, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = TextAlign.Center)
-        if (hint != null) {
-            Spacer(Modifier.height(Spacing.xs))
-            Text(hint, color = GlassColors.TextMid, fontSize = 13.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun MessageArt(icon: ImageVector?) {
+    Box(Modifier.size(156.dp), contentAlignment = Alignment.Center) {
+        val glow = if (icon == null) GlassColors.palette.folderBottom else GlassColors.Aqua
+        Box(Modifier.size(150.dp).pulse(intensity = 0.06f, durationMs = 3800).clip(CircleShape).background(Brush.radialGradient(listOf(glow.copy(alpha = 0.30f), glow.copy(alpha = 0.08f), Color.Transparent))))
+        Box(Modifier.floating(), contentAlignment = Alignment.Center) {
+            if (icon == null) {
+                FolderArt(100.dp, papers = false)
+            } else {
+                Box(Modifier.size(84.dp).glass(CircleShape, fill = 0.12f), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, Modifier.size(42.dp), tint = GlassColors.Aqua)
+                }
+            }
         }
+        Icon(GlassIcons.Sparkles, null, Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 10.dp).size(24.dp).twinkle(0), tint = GlassColors.Amber)
+        Icon(GlassIcons.Sparkles, null, Modifier.align(Alignment.BottomStart).padding(bottom = 24.dp, start = 10.dp).size(18.dp).twinkle(650), tint = GlassColors.Aqua)
+        Icon(GlassIcons.Sparkles, null, Modifier.align(Alignment.TopStart).padding(top = 30.dp, start = 6.dp).size(13.dp).twinkle(1250), tint = GlassColors.Violet)
     }
 }

@@ -106,8 +106,8 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             when (location) {
                 is Location.Folder -> Listing(env.resolver.vfsFor(location.path).list(location.path))
                 is Location.Search -> {
-                    val found = env.analyzer.search(location.root, location.query, SEARCH_LIMIT)
-                    Listing(found, truncated = found.size >= SEARCH_LIMIT)
+                    val found = env.analyzer.search(location.root, location.query, SEARCH_LIMIT + 1)
+                    if (found.size > SEARCH_LIMIT) Listing(found.take(SEARCH_LIMIT), truncated = true) else Listing(found)
                 }
                 Location.Recent -> Listing(env.media.recent())
                 is Location.Category -> Listing(env.media.category(location.category))
@@ -319,7 +319,13 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             WsAction.ToggleHidden -> env.updateSettings { it.copy(view = it.view.copy(showHidden = !it.view.showHidden)) }
             WsAction.ToggleThumbnails -> env.updateSettings { it.copy(view = it.view.copy(thumbnails = !it.view.thumbnails)) }
             is WsAction.SetTheme -> env.updateSettings { it.copy(theme = a.mode) }
-            is WsAction.SetFilter -> pane.setFilter(a.text)
+            is WsAction.SetFilter -> {
+                val target = a.paneId ?: tab.activePane
+                if (target in tab.panes) {
+                    focusPane(target)
+                    controllers[target]?.setFilter(a.text)
+                }
+            }
 
             WsAction.OpenSearch -> openSearch()
             WsAction.CloseSearch -> closeSearch()

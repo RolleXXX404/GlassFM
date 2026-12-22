@@ -252,7 +252,7 @@ sealed interface WsAction {
     data object ToggleHidden : WsAction
     data object ToggleThumbnails : WsAction
     data class SetTheme(val mode: app.glassfm.core.model.ThemeMode) : WsAction
-    data class SetFilter(val text: String?) : WsAction
+    data class SetFilter(val text: String?, val paneId: Long? = null) : WsAction
 
     // поиск
     data object OpenSearch : WsAction

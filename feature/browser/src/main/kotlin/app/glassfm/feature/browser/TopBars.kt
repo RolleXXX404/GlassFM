@@ -110,8 +110,14 @@ internal fun PaneUi.summary(brief: Boolean = false): String? {
     if (error != null) return null
     val visible = items ?: return "Загрузка…"
     return buildList {
-        if (truncated) add("Первые ${visible.size}") else add(objectsLabel(visible.size.toLong()))
-        if (filter != null && total > visible.size) add("из $total")
+        val available = total - hidden
+        val narrowed = !filter.isNullOrBlank() && visible.size < available
+        add(when {
+            truncated && visible.size < total -> "${visible.size} из первых $total"
+            truncated -> "Первые $total"
+            narrowed -> "${visible.size} из $available"
+            else -> objectsLabel(visible.size.toLong())
+        })
         if (hidden > 0 && !brief) add("скрыто $hidden")
         if (location == Location.Trash && visible.isNotEmpty()) add(formatBytes(visible.sumOf { it.sizeBytes }))
     }.joinToString("  ·  ")

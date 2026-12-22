@@ -45,6 +45,7 @@ import app.glassfm.core.fs.OpProgress
 import app.glassfm.core.fs.Prompt
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.FileCategory
+import app.glassfm.core.model.Location
 import app.glassfm.core.model.SearchQuery
 import app.glassfm.core.model.StorageAccess
 import app.glassfm.core.model.StoragePage
@@ -311,6 +312,35 @@ private fun conflictChecks() {
     println("OK • защита папки при конфликте и безопасный первый выбор с пульта")
 }
 
+private fun filterChecks() {
+    val actions = mutableListOf<WsAction>()
+    val filtered = filteredPane()
+    val state = ui(filtered)
+    Screen(320, 620) { WorkspaceScreen(state, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        check(screen.contains("Нет совпадений") && !screen.contains("Корзина пуста"))
+        screen.tap("Сбросить фильтр")
+        check(actions == listOf(WsAction.SetFilter(null, 1))) { "Сброс в корзине $actions" }
+    }
+    actions.clear()
+    val split = ui(pane(1), filteredPane(2, Location.Recent))
+    Screen(800, 540) { WorkspaceScreen(split, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        screen.tap("Сбросить фильтр")
+        check(actions == listOf(WsAction.SetFilter(null, 2))) { "Сброс в другой панели $actions" }
+    }
+    actions.clear()
+    Screen(960, 540) {
+        CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(state, { actions += it }, snack()) }
+    }.use { screen ->
+        screen.settle()
+        screen.press(Key.DirectionDown)
+        screen.press(Key.Enter)
+        check(actions == listOf(WsAction.SetFilter(null, 1))) { "Сброс с пульта $actions" }
+    }
+    println("OK • сброс фильтра в корзине, во второй панели и с пульта")
+}
+
 private fun passwordChecks() {
     val actions = mutableListOf<WsAction>()
     val home = ui(pane(1))
@@ -373,6 +403,7 @@ private fun storageChecks() {
 internal fun checkInteractions() {
     storageChecks()
     conflictChecks()
+    filterChecks()
     passwordChecks()
     reflectionChecks()
     settingsChecks()

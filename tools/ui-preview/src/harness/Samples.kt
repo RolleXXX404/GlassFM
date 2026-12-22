@@ -157,6 +157,9 @@ fun folderConflict(archive: Boolean = false): WorkspaceUi {
     return ui(pane(1)).copy(operations = listOf(op(2, kind, kind.verb, OpProgress(OpPhase.WAITING, prompt = prompt, promptId = 32))))
 }
 
+fun filteredPane(id: Long = 1, location: Location = Location.Trash): PaneUi =
+    pane(id, location, items = emptyList()).copy(total = 12, filter = "заметки")
+
 @androidx.compose.runtime.Composable
 private fun UndoPreview(pane: PaneUi) {
     val host = snack()
@@ -224,6 +227,19 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "narrow-clip" to Scenario(w = 320, h = 560) { WorkspaceScreen(ui(download).copy(clipboard = Clipboard(selected.toList(), cut = true)), {}, snack()) },
         "path" to Scenario { WorkspaceScreen(ui(download).copy(pathEdit = "$HOME/Download"), {}, snack()) },
         "filter" to Scenario { WorkspaceScreen(ui(home.copy(filter = "pdf", items = home.items?.filter { it.extension == "pdf" })), {}, snack()) },
+        "filter-empty" to Scenario(w = 320, h = 620, fontScale = 1.2f) {
+            WorkspaceScreen(ui(filteredPane()), {}, snack())
+        },
+        "filter-empty-tv" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(ui(filteredPane()), {}, snack()) }
+        },
+        "filter-split" to Scenario(w = 800, h = 540) {
+            val limited = filteredPane(12, searchPane.location).copy(truncated = true, total = 2000)
+            WorkspaceScreen(ui(home, limited), {}, snack())
+        },
+        "filter-split-small" to Scenario(w = 360, h = 700, fontScale = 1.2f) {
+            WorkspaceScreen(ui(home, filteredPane(12)), {}, snack())
+        },
         "compact" to Scenario { WorkspaceScreen(ui(home, mode = ViewMode.COMPACT), {}, snack()) },
         "tilt-left" to Scenario {
             CompositionLocalProvider(LocalGlassTilt provides remember { mutableStateOf(Offset(-0.66f, 0.31f)) }) {

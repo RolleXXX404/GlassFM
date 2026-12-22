@@ -65,9 +65,11 @@ class WorkspaceViewModelTest {
         override val ops = FileOperations(resolver, trash)
         override val archives = ArchiveOperations(resolver, cache)
         override val queue = OperationQueue(scope)
+        @Volatile var searchHits: List<FileItem>? = null
         override val analyzer = object : StorageAnalyzer {
             override suspend fun analyze(root: String, topFiles: Int): StorageAnalysis = throw UnsupportedOperationException()
             override suspend fun search(root: String, query: SearchQuery, limit: Int): List<FileItem> {
+                searchHits?.let { return it.take(limit) }
                 val tokens = NameMatcher.tokens(query.text)
                 return File(root).walkTopDown().drop(1).filter { NameMatcher.matches(it.name, tokens) }
                     .map { FileItem(it.path, it.name, it.isDirectory, it.length(), it.lastModified()) }.toList()
@@ -292,6 +294,53 @@ class WorkspaceViewModelTest {
         await("результаты остаются") { it.search?.showFilters == false && names(it) == listOf("report.txt") }
         assertTrue(runBlocking(main) { vm.handleBack() })
         await("исходная папка") { (it.activePane.location as? Location.Folder)?.path == root.path && it.search == null }
+    }
+
+    @Test
+    fun `include hidden belongs to the search and never changes the folder preference`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        val search = Location.Search(root.path, SearchQuery("hidden", includeHidden = true))
+        act(WsAction.Open(search))
+        val found = await("скрытые в поиске") { it.activePane.location == search && ready(it) }
+        assertEquals(listOf(".hidden"), names(found))
+        assertEquals(0, found.activePane.hidden)
+        assertFalse(found.prefs.showHidden)
+        act(WsAction.Back)
+        val back = await("назад из поиска") { it.activePane.location == Location.Folder(root.path) && ready(it) }
+        assertFalse(".hidden" in names(back))
+    }
+
+    @Test
+    fun `the exact search limit is a complete list and a larger result is indicated`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        for (size in listOf(1999, 2000, 2001)) {
+            env.searchHits = List(size) { FileItem("/a/$it", "$it", false, 1, 0) }
+            val search = Location.Search(root.path, SearchQuery("поиск $size"))
+            act(WsAction.Open(search))
+            val found = await("граница поиска $size") { it.activePane.location == search && ready(it) }.activePane
+            assertEquals(size.coerceAtMost(2000), found.items!!.size)
+            assertEquals(size > 2000, found.truncated)
+            assertEquals(found.items.size, found.total)
+        }
+    }
+
+    @Test
+    fun `a filter action is bound to the pane which rendered it`() {
+        val first = await("листинг") { ready(it) && names(it).isNotEmpty() }.activePane.id
+        act(WsAction.ToggleSplit)
+        val second = await("две панели") { it.split && it.panes.values.all { p -> p.items != null } }.activeTab.panes.last()
+        act(WsAction.SetFilter("отсутствует", first))
+        await("пустой список слева") { it.activePane.id == first && names(it).isEmpty() }
+        act(WsAction.SetFilter("b.txt", second))
+        await("фильтр справа") { it.activePane.id == second && names(it) == listOf("b.txt") }
+        act(WsAction.SetFilter(null, first))
+        val ui = await("сброс слева") { it.activePane.id == first && "A.txt" in names(it) }
+        assertEquals("b.txt", ui.panes.getValue(second).filter)
+        assertEquals(listOf("b.txt"), ui.panes.getValue(second).items!!.map { it.name })
+        act(WsAction.SetFilter("не применять", -1L))
+        act(WsAction.FocusPane(second))
+        val after = await("повторный выбор правой панели") { it.activePane.id == second }
+        assertEquals(null, after.panes.getValue(first).filter)
     }
 
     @Test

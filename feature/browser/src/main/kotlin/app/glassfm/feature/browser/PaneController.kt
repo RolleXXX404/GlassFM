@@ -223,15 +223,16 @@ class PaneController(
         val before = _state.value
         val pending = pendingSelect.takeUnless { current.refreshing }
         val p = prefs()
+        val showHidden = (before.location as? Location.Search)?.query?.includeHidden ?: p.showHidden
         val sort = when (before.location) {
             Location.Recent, Location.Trash -> null
             else -> p.sort
         }
         arrangeJob = scope.launch {
             val (visible, hidden, retained) = withContext(Dispatchers.Default) {
-                val visible = arrange(source, sort, p.showHidden, before.filter.orEmpty())
+                val visible = arrange(source, sort, showHidden, before.filter.orEmpty())
                 currentCoroutineContext().ensureActive()
-                val hidden = if (p.showHidden) 0 else source.count { it.isHidden }
+                val hidden = if (showHidden) 0 else source.count { it.isHidden }
                 Triple(visible, hidden, keepVisible(visible, before.selected, pending))
             }
             if (content !== current) return@launch
@@ -315,6 +316,7 @@ class PaneController(
     fun openAndSelect(target: Location, path: String) = open(target, select = path)
 
     fun setFilter(text: String?) {
+        if (_state.value.filter == text) return
         _state.update { it.copy(filter = text) }
         publish()
     }

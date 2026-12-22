@@ -87,12 +87,38 @@ class BatchRenameInvariantTest {
 
     @Test
     fun `collision or duplicate cannot commit a prefix or overwrite another file`() = runTest {
+        // fuzz --seed 32001, раунд 36. Ранее уже занятое имя обнаруживалось только
+        // после первого прохода, и единичный сбой возврата оставлял скрытый файл.
+        var calls = 0
+        val tracking = object : Vfs by local {
+            override fun rename(from: String, to: String) {
+                calls++
+                local.rename(from, to)
+            }
+        }
         for (targets in listOf(listOf("г", "чужой"), listOf("г", "г"), listOf("б", "б"))) {
             val dir = prepare()
             val changes = listOf("а", "б").map { File(dir, it).path }.zip(targets)
-            val result = runCatching { engine(local).renameMany(changes, SilentControl()) }
+            val result = runCatching { engine(tracking).renameMany(changes, SilentControl()) }
             assertTrue(result.exceptionOrNull() is IOException || result.getOrNull()?.errors?.isNotEmpty() == true)
+            assertEquals(0, calls)
             assertEquals(targets.toString(), original, snapshot(dir))
         }
+    }
+
+    @Test
+    fun `file arriving after preflight survives rollback`() = runTest {
+        val dir = prepare()
+        val target = File(dir, "новый")
+        val racing = object : Vfs by local {
+            override fun rename(from: String, to: String) {
+                if (to == target.path) target.writeText("другой процесс")
+                local.rename(from, to)
+            }
+        }
+        val changes = listOf(File(dir, "а").path to "б", File(dir, "б").path to target.name)
+        val result = runCatching { engine(racing).renameMany(changes, SilentControl()) }
+        assertTrue(result.exceptionOrNull() is IOException)
+        assertEquals(original + (target.name to "другой процесс"), snapshot(dir))
     }
 }

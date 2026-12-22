@@ -519,6 +519,16 @@ class FileOperations(
             stage += Step(v, path, temp)
             publish += Step(v, temp, target)
         }
+        // Занятое чужое имя обнаруживаем до первого изменения, когда откат ещё не нужен.
+        // На FUSE новое имя может совпадать со старым без учёта регистра. Окончательная
+        // проверка остаётся в Vfs.rename, в том числе если имя заняли во время операции.
+        val moving = stage.mapTo(HashSet()) { it.from.lowercase() }
+        for (step in publish) {
+            currentCoroutineContext().ensureActive()
+            if (step.to.lowercase() !in moving && step.vfs.stat(step.to) != null) {
+                throw IOException("«${Paths.name(step.to)}» уже существует — выберите другое имя")
+            }
+        }
         val steps = stage + publish
         run.start(steps.size.toLong(), 0)
         var completed = 0
@@ -526,9 +536,6 @@ class FileOperations(
             for (step in steps) {
                 currentCoroutineContext().ensureActive()
                 run.checkpoint()
-                if (completed >= stage.size && step.vfs.stat(step.to) != null) {
-                    throw IOException("«${Paths.name(step.to)}» уже существует — выберите другое имя")
-                }
                 step.vfs.rename(step.from, step.to)
                 completed++
                 run.item()

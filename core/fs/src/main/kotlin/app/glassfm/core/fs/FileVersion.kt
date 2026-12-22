@@ -11,10 +11,24 @@ import java.io.IOException
 internal class FileVersion(val item: FileItem, val vfs: Vfs) {
     private val key = vfs.fileKey(item.path)
 
-    fun requireUnchanged() {
+    fun requireUnchanged() = checkVersion(afterChildren = false)
+
+    /** У опустевшей папки меняется время. Сверяем ключ и отдельно проверяем пустоту:
+     * некоторые серверы исполняют DELETE каталога рекурсивно. */
+    fun deleteAfterCopy(keepNonEmpty: Boolean = false) {
+        checkVersion(afterChildren = item.isDirectory)
+        if (item.isDirectory && vfs.list(item.path).isNotEmpty()) {
+            if (keepNonEmpty) return
+            throw IOException("В «${item.name}» появились новые объекты — исходная папка сохранена")
+        }
+        vfs.delete(item.path)
+    }
+
+    private fun checkVersion(afterChildren: Boolean) {
         val now = vfs.stat(item.path)
         if (now == null || now.isDirectory != item.isDirectory || now.isSymlink != item.isSymlink ||
-            now.sizeKnown != item.sizeKnown || now.sizeBytes != item.sizeBytes || now.modifiedMs != item.modifiedMs ||
+            now.sizeKnown != item.sizeKnown || now.sizeBytes != item.sizeBytes ||
+            (!afterChildren && now.modifiedMs != item.modifiedMs) ||
             (key != null && vfs.fileKey(item.path) != key)
         ) {
             throw IOException("«${item.name}» изменён во время операции — проверьте файлы и повторите")

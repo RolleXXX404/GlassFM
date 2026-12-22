@@ -6,6 +6,7 @@ import app.glassfm.core.model.Paths
 import app.glassfm.core.model.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -176,7 +177,7 @@ class FileOperations(
                         version.requireUnchanged()
                         return when {
                             src.isDirectory && existing.isDirectory -> placeInto(src, target, merge = true, move, run, record)
-                            src.isDirectory || existing.isDirectory -> replaceAcrossTypes(src, existing, target, move, run, record)
+                            src.isDirectory || existing.isDirectory -> replaceAcrossTypes(src, version, target, move, run, record)
                             else -> placeFile(src, target, move, run, record, replacing = version)
                         }
                     }
@@ -200,6 +201,7 @@ class FileOperations(
             run.item()
             return
         }
+        val source = if (move) FileVersion(src, srcVfs) else null
         if (!merge) dstVfs.mkdir(target)
         if (record && !merge) run.transfers += Transfer(src.path, target)
         for (child in srcVfs.list(src.path)) {
@@ -211,10 +213,8 @@ class FileOperations(
             }
             place(child, Paths.join(target, child.name), move, run, record = record && merge)
         }
-        if (move) {
-            // Папка-источник опустела (если что-то пропущено — останется, и это правильно).
-            runCatching { srcVfs.delete(src.path) }
-        }
+        // Пропущенные объекты остаются на месте даже на сервере с рекурсивным DELETE.
+        source?.deleteAfterCopy(keepNonEmpty = true)
         run.item()
     }
 
@@ -226,15 +226,7 @@ class FileOperations(
             val moved = if (replacing == null) {
                 tryRename(srcVfs, src.path, target)
             } else {
-                // Старый отводится в сторону; не вышло переименовать — возвращается на место.
-                val aside = moveAside(dstVfs, replacing.item)
-                if (tryRename(srcVfs, src.path, target)) {
-                    runCatching { dstVfs.delete(aside.path) }
-                    true
-                } else {
-                    dstVfs.rename(aside.path, target)
-                    false
-                }
+                publishReplacement(src.path, replacing, run, allowFallback = true)
             }
             if (moved) {
                 if (record) run.transfers += Transfer(src.path, target)
@@ -246,28 +238,103 @@ class FileOperations(
         copyFile(source, dstVfs, target, replacing, run)
         if (move) {
             // Пока сервер подтверждал публикацию, по исходному пути мог появиться новый файл.
-            source.requireUnchanged()
-            srcVfs.delete(src.path)
+            source.deleteAfterCopy()
         }
         if (record) run.transfers += Transfer(src.path, target)
         run.item()
     }
 
     /**
-     * Папка вместо файла или файл вместо папки: прежний объект отводится в сторону и удаляется
-     * только после успеха; при сбое недоделанное убирается, а прежний возвращается.
+     * При смене типа готовим всё дерево рядом с целью. Отдельные файлы источника
+     * нельзя переносить по ходу: откат недостроенного дерева удалил бы их единственные копии.
      */
-    private suspend fun replaceAcrossTypes(src: FileItem, existing: FileItem, target: String, move: Boolean, run: OpRun, record: Boolean) {
-        val dstVfs = vfs(target)
-        val aside = moveAside(dstVfs, existing)
+    private suspend fun replaceAcrossTypes(src: FileItem, existing: FileVersion, target: String, move: Boolean, run: OpRun, record: Boolean) {
+        if (src.isDirectory && src.isSymlink) throw IOException("Ссылки на папки не копируются")
+        if (Paths.isInside(src.path, target)) throw IOException("Нельзя заменить папку её содержимым")
+        val source = FileVersion(src, vfs(src.path))
+        val dest = existing.vfs
+        if (move && source.vfs === dest && dest.canRename(src.path, target) &&
+            publishReplacement(src.path, existing, run, allowFallback = true)
+        ) {
+            if (record) run.transfers += Transfer(src.path, target)
+            run.advance(1, src.sizeBytes)
+            return
+        }
+
+        val staged = partName(target)
+        val toDelete = if (move) ArrayList<FileVersion>() else null
+        if (src.isDirectory) dest.mkdir(staged)
         try {
-            if (src.isDirectory) placeInto(src, target, merge = false, move, run, record) else placeFile(src, target, move, run, record, replacing = null)
+            stageTree(source, dest, staged, run, toDelete)
+            run.checkpoint()
+            existing.requireUnchanged()
+            currentCoroutineContext().ensureActive()
+            publishReplacement(staged, existing, run)
         } catch (e: Throwable) {
-            runCatching { dstVfs.stat(target)?.let { removeTree(dstVfs, it, null) } }
-            runCatching { dstVfs.rename(aside.path, target) }
+            // Убираем только собственное временное имя. Настоящее мог занять другой процесс.
+            withContext(NonCancellable) {
+                runCatching { dest.stat(staged)?.let { removeTree(dest, it, null) } }
+                    .onFailure { e.addSuppressed(it) }
+            }
             throw e
         }
-        runCatching { removeTree(dstVfs, aside, null) }
+        // Новое дерево уже опубликовано. Сбой или отмена дальше не откатывают его.
+        for (entry in toDelete.orEmpty()) {
+            currentCoroutineContext().ensureActive()
+            run.checkpoint()
+            entry.deleteAfterCopy()
+        }
+        if (record) run.transfers += Transfer(src.path, target)
+    }
+
+    /** Корневая папка уже создана под скрытым именем. Порядок удаления — от листьев к корню. */
+    private suspend fun stageTree(source: FileVersion, dest: Vfs, path: String, run: OpRun, toDelete: MutableList<FileVersion>?) {
+        currentCoroutineContext().ensureActive()
+        run.checkpoint()
+        val item = source.item
+        run.current(item.name)
+        if (item.isDirectory) {
+            if (item.isSymlink) throw IOException("Ссылки на папки не копируются")
+            for (child in source.vfs.list(item.path)) {
+                if (!Names.isSafeEntryName(child.name) || child.path != Paths.join(item.path, child.name)) {
+                    throw IOException("«${child.name}» — недопустимое имя, замена отменена")
+                }
+                val childPath = Paths.join(path, child.name)
+                if (dest.stat(childPath) != null) throw IOException("Имя «${child.name}» повторяется на целевом носителе")
+                if (child.isDirectory) dest.mkdir(childPath)
+                stageTree(FileVersion(child, source.vfs), dest, childPath, run, toDelete)
+            }
+            source.requireUnchanged()
+        } else {
+            writeChecked(source, dest, path, run)
+        }
+        toDelete?.add(source)
+        run.item()
+    }
+
+    /** false — прямой перенос не поддержан, старое имя восстановлено, можно копировать. */
+    private suspend fun publishReplacement(from: String, existing: FileVersion, run: OpRun, allowFallback: Boolean = false): Boolean {
+        val v = existing.vfs
+        val target = existing.item.path
+        val aside = moveAside(v, existing.item)
+        try {
+            v.rename(from, target)
+        } catch (e: Throwable) {
+            try {
+                v.rename(aside.path, target)
+            } catch (restore: Exception) {
+                e.addSuppressed(restore)
+                throw e
+            }
+            if (allowFallback && e is IOException) return false
+            throw e
+        }
+        try {
+            removeTree(v, aside, null)
+        } catch (e: IOException) {
+            run.error("Прежняя версия осталась в «${aside.path}»: ${e.humanMessage()}")
+        }
+        return true
     }
 
     private fun moveAside(v: Vfs, item: FileItem): FileItem {
@@ -296,26 +363,9 @@ class FileOperations(
         // копия (сбой, отмена, убитый процесс) не выдаёт себя за целую — иначе человек удалил бы
         // оригинал, видя «скопированный» файл. Заменяемый не трогаем, пока новый не готов.
         val writeTo = partName(target)
-        val src = source.item
-        val expected = if (src.sizeKnown) src.sizeBytes else -1L
-        val crc = if (verify()) CRC32C() else null
         var done = false
         try {
-            val written = source.vfs.openRead(src.path).use { input ->
-                // Размер заранее — сети он нужен (WebDAV шлёт Content-Length, прогресс честный).
-                dstVfs.openWrite(writeTo, expected).use { output -> pump(input, output, run, crc, src) }
-            }
-            // CRC префикса совпадёт с CRC такой же обрезанной копии. Длину проверяем отдельно.
-            if (expected >= 0 && written != expected) mismatch(src, written)
-            val saved = if (crc == null) dstVfs.stat(writeTo) else null
-            if (saved != null && saved.sizeKnown) {
-                if (saved.isDirectory || saved.sizeBytes != written) mismatch(src, saved.sizeBytes)
-            } else {
-                checkCopy(src, dstVfs, writeTo, written, crc?.value, run)
-            }
-            if (src.modifiedMs > 0) dstVfs.setModified(writeTo, src.modifiedMs)
-            run.checkpoint()
-            source.requireUnchanged()
+            writeChecked(source, dstVfs, writeTo, run)
             replacing?.requireUnchanged()
             currentCoroutineContext().ensureActive()
             if (replacing != null) dstVfs.swapIn(writeTo, target) else dstVfs.rename(writeTo, target)
@@ -323,6 +373,28 @@ class FileOperations(
         } finally {
             if (!done) runCatching { dstVfs.delete(writeTo) }
         }
+    }
+
+    /** Запись только во временный файл или внутрь ещё не опубликованной папки. */
+    private suspend fun writeChecked(source: FileVersion, dstVfs: Vfs, writeTo: String, run: OpRun) {
+        val src = source.item
+        val expected = if (src.sizeKnown) src.sizeBytes else -1L
+        val crc = if (verify()) CRC32C() else null
+        val written = source.vfs.openRead(src.path).use { input ->
+            // Размер заранее — сети он нужен (WebDAV шлёт Content-Length, прогресс честный).
+            dstVfs.openWrite(writeTo, expected).use { output -> pump(input, output, run, crc, src) }
+        }
+        // CRC префикса совпадёт с CRC такой же обрезанной копии. Длину проверяем отдельно.
+        if (expected >= 0 && written != expected) mismatch(src, written)
+        val saved = if (crc == null) dstVfs.stat(writeTo) else null
+        if (saved != null && saved.sizeKnown) {
+            if (saved.isDirectory || saved.sizeBytes != written) mismatch(src, saved.sizeBytes)
+        } else {
+            checkCopy(src, dstVfs, writeTo, written, crc?.value, run)
+        }
+        if (src.modifiedMs > 0) dstVfs.setModified(writeTo, src.modifiedMs)
+        run.checkpoint()
+        source.requireUnchanged()
     }
 
     /**

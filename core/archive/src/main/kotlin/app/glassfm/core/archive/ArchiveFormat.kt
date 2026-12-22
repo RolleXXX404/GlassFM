@@ -1,5 +1,6 @@
 package app.glassfm.core.archive
 
+import app.glassfm.core.model.Names
 import java.io.IOException
 
 enum class ArchiveFormat(val label: String, val suffixes: List<String>, val writable: Boolean, val supportsPassword: Boolean = false) {
@@ -81,7 +82,7 @@ internal object EntryNames {
     /** Безопасный относительный путь записи или null, если запись пытается выйти за папку («..», абсолютный путь). */
     fun normalize(raw: String): String? {
         val parts = raw.replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }
-        if (parts.isEmpty() || parts.any { it == ".." }) return null
+        if (parts.isEmpty() || parts.any { !Names.isSafeEntryName(it) }) return null
         return parts.joinToString("/")
     }
 

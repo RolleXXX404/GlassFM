@@ -26,6 +26,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
 import java.security.MessageDigest
 
 /**
@@ -63,7 +64,7 @@ class ArchiveOperations(
         val v = vfs(archivePath)
         v.localFile(archivePath)?.takeIf { it.canRead() }?.let { return it }
         val item = v.stat(archivePath) ?: throw IOException("Архив не найден")
-        val copy = File(cacheDir, "archives/${key(archivePath, item)}/${item.name}")
+        val copy = cacheFile("archives/${key(archivePath, item)}/${Paths.name(archivePath)}")
         if (copy.exists() && copy.length() == item.sizeBytes) return copy.also { it.setLastModified(System.currentTimeMillis()) }
         copy.parentFile?.mkdirs()
         // Сначала во временный файл: прерванная копия не выдаёт себя за целую, а две операции
@@ -76,6 +77,16 @@ class ArchiveOperations(
             temp.delete()
         }
         return copy
+    }
+
+    private fun cacheFile(relative: String): File {
+        var path = cacheDir
+        for (name in relative.split('/')) {
+            if (!Names.isSafeEntryName(name)) throw IOException("Недопустимый путь записи в архиве")
+            path = File(path, name)
+            if (Files.isSymbolicLink(path.toPath())) throw IOException("Ссылка в кэше архива — очистите кэш и повторите")
+        }
+        return path
     }
 
     private fun key(path: String, item: FileItem?): String {
@@ -166,25 +177,40 @@ class ArchiveOperations(
                 session.forEach({ it.path in wantedPaths }) { entry, data ->
                     job.ensureActive()
                     run.checkpointBlocking(job)
-                    val target = Paths.join(destDir, entry.path.removePrefix(prefix))
+                    val relative = entry.path.removePrefix(prefix)
+                    if (EntryNames.normalize(relative) != relative) throw IOException("Недопустимый путь записи в архиве")
+                    val dirs = if (entry.isDirectory) relative else relative.substringBeforeLast('/', "")
                     run.current(entry.name)
+                    checkDirs(dest, destDir, dirs) { noteCreated(it, fresh, run) }
                     if (entry.isDirectory) {
-                        mkdirs(dest, target, destDir, fresh, run)
                         run.item()
                     } else {
-                        Paths.parent(target)?.let { mkdirs(dest, it, destDir, fresh, run) }
-                        writeEntry(entry, data, dest, target, fresh, run, job)
+                        writeEntry(entry, data, dest, Paths.join(destDir, relative), fresh, run, job) {
+                            checkDirs(dest, destDir, dirs)
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun mkdirs(v: Vfs, path: String, root: String, fresh: HashSet<String>, run: OpRun) {
-        if (path == root || v.stat(path) != null) return
-        Paths.parent(path)?.let { mkdirs(v, it, root, fresh, run) }
-        v.mkdir(path)
-        noteCreated(path, fresh, run)
+    /** Идём от выбранной папки. Наличие последнего каталога не исключает ссылку выше него. */
+    private fun checkDirs(v: Vfs, root: String, dirs: String, created: ((String) -> Unit)? = null) {
+        if (dirs.isEmpty()) return
+        var path = root
+        for (name in dirs.split('/')) {
+            path = Paths.join(path, name)
+            val item = v.stat(path)
+            when {
+                item == null && created != null -> {
+                    v.mkdir(path)
+                    created(path)
+                }
+                item == null -> throw IOException("Папка «$name» исчезла — повторите распаковку")
+                item.isSymlink || !item.isDirectory ->
+                    throw IOException("«$name» — ссылка или файл. Выберите другую папку для распаковки")
+            }
+        }
     }
 
     /** В итог для отмены — только корни созданного: удаление корня убирает и всё внутри. */
@@ -193,7 +219,10 @@ class ArchiveOperations(
         fresh += path
     }
 
-    private fun writeEntry(entry: ArchiveEntry, data: EntryData, v: Vfs, targetPath: String, fresh: HashSet<String>, run: OpRun, job: Job) {
+    private fun writeEntry(
+        entry: ArchiveEntry, data: EntryData, v: Vfs, targetPath: String,
+        fresh: HashSet<String>, run: OpRun, job: Job, checkParents: () -> Unit,
+    ) {
         var target = targetPath
         var replacing = false
         val existing = v.stat(target)
@@ -215,6 +244,8 @@ class ArchiveOperations(
                     replacing = true
                 }
             }
+            // За время вопроса о замене каталог мог стать ссылкой.
+            checkParents()
         }
         // Всё пишется под скрытым именем и получает своё только целиком: оборванная распаковка
         // (сбой, отмена, убитый процесс) не оставляет обрезанный файл под настоящим именем,
@@ -229,11 +260,16 @@ class ArchiveOperations(
                     run.bytes(n.toLong())
                 }
             }
+            job.ensureActive()
+            checkParents()
             if (entry.modifiedMs > 0) v.setModified(writeTo, entry.modifiedMs)
             if (replacing) v.swapIn(writeTo, target) else v.rename(writeTo, target)
             ok = true
         } finally {
-            if (!ok) runCatching { v.delete(writeTo) }
+            if (!ok) runCatching {
+                checkParents()
+                v.delete(writeTo)
+            }
         }
         if (!replacing) noteCreated(target, fresh, run)
         run.item()
@@ -268,10 +304,11 @@ class ArchiveOperations(
     /** Одна запись во временную папку — чтобы открыть её в другом приложении. */
     suspend fun extractForOpen(archivePath: String, inner: String): File = withContext(Dispatchers.IO) {
         val item = vfs(archivePath).stat(archivePath)
-        val out = File(cacheDir, "open/${key(archivePath, item)}/$inner")
-        val expected = entries(archivePath).firstOrNull { it.path == inner }?.size
+        val expected = entries(archivePath).firstOrNull { !it.isDirectory && it.path == inner }?.size
+            ?: throw IOException("Запись не найдена в архиве")
+        val out = cacheFile("open/${key(archivePath, item)}/$inner")
         // Готовая копия — только целиком: недописанная от прерванного открытия не годится.
-        if (out.exists() && (expected == null || out.length() == expected)) return@withContext out.also { it.setLastModified(System.currentTimeMillis()) }
+        if (out.isFile && out.length() == expected) return@withContext out.also { it.setLastModified(System.currentTimeMillis()) }
         out.parentFile?.mkdirs()
         val temp = File(out.parentFile, ".${out.name}.${System.nanoTime()}.part")
         try {

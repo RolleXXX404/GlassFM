@@ -250,7 +250,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     private val otherPane: PaneController? get() = tab.panes.firstOrNull { it != tab.activePane }?.let { controllers[it] }
     private val paneUi: PaneUi get() = pane.state.value
 
-    private fun selection(paths: List<String>?): List<String> = paths ?: paneUi.items.orEmpty().filter { it.path in paneUi.selected }.map { it.path }
+    private fun selection(paths: List<String>?): List<String> = paths ?: paneUi.selectedItems.map { it.path }
 
     private fun currentFolder(): String? = (pane.location as? Location.Folder)?.path
 

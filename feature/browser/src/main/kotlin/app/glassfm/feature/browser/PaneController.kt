@@ -4,8 +4,6 @@ import app.glassfm.core.archive.PasswordRequiredException
 import app.glassfm.core.fs.humanMessage
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Location
-import app.glassfm.core.model.SortKey
-import app.glassfm.core.model.SortSpec
 import app.glassfm.core.model.ViewPrefs
 import app.glassfm.core.model.arrange
 import kotlinx.coroutines.CancellationException
@@ -13,6 +11,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,16 +51,22 @@ class PaneController(
 
     private val backStack = ArrayList<Location>()
     private val forwardStack = ArrayList<Location>()
-    private var raw: List<FileItem> = emptyList()
+    // Данные для повторной сортировки принадлежат конкретной загрузке. Даже если фильтр
+    // прервёт первую сортировку, следующая опубликует и список, и состояние этой загрузки.
+    private data class Content(
+        val listing: Listing,
+        val space: Pair<Long, Long>?,
+        val refreshing: Boolean = false,
+    )
+
+    private var content: Content? = null
+    private var pruneJob: Job? = null
     private var loadJob: Job? = null
     private var watchJob: Job? = null
     private var arrangeJob: Job? = null
 
     /** За каким местом сейчас следит наблюдатель (объявлено до init: load() пишет сюда сразу). */
     private var watchedKey: String? = null
-
-    /** Выделенный последним — начало диапазона. */
-    private var anchor: String? = null
 
     /** Выделить после загрузки («Показать в папке», только что созданный объект). */
     private var pendingSelect: String? = null
@@ -72,14 +78,15 @@ class PaneController(
         load(initial, keepSelection = false)
     }
 
-    fun open(target: Location) {
-        if (target == location) {
-            refresh()
-            return
+    fun open(target: Location) = open(target, select = null)
+
+    private fun open(target: Location, select: String?) {
+        val same = target == location
+        if (!same) {
+            backStack += location
+            forwardStack.clear()
         }
-        backStack += location
-        forwardStack.clear()
-        load(target, keepSelection = false)
+        load(target, keepSelection = same, select = select)
     }
 
     /** Смена места без записи в историю (уточнение поиска). */
@@ -108,20 +115,24 @@ class PaneController(
     }
 
     fun refresh(keepSelection: Boolean = true) {
-        stale = false
-        load(location, keepSelection)
+        load(location, keepSelection, select = pendingSelect)
     }
 
-    private fun load(target: Location, keepSelection: Boolean) {
+    private fun load(target: Location, keepSelection: Boolean, select: String? = null) {
+        stale = false
+        pendingSelect = select
         loadJob?.cancel()
+        pruneJob?.cancel()
         // Сортировка прежнего места не должна лечь поверх нового.
         arrangeJob?.cancel()
         val same = target == _state.value.location
-        if (!same) anchor = null
+        content = if (same) content?.copy(refreshing = true) else null
         _state.update {
             it.copy(
                 location = target,
                 items = if (same) it.items else null,
+                total = if (same) it.total else 0,
+                hidden = if (same) it.hidden else 0,
                 loading = true,
                 error = null,
                 selected = if (same && keepSelection) it.selected else emptySet(),
@@ -138,19 +149,35 @@ class PaneController(
         loadJob = scope.launch {
             try {
                 val listing = env.list(target)
-                raw = listing.items
-                val space = withContext(Dispatchers.IO) { env.space(target) }
-                publish { it.copy(loading = false, truncated = listing.truncated, space = space) }
+                currentCoroutineContext().ensureActive()
+                val space = withContext(Dispatchers.IO) {
+                    try {
+                        env.space(target)
+                    } catch (_: IOException) {
+                        null
+                    } catch (_: SecurityException) {
+                        null
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                content = Content(listing, space)
+                publish()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: PasswordRequiredException) {
-                raw = emptyList()
-                _state.update { it.copy(items = emptyList(), loading = false, error = PaneError(e.humanMessage(), ErrorKind.PASSWORD)) }
             } catch (e: Throwable) {
-                raw = emptyList()
-                val kind = env.errorKind(target, e)
+                // Блокирующий поставщик может ответить ошибкой уже после перехода.
+                currentCoroutineContext().ensureActive()
+                arrangeJob?.cancel()
+                content = null
+                pendingSelect = null
+                val kind = if (e is PasswordRequiredException) ErrorKind.PASSWORD else env.errorKind(target, e)
                 val message = if (e is IOException || e is SecurityException) e.humanMessage() else "Ошибка: ${e.humanMessage()}"
-                _state.update { it.copy(items = emptyList(), total = 0, hidden = 0, loading = false, space = null, error = PaneError(message, kind)) }
+                _state.update {
+                    it.copy(
+                        items = emptyList(), total = 0, hidden = 0, loading = false, truncated = false,
+                        space = null, selected = emptySet(), selectionMode = false, error = PaneError(message, kind),
+                    )
+                }
             }
         }
         // Наблюдатель за папкой — один на место: обновление из-за события его не пересоздаёт.
@@ -170,47 +197,56 @@ class PaneController(
      * поиск по содержимому всего хранилища на каждую операцию — слишком дорого.
      */
     fun pruneMissing(exists: (String) -> Boolean) {
-        val current = raw
-        scope.launch {
-            val kept = withContext(Dispatchers.IO) { current.filter { exists(it.path) } }
-            if (kept.size != current.size && raw === current) {
-                raw = kept
-                publish { it }
+        val current = content ?: return
+        pruneJob?.cancel()
+        pruneJob = scope.launch {
+            val kept = withContext(Dispatchers.IO) {
+                current.listing.items.filter {
+                    currentCoroutineContext().ensureActive()
+                    exists(it.path)
+                }
+            }
+            if (kept.size != current.listing.items.size && content === current) {
+                content = current.copy(listing = current.listing.copy(items = kept))
+                publish()
             }
         }
     }
 
     /** Пересобрать видимый список (сортировка/скрытые/фильтр) — вне главного потока. */
-    fun rearrange() = publish { it }
+    fun rearrange() = publish()
 
-    private fun publish(extra: (PaneUi) -> PaneUi) {
+    private fun publish() {
+        val current = content ?: return
         arrangeJob?.cancel()
-        val source = raw
-        val filter = _state.value.filter.orEmpty()
+        val source = current.listing.items
+        val before = _state.value
+        val pending = pendingSelect.takeUnless { current.refreshing }
         val p = prefs()
-        // Недавние и корзина — в своём порядке (по времени), остальное — как настроено.
-        val sort = when (location) {
+        val sort = when (before.location) {
             Location.Recent, Location.Trash -> null
             else -> p.sort
         }
         arrangeJob = scope.launch {
-            val visible = withContext(Dispatchers.Default) {
-                if (sort == null) arrange(source, SortSpec(SortKey.NAME), p.showHidden, filter).let { arranged ->
-                    val keep = arranged.map { it.path }.toHashSet()
-                    source.filter { it.path in keep }
-                } else arrange(source, sort, p.showHidden, filter)
+            val (visible, hidden, retained) = withContext(Dispatchers.Default) {
+                val visible = arrange(source, sort, p.showHidden, before.filter.orEmpty())
+                currentCoroutineContext().ensureActive()
+                val hidden = if (p.showHidden) 0 else source.count { it.isHidden }
+                Triple(visible, hidden, keepVisible(visible, before.selected, pending))
             }
-            val hidden = if (p.showHidden) 0 else source.count { it.isHidden }
-            val paths = visible.map { it.path }.toHashSet()
-            val pending = pendingSelect?.takeIf { it in paths }
-            if (pending != null) pendingSelect = null
+            if (content !== current) return@launch
+            if (!current.refreshing) pendingSelect = null
             _state.update {
-                val selected = if (pending != null) hashSetOf(pending) else it.selected.filterTo(HashSet()) { s -> s in paths }
-                extra(it).copy(
+                // Выбор мог измениться, пока большая папка сортировалась в фоне.
+                val selected = if (it.selected === before.selected) retained else keepVisible(visible, it.selected, null)
+                it.copy(
                     items = visible,
                     appear = if (it.items == null) it.appear + 1 else it.appear,
                     total = source.size,
                     hidden = hidden,
+                    loading = current.refreshing,
+                    truncated = current.listing.truncated,
+                    space = current.space,
                     selected = selected,
                     selectionMode = it.selectionMode && selected.isNotEmpty(),
                 )
@@ -218,17 +254,27 @@ class PaneController(
         }
     }
 
+    /** Не создаём множество путей всей папки ради одного выделения. */
+    private fun keepVisible(items: List<FileItem>, selected: Set<String>, pending: String?): Set<String> {
+        if (pending != null && items.any { it.path == pending }) return setOf(pending)
+        if (selected.isEmpty()) return emptySet()
+        val kept = HashSet<String>()
+        for (item in items) {
+            if (item.path in selected) kept.add(item.path)
+            if (kept.size == selected.size) return selected
+        }
+        return kept
+    }
+
     // ------------------------------------------------------------------ выделение
 
     private val visible: List<FileItem> get() = _state.value.items.orEmpty()
 
     fun select(item: FileItem) {
-        anchor = item.path
         _state.update { it.copy(selected = setOf(item.path)) }
     }
 
     fun toggle(item: FileItem) {
-        anchor = item.path
         _state.update {
             val next = if (item.path in it.selected) it.selected - item.path else it.selected + item.path
             it.copy(selected = next, selectionMode = next.isNotEmpty())
@@ -236,24 +282,26 @@ class PaneController(
     }
 
     fun startSelection(item: FileItem) {
-        anchor = item.path
         _state.update { it.copy(selectionMode = true, selected = it.selected + item.path) }
     }
 
-    fun selectAll() = _state.update { it.copy(selected = visible.map { i -> i.path }.toSet(), selectionMode = visible.isNotEmpty()) }
-
-    fun invert() = _state.update {
-        val next = visible.map { i -> i.path }.filterTo(HashSet()) { p -> p !in it.selected }
-        it.copy(selected = next, selectionMode = next.isNotEmpty())
+    fun selectAll() = _state.update { state ->
+        state.copy(selected = visible.mapTo(LinkedHashSet()) { it.path }, selectionMode = visible.isNotEmpty())
     }
 
-    /** Всё между крайними выделенными (или от начала диапазона до последнего выделенного). */
-    fun selectRange() = _state.update { s ->
-        val indices = visible.withIndex().filter { it.value.path in s.selected }.map { it.index }
-        if (indices.isEmpty()) return@update s
-        val from = indices.min()
-        val to = indices.max()
-        s.copy(selected = s.selected + visible.subList(from, to + 1).map { it.path }, selectionMode = true)
+    fun invert() = _state.update { state ->
+        val next = HashSet<String>()
+        for (item in visible) if (item.path !in state.selected) next.add(item.path)
+        state.copy(selected = next, selectionMode = next.isNotEmpty())
+    }
+
+    /** Всё между крайними выделенными. */
+    fun selectRange() = _state.update { state ->
+        val from = visible.indexOfFirst { it.path in state.selected }
+        if (from < 0) return@update state
+        val to = visible.indexOfLast { it.path in state.selected }
+        val range = visible.subList(from, to + 1).mapTo(LinkedHashSet()) { it.path }
+        state.copy(selected = range, selectionMode = true)
     }
 
     fun clearSelection() = _state.update { it.copy(selected = emptySet(), selectionMode = false) }
@@ -264,17 +312,16 @@ class PaneController(
     }
 
     /** Открыть место (или обновить текущее) и выделить в нём объект. */
-    fun openAndSelect(target: Location, path: String) {
-        pendingSelect = path
-        if (target == location) refresh() else open(target)
-    }
+    fun openAndSelect(target: Location, path: String) = open(target, select = path)
 
     fun setFilter(text: String?) {
         _state.update { it.copy(filter = text) }
-        publish { it }
+        publish()
     }
 
     fun dispose() {
+        content = null
+        pruneJob?.cancel()
         loadJob?.cancel()
         watchJob?.cancel()
         arrangeJob?.cancel()

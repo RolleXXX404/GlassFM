@@ -53,7 +53,16 @@ data class PaneUi(
      */
     val appear: Long = 0,
 ) {
-    val selectedItems: List<FileItem> get() = if (selected.isEmpty()) emptyList() else items.orEmpty().filter { it.path in selected }
+    /** Панель действий и строка состояния читают один и тот же снимок в порядке отображения. */
+    val selectedItems: List<FileItem> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (selected.isEmpty()) return@lazy emptyList()
+        val result = ArrayList<FileItem>(minOf(items?.size ?: 0, selected.size))
+        for (item in items.orEmpty()) {
+            if (item.path in selected) result.add(item)
+            if (result.size == selected.size) break
+        }
+        result
+    }
 }
 
 data class TabUi(val id: Long, val panes: List<Long>, val activePane: Long)

@@ -533,13 +533,13 @@ class FileOperations(
             val info = trash.infoFor(path)
             val item = vfs(path).stat(path)
             if (info == null || item == null) {
-                run.error("Не найдено в корзине: ${Paths.name(path)}")
+                run.error("«${Paths.name(path)}»: нет файла или записи о его прежнем месте — проверьте корзину")
                 continue
             }
             val original = info.originalPath
             if (!trash.isRestorable(path, original)) {
                 // Запись .trashinfo лежит в общем хранилище: другое приложение могло её подменить.
-                run.error("${Paths.name(original)}: прежнее место вне тома корзины — восстановите вручную")
+                run.error("${Paths.name(original)}: не удалось проверить прежнее место — восстановите вручную")
                 continue
             }
             guarded(run, item) {

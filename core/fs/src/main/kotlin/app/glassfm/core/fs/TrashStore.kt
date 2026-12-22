@@ -5,10 +5,14 @@ import app.glassfm.core.model.Names
 import app.glassfm.core.model.Paths
 import app.glassfm.core.model.TrashInfo
 import java.io.IOException
-import java.net.URLDecoder
 import java.net.URLEncoder
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.nio.charset.CharacterCodingException
+import java.time.DateTimeException
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 import java.util.Locale
 
 /**
@@ -35,6 +39,8 @@ class TrashStore(
         val v = vfs(item.path)
         val root = v.trashRoot(item.path) ?: throw TrashUnavailableException("Для этого места корзины нет")
         if (Paths.isSameOrInside(item.path, trashDir(root))) throw TrashUnavailableException("Объект уже в корзине")
+        val metadata = infoText(item.path, clock()).toByteArray()
+        if (metadata.size > MAX_INFO_BYTES) throw IOException("Путь слишком длинный для корзины — сократите его")
         ensureLayout(v, root)
         val files = filesDir(root)
         val info = infoDir(root)
@@ -60,7 +66,7 @@ class TrashStore(
         }
         if (!reserved) throw TrashUnavailableException("Не удалось подобрать имя в корзине")
         try {
-            v.openWrite(infoPath).use { it.write(infoText(item.path, clock()).toByteArray()) }
+            v.openWrite(infoPath).use { it.write(metadata) }
             val trashed = Paths.join(files, name)
             v.rename(item.path, trashed)
             return TrashedEntry(item.path, trashed)
@@ -74,9 +80,16 @@ class TrashStore(
         val dir = trashDir(root)
         for (p in listOf(dir, filesDir(root), infoDir(root))) {
             if (v.stat(p) == null) runCatching { v.mkdir(p) }
+            if (!v.isPlainDirectory(p)) throw TrashUnavailableException("Проверьте папку корзины «$p» — она недоступна или является ссылкой")
         }
         val nomedia = Paths.join(dir, ".nomedia")
         if (v.stat(nomedia) == null) runCatching { v.createFile(nomedia) }
+    }
+
+    private fun Vfs.isPlainDirectory(path: String): Boolean = try {
+        stat(path)?.let { it.isDirectory && !it.isSymlink } == true
+    } catch (_: IOException) {
+        false
     }
 
     /** Все объекты всех корзин, новые сверху. Записи без объекта убираются. */
@@ -85,19 +98,21 @@ class TrashStore(
     private fun listRoot(root: String): List<FileItem> {
         val files = filesDir(root)
         val v = vfs(files)
-        if (v.stat(files) == null) return emptyList()
         val entries = try {
-            v.list(files)
+            if (!v.isPlainDirectory(trashDir(root)) || !v.isPlainDirectory(files)) return emptyList()
+            v.list(files).filter { it.isDirectChildOf(files) }
         } catch (_: IOException) {
             return emptyList()
         }
-        dropOrphanInfos(v, root, entries.map { it.name }.toSet())
+        val hasInfo = v.isPlainDirectory(infoDir(root))
+        if (hasInfo) dropOrphanInfos(v, root, entries.map { it.name }.toSet())
         return entries.map { entry ->
-            val info = readInfo(v, Paths.join(infoDir(root), entry.name + ".trashinfo"))
+            val info = if (hasInfo) readInfo(v, Paths.join(infoDir(root), entry.name + ".trashinfo")) else null
             entry.copy(
                 name = info?.let { Paths.name(it.originalPath) } ?: entry.name,
                 isHidden = false,
-                trash = info ?: TrashInfo(originalPath = "", deletedMs = entry.modifiedMs),
+                // У старого снимка может быть вчерашняя дата удаления. Время файла её не заменяет.
+                trash = info ?: TrashInfo(originalPath = "", deletedMs = 0),
             )
         }
     }
@@ -117,6 +132,7 @@ class TrashStore(
         // Время файла — настоящее, поэтому и сравниваем с настоящим, а не с [clock] (его подменяют тесты).
         val border = System.currentTimeMillis() - ORPHAN_AGE_MS
         for (info in infos) {
+            if (!info.isDirectChildOf(dir) || info.isDirectory || info.isSymlink) continue
             if (!info.name.endsWith(".trashinfo") || info.name.removeSuffix(".trashinfo") in present) continue
             if (info.modifiedMs in 1 until border) runCatching { v.delete(info.path) }
         }
@@ -124,7 +140,9 @@ class TrashStore(
 
     fun infoFor(trashedPath: String): TrashInfo? {
         val (root, name) = split(trashedPath) ?: return null
-        return readInfo(vfs(trashedPath), Paths.join(infoDir(root), "$name.trashinfo"))
+        val v = vfs(trashedPath)
+        if (!v.isPlainDirectory(trashDir(root)) || !v.isPlainDirectory(filesDir(root)) || !v.isPlainDirectory(infoDir(root))) return null
+        return readInfo(v, Paths.join(infoDir(root), "$name.trashinfo"))
     }
 
     /**
@@ -134,8 +152,17 @@ class TrashStore(
      */
     fun isRestorable(trashedPath: String, original: String): Boolean {
         val (root, _) = split(trashedPath) ?: return false
-        return Paths.isInside(original, root) && !Paths.isSameOrInside(original, trashDir(root)) &&
-            original.split('/').none { it == ".." || it == "." }
+        if (Paths.isRemote(original) || !Paths.isInside(original, root)) return false
+        val names = original.removePrefix(root.trimEnd('/') + "/").split('/')
+        if (names.first().equals(DIR, ignoreCase = true) || names.any { !Names.isSafeEntryName(it) }) return false
+        // Запись могла быть подменена, а на месте прежней папки могла появиться ссылка.
+        var path = root
+        for (name in names.dropLast(1)) {
+            path = Paths.join(path, name)
+            val dir = vfs(path).stat(path) ?: break
+            if (!dir.isDirectory || dir.isSymlink) return false
+        }
+        return true
     }
 
     /** Убрать запись .trashinfo (после восстановления или окончательного удаления). */
@@ -143,14 +170,19 @@ class TrashStore(
         val (root, name) = split(trashedPath) ?: return
         val info = Paths.join(infoDir(root), "$name.trashinfo")
         val v = vfs(info)
-        if (v.stat(info) != null) runCatching { v.delete(info) }
+        if (v.isPlainDirectory(trashDir(root)) && v.isPlainDirectory(infoDir(root)) && v.stat(info) != null) {
+            runCatching { v.delete(info) }
+        }
     }
 
     /** Объекты, пролежавшие дольше [days] дней. */
     fun expired(days: Int): List<FileItem> {
         if (days <= 0) return emptyList()
         val border = clock() - days * 86_400_000L
-        return list().filter { (it.trash?.deletedMs ?: Long.MAX_VALUE) < border }
+        return list().filter { entry ->
+            val info = entry.trash ?: return@filter false
+            info.deletedMs in 1 until border && isRestorable(entry.path, info.originalPath)
+        }
     }
 
     /** (корень тома, имя в files/) для пути объекта корзины. */
@@ -159,41 +191,87 @@ class TrashStore(
         val i = trashedPath.indexOf(marker)
         if (i < 0) return null
         val name = trashedPath.substring(i + marker.length)
-        if ('/' in name) return null
-        return trashedPath.substring(0, i).ifEmpty { "/" } to name
+        if (!Names.isSafeEntryName(name) || Paths.isRemote(trashedPath)) return null
+        val root = trashedPath.substring(0, i).ifEmpty { "/" }
+        if (vfs(trashedPath).trashRoot(trashedPath) != root && root !in roots()) return null
+        return root to name
     }
 
-    private fun readInfo(v: Vfs, infoPath: String): TrashInfo? = try {
-        val text = v.openRead(infoPath).use { it.readBytes().decodeToString() }
-        parseInfo(text)
-    } catch (_: IOException) {
-        null
+    private fun readInfo(v: Vfs, infoPath: String): TrashInfo? {
+        return try {
+            val file = v.stat(infoPath) ?: return null
+            if (file.isDirectory || file.isSymlink || file.sizeBytes !in 0L..MAX_INFO_BYTES.toLong()) return null
+            val limit = if (file.sizeKnown) file.sizeBytes.toInt() else MAX_INFO_BYTES
+            val bytes = v.openRead(infoPath).use { it.readAtMost(limit + 1) }
+            if (bytes.size > limit || (file.sizeKnown && bytes.size != limit)) return null
+            parseInfo(bytes.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: IOException) {
+            null
+        }
     }
 
     companion object {
         const val DIR = ".Trash-glassfm"
         private const val MAX_NAME_ATTEMPTS = 1000
         private const val ORPHAN_AGE_MS = 60_000L
-        private const val DATE = "yyyy-MM-dd'T'HH:mm:ss"
+        // Путь до 4096 байт даже при тройном расширении %XX оставляет место заголовку и дате.
+        private const val MAX_INFO_BYTES = 16 * 1024
+        private val dateFormat = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss", Locale.ROOT)
+            .withResolverStyle(ResolverStyle.STRICT)
 
         fun infoText(originalPath: String, deletedMs: Long): String {
             val encoded = originalPath.split('/').joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
-            val date = SimpleDateFormat(DATE, Locale.ROOT).format(Date(deletedMs))
+            val date = dateFormat.format(Instant.ofEpochMilli(deletedMs).atZone(ZoneId.systemDefault()))
             return "[Trash Info]\nPath=$encoded\nDeletionDate=$date\n"
         }
 
         fun parseInfo(text: String): TrashInfo? {
+            if (text.length > MAX_INFO_BYTES) return null
+            val lines = text.lineSequence().iterator()
+            if (!lines.hasNext() || lines.next() != "[Trash Info]") return null
             var path: String? = null
-            var date = 0L
-            for (line in text.lineSequence()) {
+            var date: Long? = null
+            for (line in lines) {
                 when {
-                    line.startsWith("Path=") -> path = URLDecoder.decode(line.removePrefix("Path=").replace("+", "%2B"), "UTF-8")
-                    line.startsWith("DeletionDate=") -> date = runCatching {
-                        SimpleDateFormat(DATE, Locale.ROOT).parse(line.removePrefix("DeletionDate="))!!.time
-                    }.getOrDefault(0L)
+                    line.startsWith("Path=") -> {
+                        if (path != null) return null
+                        path = decodePath(line.removePrefix("Path=")) ?: return null
+                    }
+                    line.startsWith("DeletionDate=") -> {
+                        val value = line.removePrefix("DeletionDate=")
+                        if (date != null || value.length != 19) return null
+                        date = try {
+                            LocalDateTime.parse(value, dateFormat).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                        } catch (_: DateTimeException) {
+                            return null
+                        }
+                    }
                 }
             }
-            return path?.let { TrashInfo(it, date) }
+            return TrashInfo(path ?: return null, date ?: return null)
+        }
+
+        /** %XX декодируем в байты. Неверный UTF-8 нельзя незаметно заменить на другой путь. */
+        private fun decodePath(value: String): String? {
+            val bytes = value.toByteArray()
+            var read = 0
+            var written = 0
+            while (read < bytes.size) {
+                var b = bytes[read++]
+                if (b == '%'.code.toByte()) {
+                    if (bytes.size - read < 2) return null
+                    val high = bytes[read++].toInt().toChar().digitToIntOrNull(16) ?: return null
+                    val low = bytes[read++].toInt().toChar().digitToIntOrNull(16) ?: return null
+                    b = (high * 16 + low).toByte()
+                }
+                if (b == 0.toByte()) return null
+                bytes[written++] = b
+            }
+            return try {
+                bytes.decodeToString(endIndex = written, throwOnInvalidSequence = true).takeIf { it.isNotEmpty() }
+            } catch (_: CharacterCodingException) {
+                null
+            }
         }
     }
 }

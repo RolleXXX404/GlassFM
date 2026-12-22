@@ -4,7 +4,7 @@
 use crate::cancel::Checker;
 use crate::category::{category_of, CATS};
 use crate::meta::{entries, mtime_ms, Payload};
-use std::cmp::Reverse;
+use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,12 +27,50 @@ pub struct Scan {
     pub top: Vec<(u64, i64, String)>,
 }
 
+// Строки JVM сравниваются по UTF-16. В частности, эмодзи предшествуют U+E000.
+fn by_name(a: &str, b: &str) -> Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        a.cmp(b)
+    } else {
+        a.encode_utf16().cmp(b.encode_utf16())
+    }
+}
+
+/// Порядок отчёта. В вершине BinaryHeap — последний (худший) из вошедших в топ.
+#[derive(Eq, PartialEq)]
+struct RankedFile {
+    bytes: u64,
+    changed: i64,
+    path: String,
+}
+
+impl RankedFile {
+    fn compare(&self, bytes: u64, changed: i64, path: &str) -> Ordering {
+        bytes
+            .cmp(&self.bytes)
+            .then_with(|| changed.cmp(&self.changed))
+            .then_with(|| by_name(&self.path, path))
+    }
+}
+
+impl Ord for RankedFile {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.compare(other.bytes, other.changed, &other.path)
+    }
+}
+
+impl PartialOrd for RankedFile {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 pub fn scan(root: &Path, top_n: usize, checker: &Checker) -> io::Result<Scan> {
     let mut s = Scan::default();
-    let mut heap: BinaryHeap<Reverse<(u64, i64, String)>> = BinaryHeap::new();
+    let mut heap: BinaryHeap<RankedFile> = BinaryHeap::new();
     // В стеке — папка и номер прямого потомка корня, к которому она относится.
     let mut stack: Vec<(PathBuf, Option<usize>)> = vec![(root.to_path_buf(), None)];
-    'outer: while let Some((dir, owner)) = stack.pop() {
+    'outer: while let Some((mut dir, owner)) = stack.pop() {
         if checker.stop() {
             break;
         }
@@ -50,10 +88,11 @@ pub fn scan(root: &Path, top_n: usize, checker: &Checker) -> io::Result<Scan> {
             if meta.is_symlink() {
                 continue;
             }
-            let name = entry.file_name();
+            let file_name = entry.file_name();
+            let name = file_name.to_string_lossy();
             let slot = owner.unwrap_or_else(|| {
                 s.children.push(Child {
-                    name: name.to_string_lossy().into_owned(),
+                    name: name.to_string(),
                     is_dir: meta.is_dir(),
                     bytes: 0,
                     files: 0,
@@ -66,26 +105,35 @@ pub fn scan(root: &Path, top_n: usize, checker: &Checker) -> io::Result<Scan> {
             } else if meta.is_file() {
                 let len = meta.len();
                 s.files += 1;
-                s.bytes[category_of(&name.to_string_lossy())] += len;
+                s.bytes[category_of(&name)] += len;
                 s.children[slot].bytes += len;
                 s.children[slot].files += 1;
 
-                // Для подавляющего большинства файлов хватает сравнения размера.
-                // Полный путь нужен только при попадании в список крупнейших.
                 if top_n == 0
-                    || (heap.len() == top_n && heap.peek().is_some_and(|Reverse(min)| len <= min.0))
+                    || (heap.len() == top_n && heap.peek().is_some_and(|last| len < last.bytes))
                 {
                     continue;
                 }
-                if heap.len() == top_n {
-                    heap.pop();
+                let changed = mtime_ms(&meta);
+                // Путь для сравнения собираем в буфере папки. Владеют своей строкой
+                // только вошедшие в топ, даже при тысячах файлов равного размера.
+                dir.push(&file_name);
+                let path = dir.to_string_lossy();
+                if heap.len() < top_n {
+                    heap.push(RankedFile {
+                        bytes: len,
+                        changed,
+                        path: path.into_owned(),
+                    });
+                } else if let Some(mut last) = heap.peek_mut() {
+                    if last.compare(len, changed, &path).is_gt() {
+                        last.bytes = len;
+                        last.changed = changed;
+                        last.path.clear();
+                        last.path.push_str(&path);
+                    }
                 }
-                let path = entry
-                    .path()
-                    .into_os_string()
-                    .into_string()
-                    .unwrap_or_else(|s| s.to_string_lossy().into_owned());
-                heap.push(Reverse((len, mtime_ms(&meta), path)));
+                dir.pop();
             }
         }
     }
@@ -93,11 +141,15 @@ pub fn scan(root: &Path, top_n: usize, checker: &Checker) -> io::Result<Scan> {
         // Не сортируем и не передаём в JNI неполный отчёт.
         return Ok(Scan::default());
     }
-    s.children.sort_by_key(|a| Reverse(a.bytes));
+    s.children.sort_unstable_by(|a, b| {
+        b.bytes
+            .cmp(&a.bytes)
+            .then_with(|| by_name(&a.name, &b.name))
+    });
     s.top = heap
         .into_sorted_vec()
         .into_iter()
-        .map(|Reverse(x)| x)
+        .map(|x| (x.bytes, x.changed, x.path))
         .collect();
     Ok(s)
 }

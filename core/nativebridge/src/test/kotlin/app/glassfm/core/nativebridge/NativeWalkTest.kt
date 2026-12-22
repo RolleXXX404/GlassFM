@@ -53,6 +53,28 @@ class NativeWalkTest {
     }
 
     @Test
+    fun `file ranking is independent of traversal order and limit in both engines`() = runBlocking {
+        val names = listOf("z", "a", "я", "😀", "\uE000")
+        for ((i, order) in listOf(names, names.reversed(), names.drop(2) + names.take(2)).withIndex()) {
+            val dir = tmp.newFolder("equal-$i")
+            for (name in order) {
+                val f = File(dir, name).apply { writeText("same") }
+                check(f.setLastModified(if (name == "z") 2_000L else 1_000L))
+            }
+            val all = analyzer.analyze(dir.path, names.size + 1)
+            assertEquals(names, all.largestFiles.map { it.name })
+            assertEquals(names.sorted(), all.children.map { it.name })
+            for (limit in -1..names.size + 1) {
+                val native = analyzer.analyze(dir.path, limit)
+                val kotlin = analyzer.kotlinScan(dir.path, limit)
+                assertEquals("limit=$limit", all.largestFiles.take(limit.coerceAtLeast(0)), native.largestFiles)
+                assertEquals(native, kotlin.copy(engine = native.engine))
+                assertEquals(20L, native.scannedBytes)
+            }
+        }
+    }
+
+    @Test
     fun `missing folder differs from empty in both engines`() = runBlocking {
         val query = SearchQuery("*")
         assertTrue(analyzer.search(root, query, 10).isEmpty())

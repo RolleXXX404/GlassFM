@@ -39,6 +39,18 @@ class HybridStorageAnalyzer : StorageAnalyzer {
     // У всех экземпляров один реестр токенов в Rust.
     private companion object {
         val tokens = AtomicLong(1)
+
+        /** Как в scan.rs, больший размер, более свежая дата, затем путь по UTF-16. */
+        fun rank(bytes: Long, modified: Long, path: String, other: SizedEntry): Int {
+            if (bytes != other.bytes) return other.bytes.compareTo(bytes)
+            if (modified != other.modifiedMs) return other.modifiedMs.compareTo(modified)
+            return path.compareTo(other.path)
+        }
+    }
+
+    private class ScanChild(val name: String, val directory: Boolean, val modified: Long) {
+        var bytes = 0L
+        var files = 0L
     }
 
     /**
@@ -112,48 +124,53 @@ class HybridStorageAnalyzer : StorageAnalyzer {
         val bytes = LongArray(FileCategory.entries.size)
         var files = 0L
         var dirs = 0L
-        val children = LinkedHashMap<String, LongArray>()
-        val childMeta = HashMap<String, Pair<Boolean, Long>>()
-        val top = PriorityQueue<SizedEntry>(compareBy { it.bytes })
-        val stack = ArrayDeque<Pair<File, String?>>()
+        val children = ArrayList<ScanChild>()
+        val bestFirst = Comparator<SizedEntry> { a, b -> rank(a.bytes, a.modifiedMs, a.path, b) }
+        val top = PriorityQueue(bestFirst.reversed())
+        val stack = ArrayDeque<Pair<File, ScanChild?>>()
+        val context = currentCoroutineContext()
         val start = File(root)
         stack.add(start to null)
         while (stack.isNotEmpty()) {
-            currentCoroutineContext().ensureActive()
+            context.ensureActive()
             val (dir, owner) = stack.removeLast()
             val list = children(dir, start) ?: continue
             dirs++
             for (f in list) {
+                context.ensureActive()
                 val attrs = runCatching { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }.getOrNull() ?: continue
                 if (attrs.isSymbolicLink) continue
-                val slot = owner ?: f.name.also {
-                    children[it] = LongArray(2)
-                    childMeta[it] = attrs.isDirectory to attrs.lastModifiedTime().toMillis()
-                }
+                val slot = owner ?: ScanChild(f.name, attrs.isDirectory, attrs.lastModifiedTime().toMillis()).also(children::add)
                 if (attrs.isDirectory) {
                     stack.add(f to slot)
                 } else if (attrs.isRegularFile) {
                     val len = attrs.size()
                     files++
                     bytes[FileCategory.fromExtension(extensionOf(f.name)).ordinal] += len
-                    children.getValue(slot).let { it[0] += len; it[1]++ }
-                    if (topN > 0) {
-                        top += SizedEntry(f.path, f.name, false, len, 1, attrs.lastModifiedTime().toMillis())
-                        if (top.size > topN) top.poll()
+                    slot.bytes += len
+                    slot.files++
+                    if (topN <= 0) continue
+                    if (top.size == topN && len < top.element().bytes) continue
+                    val modified = attrs.lastModifiedTime().toMillis()
+                    if (top.size == topN) {
+                        if (rank(len, modified, f.path, top.element()) >= 0) continue
+                        top.poll()
                     }
+                    top += SizedEntry(f.path, f.name, false, len, 1, modified)
                 }
             }
         }
+        context.ensureActive()
+        children.sortWith { a, b -> if (a.bytes == b.bytes) a.name.compareTo(b.name) else b.bytes.compareTo(a.bytes) }
         return StorageAnalysis(
             root = root,
             fileCount = files,
             dirCount = dirs,
             bytesByCategory = FileCategory.entries.associateWith { bytes[it.ordinal] },
-            children = children.map { (name, v) ->
-                val (isDir, mtime) = childMeta.getValue(name)
-                SizedEntry(Paths.join(root, name), name, isDir, v[0], v[1], mtime)
-            }.sortedByDescending { it.bytes },
-            largestFiles = top.sortedByDescending { it.bytes },
+            children = children.map { child ->
+                SizedEntry(Paths.join(root, child.name), child.name, child.directory, child.bytes, child.files, child.modified)
+            },
+            largestFiles = top.sortedWith(bestFirst),
             engine = "Kotlin",
         )
     }

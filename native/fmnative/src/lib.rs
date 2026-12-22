@@ -451,6 +451,35 @@ mod tests {
     }
 
     #[test]
+    fn scan_ties_have_the_same_prefix_for_every_limit() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let root = tree("top-ties");
+        let dir = root.join("equal");
+        create_dir_all(&dir).unwrap();
+        let names = ["😀.bin", "\u{e000}.bin", "я.bin", "a.bin", "z.bin"];
+        for name in names {
+            let file = fs::File::create(dir.join(name)).unwrap();
+            file.set_len(11).unwrap();
+            let seconds = if name == "z.bin" { 2 } else { 1 };
+            file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        }
+        let expected = ["z.bin", "a.bin", "я.bin", "😀.bin", "\u{e000}.bin"];
+        for n in 0..=names.len() + 1 {
+            let s = scan::scan(&dir, n, &Checker::new(0)).unwrap();
+            let top: Vec<_> = s
+                .top
+                .iter()
+                .map(|(_, _, path)| Path::new(path).file_name().unwrap().to_str().unwrap())
+                .collect();
+            assert_eq!(top, &expected[..n.min(names.len())], "limit={n}");
+            assert_eq!(s.files, names.len() as u64);
+            assert_eq!(s.bytes.iter().sum::<u64>(), 55);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn cancelled_token_stops_the_walk() {
         let root = std::env::temp_dir().join(format!("fmnative-cancel-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);

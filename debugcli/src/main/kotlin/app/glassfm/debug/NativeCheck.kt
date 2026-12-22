@@ -166,12 +166,12 @@ object NativeCheck {
             val b = kotlin.bytesByCategory[cat] ?: 0
             if (a != b) differ("байт в ${cat.name}", a, b)
         }
-        val rc = rust.children.associate { it.name to (it.bytes to it.files) }
-        val kc = kotlin.children.associate { it.name to (it.bytes to it.files) }
-        if (rc != kc) differ("содержимое корня (имя → байт, файлов)", rc.toSortedMap(), kc.toSortedMap())
+        val rc = rust.children.map { it.name to (it.bytes to it.files) }
+        val kc = kotlin.children.map { it.name to (it.bytes to it.files) }
+        if (rc != kc) differ("содержимое корня и порядок", rc, kc)
         val rt = rust.largestFiles.map { it.path to it.bytes }
         val kt = kotlin.largestFiles.map { it.path to it.bytes }
-        if (rt.map { it.second } != kt.map { it.second }) differ("крупнейшие файлы (размеры)", rt.map { it.second }, kt.map { it.second })
+        if (rt != kt) differ("крупнейшие файлы (пути и размеры)", rt, kt)
         c.details["engine"] = rust.engine
         c.details["files"] = rust.fileCount
     }

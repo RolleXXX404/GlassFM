@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.glassfm.core.designsystem.FolderArt
@@ -38,6 +39,10 @@ import app.glassfm.core.designsystem.StorageAccessScreen
 import app.glassfm.core.designsystem.glass
 import app.glassfm.core.fs.Answer
 import app.glassfm.core.fs.Choice
+import app.glassfm.core.fs.OpKind
+import app.glassfm.core.fs.OpPhase
+import app.glassfm.core.fs.OpProgress
+import app.glassfm.core.fs.Prompt
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.SearchQuery
@@ -103,6 +108,13 @@ private class Screen(
     }
 
     fun disabled(label: String) = SemanticsProperties.Disabled in button(label).config
+
+    fun type(text: String) {
+        val field = scene.semanticsOwners.flatMap { it.rootSemanticsNode.walk() }
+            .last { it.config.getOrNull(SemanticsActions.SetText) != null && !it.boundsInWindow.isEmpty }
+        check(field.config[SemanticsActions.SetText].action?.invoke(AnnotatedString(text)) == true)
+        settle()
+    }
 
     fun press(key: Key) {
         scene.sendKeyEvent(KeyEvent(key = key, type = KeyEventType.KeyDown))
@@ -284,7 +296,7 @@ private fun conflictChecks() {
             check(!screen.contains("Для всех таких файлов") && !screen.contains("Для всех таких папок"))
             check(screen.contains("Заменить папку файлом") == !archive)
             screen.tap("Оставить оба")
-            check(actions == listOf(WsAction.AnswerPrompt(2, Answer(Choice.KEEP_BOTH)))) { "Ответ при конфликте $actions" }
+            check(actions == listOf(WsAction.AnswerPrompt(2, 32, Answer(Choice.KEEP_BOTH)))) { "Ответ при конфликте $actions" }
         }
     }
     val actions = mutableListOf<WsAction>()
@@ -294,9 +306,37 @@ private fun conflictChecks() {
     }.use { screen ->
         screen.settle()
         screen.press(Key.Enter)
-        check(actions == listOf(WsAction.AnswerPrompt(2, Answer(Choice.KEEP_BOTH)))) { "Начальный фокус при конфликте $actions" }
+        check(actions == listOf(WsAction.AnswerPrompt(2, 32, Answer(Choice.KEEP_BOTH)))) { "Начальный фокус при конфликте $actions" }
     }
     println("OK • защита папки при конфликте и безопасный первый выбор с пульта")
+}
+
+private fun passwordChecks() {
+    val actions = mutableListOf<WsAction>()
+    val home = ui(pane(1))
+    val progress = OpProgress(OpPhase.WAITING, prompt = Prompt.Password("архив.zip", true))
+    fun waiting(id: Long) = home.copy(operations = listOf(op(5, OpKind.EXTRACT, "Архив", progress.copy(promptId = id))))
+    var state by mutableStateOf(waiting(1))
+    Screen { WorkspaceScreen(state, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        check(screen.disabled("Открыть"))
+        screen.type("первый")
+        screen.tap("Показать пароль")
+        check(!screen.disabled("Открыть") && screen.contains("Скрыть пароль"))
+        state = waiting(2)
+        screen.settle()
+        check(screen.disabled("Открыть") && screen.contains("Показать пароль"))
+        screen.type("второй")
+        screen.tap("Открыть")
+        check(actions == listOf(WsAction.AnswerPrompt(5, 2, Answer(Choice.OK, password = "второй"))))
+        state = home.copy(dialog = WsDialog.ArchivePassword("/a/архив.zip", false))
+        screen.settle()
+        screen.type("третий")
+        state = home.copy(dialog = WsDialog.ArchivePassword("/b/архив.zip", false))
+        screen.settle()
+        check(screen.disabled("Открыть"))
+    }
+    println("OK • повторный запрос пароля и одноимённые архивы не наследуют ввод")
 }
 
 private fun storageChecks() {
@@ -333,6 +373,7 @@ private fun storageChecks() {
 internal fun checkInteractions() {
     storageChecks()
     conflictChecks()
+    passwordChecks()
     reflectionChecks()
     settingsChecks()
     browserChecks()

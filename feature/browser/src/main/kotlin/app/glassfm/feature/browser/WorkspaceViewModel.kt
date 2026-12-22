@@ -350,7 +350,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             }
             WsAction.Undo -> undo()
 
-            is WsAction.AnswerPrompt -> env.queue.answer(a.opId, a.answer)
+            is WsAction.AnswerPrompt -> env.queue.answer(a.opId, a.promptId, a.answer)
             is WsAction.CancelOp -> env.queue.cancel(a.opId)
             is WsAction.PauseOp -> env.queue.pause(a.opId)
             is WsAction.ResumeOp -> env.queue.resume(a.opId)

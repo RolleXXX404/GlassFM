@@ -274,13 +274,17 @@ sealed interface WsAction {
     data class RenameMany(val pairs: List<Pair<String, String>>) : WsAction
     data class Create(val folder: Boolean, val name: String) : WsAction
     data class Duplicate(val paths: List<String>? = null) : WsAction
-    data class Compress(val paths: List<String>, val name: String, val format: ArchiveFormat, val level: CompressionLevel, val password: String?) : WsAction
+    data class Compress(val paths: List<String>, val name: String, val format: ArchiveFormat, val level: CompressionLevel, val password: String?) : WsAction {
+        override fun toString() = "Compress(count=${paths.size}, format=$format, level=$level)"
+    }
     data class Extract(val archive: String, val selection: List<String>?, val base: String, val target: ExtractTarget) : WsAction
-    data class ArchivePassword(val archive: String, val password: String?, val openAfter: String? = null) : WsAction
+    data class ArchivePassword(val archive: String, val password: String?, val openAfter: String? = null) : WsAction {
+        override fun toString() = "ArchivePassword"
+    }
     data object Undo : WsAction
 
     // операции в работе
-    data class AnswerPrompt(val opId: Long, val answer: Answer) : WsAction
+    data class AnswerPrompt(val opId: Long, val promptId: Long, val answer: Answer) : WsAction
     data class CancelOp(val opId: Long) : WsAction
     data class PauseOp(val opId: Long) : WsAction
     data class ResumeOp(val opId: Long) : WsAction

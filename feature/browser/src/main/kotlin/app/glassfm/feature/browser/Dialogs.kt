@@ -133,11 +133,13 @@ fun WorkspaceDialogs(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
             dismiss = { DialogButton("Отмена", dismiss) },
         ) { Text("Все объекты корзины будут удалены безвозвратно.", color = GlassColors.TextMid) }
         is WsDialog.Properties -> PropertiesDialog(d.ui, onAction)
-        is WsDialog.Compress -> CompressDialog(d, onAction)
+        is WsDialog.Compress -> key(d) { CompressDialog(d, onAction) }
         is WsDialog.Extract -> ExtractDialog(d, ui, onAction)
         is WsDialog.OpenAs -> OpenAsDialog(d.item, onAction)
         WsDialog.ViewOptions -> ViewOptionsSheet(ui, onAction)
-        is WsDialog.ArchivePassword -> PasswordDialog(Paths.name(d.archive), d.wrong, onDismiss = dismiss) { onAction(WsAction.ArchivePassword(d.archive, it, d.openAfter)) }
+        is WsDialog.ArchivePassword -> key(d) {
+            PasswordDialog(Paths.name(d.archive), d.wrong, onDismiss = dismiss) { onAction(WsAction.ArchivePassword(d.archive, it, d.openAfter)) }
+        }
         WsDialog.Operations -> OperationsSheet(ui.operations, onAction)
         is WsDialog.ItemMenu -> ItemMenuSheet(ui, d.items, onAction)
         WsDialog.Shortcuts -> ShortcutsDialog(dismiss)
@@ -145,7 +147,10 @@ fun WorkspaceDialogs(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
         is WsDialog.Discover -> DiscoverSheet(d.ui, onAction)
     }
     // Вопрос операции — поверх всего: без ответа она стоит.
-    ui.operations.firstOrNull { it.progress.phase == OpPhase.WAITING && it.progress.prompt != null }?.let { PromptDialog(it, onAction) }
+    ui.operations.firstOrNull { it.progress.phase == OpPhase.WAITING && it.progress.prompt != null }?.let { op ->
+        // Сбрасываем и пароль, и видимость поля, и галочку «для всех» при каждом новом вопросе.
+        key(op.id, op.progress.promptId) { PromptDialog(op, onAction) }
+    }
 }
 
 // ------------------------------------------------------------------ имена
@@ -256,7 +261,7 @@ private fun BatchRenameDialog(items: List<FileItem>, folderNames: Set<String>, o
 }
 
 @Composable
-fun PasswordDialog(archiveName: String, wrong: Boolean, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+private fun PasswordDialog(archiveName: String, wrong: Boolean, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     GlassDialog(
         title = "Пароль к архиву",
@@ -265,7 +270,8 @@ fun PasswordDialog(archiveName: String, wrong: Boolean, onDismiss: () -> Unit, o
         dismiss = { DialogButton("Отмена", onDismiss) },
     ) {
         Column {
-            Text(if (wrong) "Пароль не подошёл. Попробуйте ещё раз." else "«$archiveName» зашифрован.", color = if (wrong) GlassColors.Danger else GlassColors.TextMid)
+            Text("«$archiveName»", maxLines = 2, overflow = TextOverflow.MiddleEllipsis, color = GlassColors.TextMid)
+            if (wrong) Text("Пароль не подошёл. Попробуйте ещё раз.", color = GlassColors.Danger)
             Spacer(Modifier.height(Spacing.s))
             GlassPasswordField(text, { text = it }, Modifier.fillMaxWidth(), placeholder = "Пароль")
         }
@@ -277,8 +283,9 @@ fun PasswordDialog(archiveName: String, wrong: Boolean, onDismiss: () -> Unit, o
 @Composable
 private fun PromptDialog(op: OpSnapshot, onAction: (WsAction) -> Unit) {
     val prompt = op.progress.prompt ?: return
-    var all by remember(op.id, prompt) { mutableStateOf(false) }
-    fun answer(choice: Choice, password: String? = null) = onAction(WsAction.AnswerPrompt(op.id, Answer(choice, all, password)))
+    var all by remember { mutableStateOf(false) }
+    fun answer(choice: Choice, password: String? = null) =
+        onAction(WsAction.AnswerPrompt(op.id, op.progress.promptId, Answer(choice, all && prompt.canApplyToAll, password)))
     when (prompt) {
         is Prompt.Conflict -> ConflictDialog(prompt, all, { all = it }) { answer(it) }
         is Prompt.NoTrash -> GlassDialog(
@@ -376,8 +383,7 @@ private fun Compare(label: String, item: FileItem, other: FileItem) {
 
 @Composable
 private fun CompressDialog(d: WsDialog.Compress, onAction: (WsAction) -> Unit) {
-    // Ключ по suggested: иначе при открытии на другом выделении имя застынет от прошлого диалога.
-    var name by remember(d.suggested) { mutableStateOf(d.suggested) }
+    var name by remember { mutableStateOf(d.suggested) }
     var format by remember { mutableStateOf(ArchiveFormat.ZIP) }
     var level by remember { mutableStateOf(CompressionLevel.NORMAL) }
     var password by remember { mutableStateOf("") }

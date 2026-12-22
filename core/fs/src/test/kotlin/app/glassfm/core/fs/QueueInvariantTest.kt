@@ -1,5 +1,6 @@
 package app.glassfm.core.fs
 
+import app.glassfm.core.model.FileItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -203,6 +204,59 @@ class QueueInvariantTest {
     }
 
     @Test
+    fun `only one answer can resolve a prompt and an old answer cannot confirm the next one`() = runBlocking {
+        withTimeout(10_000) {
+            val queue = OperationQueue(scope)
+            val file = FileItem("/a", "a", false, 1, 0)
+            val prompt = Prompt.Conflict(file, file.copy(path = "/b/a"))
+            val answers = mutableListOf<Choice>()
+            val op = queue.start(OpKind.COPY, "копия") {
+                repeat(2) { _ -> answers += it.ask(prompt).choice }
+                OpSummary()
+            }
+            val first = op.progress.first { it.prompt == prompt }.promptId
+            assertTrue(first > 0)
+            assertFalse(queue.answer(op.id, first, Answer(Choice.DELETE)))
+            assertFalse(queue.answer(op.id, first, Answer(Choice.OK, password = "лишний")))
+            val accepted = List(12) {
+                async(Dispatchers.Default) { queue.answer(op.id, first, Answer(Choice.REPLACE)) }
+            }.awaitAll()
+            assertEquals(1, accepted.count { it })
+            val second = op.progress.first { it.prompt == prompt && it.promptId != first }.promptId
+            assertFalse(queue.answer(op.id, first, Answer(Choice.REPLACE)))
+            assertFalse(queue.answer(op.id, first, Answer(Choice.CANCEL)))
+            assertTrue(queue.answer(op.id, second, Answer(Choice.SKIP)))
+            assertEquals(OpSummary(), op.result.await())
+            assertEquals(listOf(Choice.REPLACE, Choice.SKIP), answers)
+            assertEquals(0L, op.progress.value.promptId)
+            assertFalse(queue.answer(op.id, second, Answer(Choice.REPLACE)))
+        }
+    }
+
+    @Test
+    fun `concurrent password questions reject mixed ids and accidental disclosure`() = runBlocking {
+        withTimeout(10_000) {
+            val queue = OperationQueue(scope)
+            val prompt = Prompt.Password("файл.zip", false)
+            val expected = Answer(Choice.OK, password = "пример")
+            assertFalse(expected.toString().contains("пример"))
+            val ops = List(2) { queue.start(OpKind.EXTRACT, "архив") {
+                check(it.ask(prompt) == expected)
+                OpSummary()
+            } }
+            val ids = ops.map { op -> op.progress.first { it.prompt == prompt }.promptId }
+            for ((i, op) in ops.withIndex()) {
+                assertFalse(queue.answer(op.id, ids[1 - i], expected))
+                assertFalse(queue.answer(op.id, ids[i], Answer(Choice.OK)))
+                assertFalse(queue.answer(op.id, ids[i], expected.copy(applyToAll = true)))
+                assertFalse(queue.answer(op.id, ids[i], Answer(Choice.REPLACE)))
+                assertTrue(queue.answer(op.id, ids[i], expected))
+                assertEquals(OpSummary(), op.result.await())
+            }
+        }
+    }
+
+    @Test
     fun `cancellation releases paused and waiting operations exactly once`() = runBlocking {
         withTimeout(10_000) {
             val queue = OperationQueue(scope, sequential = { true })
@@ -210,7 +264,7 @@ class QueueInvariantTest {
                 control.ask(Prompt.Password("a.zip", false))
                 OpSummary()
             }
-            waiting.progress.first { it.phase == OpPhase.WAITING }
+            val request = waiting.progress.first { it.phase == OpPhase.WAITING }.promptId
             val paused = queue.start(OpKind.MOVE, "пауза") { error("не должна стартовать") }
             queue.pause(paused.id)
             val last = queue.start(OpKind.COPY, "после отмены") { OpSummary() }
@@ -221,7 +275,7 @@ class QueueInvariantTest {
             assertNull(paused.result.await())
             assertEquals(OpSummary(), last.result.await())
             for (op in listOf(paused, waiting)) {
-                queue.answer(op.id, Answer(Choice.OK))
+                assertFalse(queue.answer(op.id, request, Answer(Choice.OK, password = "устарел")))
                 queue.pause(op.id)
                 assertNull(op.progress.value.prompt)
                 assertFalse(op.isPaused)

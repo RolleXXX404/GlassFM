@@ -49,7 +49,9 @@ internal fun Prompt.accepts(choice: Choice): Boolean = choice == Choice.CANCEL |
     is Prompt.Password -> choice == Choice.OK
 }
 
-data class Answer(val choice: Choice, val applyToAll: Boolean = false, val password: String? = null)
+data class Answer(val choice: Choice, val applyToAll: Boolean = false, val password: String? = null) {
+    override fun toString() = "Answer(choice=$choice, applyToAll=$applyToAll)"
+}
 
 data class OpProgress(
     val phase: OpPhase = OpPhase.PREPARING,
@@ -63,6 +65,8 @@ data class OpProgress(
     val prompt: Prompt? = null,
     /** Поставлена на паузу человеком (фаза станет [OpPhase.PAUSED] в ближайшей точке остановки). */
     val paused: Boolean = false,
+    /** У каждого показа вопроса свой номер, даже если его текст совпал с предыдущим. */
+    val promptId: Long = 0,
 ) {
     /** Доля выполненного 0..1; null — пока неизвестно. */
     val fraction: Float?

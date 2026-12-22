@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /** Снимок операции для интерфейса и уведомления. */
 data class OpSnapshot(
@@ -49,7 +50,11 @@ class Operation internal constructor(
 
     @Volatile internal var summary: OpSummary? = null
     internal lateinit var job: Job
-    @Volatile private var pending: CompletableDeferred<Answer>? = null
+    private class Pending(val id: Long, val prompt: Prompt) {
+        val answer = CompletableDeferred<Answer>()
+    }
+
+    private val pending = AtomicReference<Pending?>()
 
     /** На паузе ли (по просьбе человека; движок встанет в ближайшей точке остановки). */
     val isPaused: Boolean get() = _progress.value.paused
@@ -73,21 +78,27 @@ class Operation internal constructor(
         }
 
         override suspend fun ask(prompt: Prompt): Answer {
-            val waiter = CompletableDeferred<Answer>()
-            pending = waiter
+            currentCoroutineContext().ensureActive()
+            val request = Pending(promptIds.getAndIncrement(), prompt)
+            check(pending.compareAndSet(null, request)) { "Операция уже ожидает ответ" }
             val before = _progress.value.phase
-            _progress.update { it.copy(phase = OpPhase.WAITING, prompt = prompt) }
             try {
-                return waiter.await()
+                _progress.update { it.copy(phase = OpPhase.WAITING, prompt = prompt, promptId = request.id) }
+                return request.answer.await()
             } finally {
-                pending = null
-                _progress.update { it.copy(phase = if (before == OpPhase.WAITING) OpPhase.RUNNING else before, prompt = null) }
+                _progress.update { it.copy(phase = before, prompt = null, promptId = 0) }
+                pending.set(null)
             }
         }
     }
 
-    internal fun answer(answer: Answer) {
-        pending?.complete(answer)
+    internal fun answer(promptId: Long, answer: Answer): Boolean {
+        val request = pending.get() ?: return false
+        if (request.id != promptId || !job.isActive || !request.prompt.accepts(answer.choice)) return false
+        if (answer.applyToAll && !request.prompt.canApplyToAll) return false
+        if (answer.choice == Choice.OK && answer.password.isNullOrEmpty()) return false
+        if (answer.choice != Choice.OK && answer.password != null) return false
+        return request.answer.complete(answer)
     }
 
     internal fun setPaused(paused: Boolean) {
@@ -97,11 +108,15 @@ class Operation internal constructor(
 
     internal fun finish(phase: OpPhase, summary: OpSummary?) {
         this.summary = summary
-        _progress.update { it.copy(phase = phase, prompt = null, paused = false, bytesPerSecond = 0) }
+        _progress.update { it.copy(phase = phase, prompt = null, promptId = 0, paused = false, bytesPerSecond = 0) }
         completion.complete(summary)
     }
 
     fun snapshot() = OpSnapshot(id, kind, title, progress.value, summary, startedMs)
+
+    private companion object {
+        val promptIds = AtomicLong(1)
+    }
 }
 
 /**
@@ -223,9 +238,8 @@ class OperationQueue(
 
     val anyPaused: Boolean get() = _operations.value.any { it.isPaused && !it.progress.value.isFinished }
 
-    fun answer(id: Long, answer: Answer) {
-        find(id)?.answer(answer)
-    }
+    /** Повторное нажатие, устаревший диалог и ответ на другой вопрос не меняют операцию. */
+    fun answer(id: Long, promptId: Long, answer: Answer): Boolean = find(id)?.answer(promptId, answer) == true
 
     fun dismiss(id: Long) {
         _operations.update { list -> list.filterNot { it.id == id && it.progress.value.isFinished } }

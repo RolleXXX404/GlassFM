@@ -154,7 +154,7 @@ fun folderConflict(archive: Boolean = false): WorkspaceUi {
         dir(name, 13, parent = "$HOME/Download"), allowTypeChange = !archive,
     )
     val kind = if (archive) OpKind.COMPRESS else OpKind.COPY
-    return ui(pane(1)).copy(operations = listOf(op(2, kind, kind.verb, OpProgress(OpPhase.WAITING, prompt = prompt))))
+    return ui(pane(1)).copy(operations = listOf(op(2, kind, kind.verb, OpProgress(OpPhase.WAITING, prompt = prompt, promptId = 32))))
 }
 
 @androidx.compose.runtime.Composable
@@ -315,6 +315,9 @@ fun scenarios(): List<Pair<String, Scenario>> {
         },
         "dlg-batch" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.BatchRename(homeItems.filter { it.category == FileCategory.IMAGES })), {}, snack()) },
         "dlg-compress" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.Compress(selected.toList(), "Отпуск")), {}, snack()) },
+        "dlg-password" to Scenario(w = 320, h = 530, fontScale = 1.15f) {
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.ArchivePassword("$HOME/Документы для командировки.zip", true)), {}, snack())
+        },
         "dlg-extract" to Scenario { WorkspaceScreen(ui(home, download, tabs = listOf(TabUi(1, listOf(10, 11), 10))).copy(dialog = WsDialog.Extract("$HOME/фото архив.zip", null, "", "$HOME/Download")), {}, snack()) },
         "dlg-new-narrow" to Scenario(w = 320, h = 560, fontScale = 1.4f) {
             WorkspaceScreen(ui(home).copy(dialog = WsDialog.NewItem(folder = true, suggested = "Новая папка")), {}, snack())

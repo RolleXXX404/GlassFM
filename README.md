@@ -230,6 +230,9 @@ arm64-v8a, armeabi-v7a и x86_64; `-Pabis=armeabi-v7a` — только указ
 Для JVM-тестов моста и debugcli ядро собирается под хост (`:core:nativebridge:cargoBuildHost`).
 
 ### debugcli
+В [гарантиях файловых операций](docs/storage-invariants.md) собраны идеи AIDFS и AID Rings,
+проверяемые инварианты, границы отката и команды воспроизведения.
+
 `tools/glassfm-debug` — проверки без телефона и без APK, с отчётом для агента (JSON) и человека
 (`--pretty`): `doctor`, `audit` (правила проекта и контракт JNI), `native` (Rust против Kotlin),
 `fuzz` (движок операций со сбоями ввода-вывода: ничего не теряется, «Отменить» возвращает как было),

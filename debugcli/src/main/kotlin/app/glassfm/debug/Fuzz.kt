@@ -39,20 +39,27 @@ import kotlin.random.Random
  *   FS-003 успешная операция сделала ровно обещанное;
  *   FS-004 «Отменить» перемещения и переименования возвращает дерево байт в байт;
  *   FS-005/006 нет неожиданных исключений и зависаний; FS-008 недопустимые имена отвергаются;
- *   FS-007 в конце — у каждого объекта корзины есть запись о происхождении.
+ *   FS-007 запись корзины читается и указывает на правильное прежнее место;
+ *   FS-009 незавершённое пакетное переименование возвращает все исходные имена.
  */
 object Fuzz {
     fun run(report: Report, project: Project, args: Args) {
         val seed = args.long("seed", Math.floorMod(System.nanoTime() / 1000, 1_000_000L))
         val rounds = args.int("rounds", 100).coerceIn(1, 100_000)
         val rate = if (args.has("no-faults")) 0.0 else args.double("faults", 0.15).coerceIn(0.0, 1.0)
+        val verify = args.has("verify")
         report.check("fuzz", "Движок операций: случайные действия со сбоями ввода-вывода") { c ->
             c.details["seed"] = seed
             c.details["rounds"] = rounds
             c.details["fault_rate"] = rate
-            c.details["repeat"] = "glassfm-debug fuzz --seed $seed --rounds $rounds " + if (rate == 0.0) "--no-faults" else "--faults $rate"
+            c.details["verify"] = verify
+            c.details["repeat"] = buildString {
+                append("glassfm-debug fuzz --seed $seed --rounds $rounds ")
+                append(if (rate == 0.0) "--no-faults" else "--faults $rate")
+                if (verify) append(" --verify")
+            }
             val sandbox = Files.createTempDirectory("glassfm-fuzz").toFile()
-            val world = FuzzWorld(File(sandbox, "vol"), seed, rate, verify = args.has("verify"))
+            val world = FuzzWorld(File(sandbox, "vol"), seed, rate, verify = verify)
             try {
                 world.populate()
                 for (round in 1..rounds) {
@@ -289,9 +296,23 @@ internal class FuzzWorld(
         }
         if (applied?.mustFail == true && thrown == null && !cancelled) c.error("FS-008", "Раунд $round: принято недопустимое имя — $label", context = where)
 
+        if (kind == Kind.RENAME_MANY && (thrown != null || cancelled || !applied?.summary?.errors.isNullOrEmpty()) &&
+            !same(before, after)
+        ) {
+            c.error(
+                "FS-009", "Раунд $round: после отказа пакетного переименования изменилось дерево",
+                context = where + ("diff" to diff(before, after).take(8)),
+            )
+        }
         leftovers(round, before, after, injected, c, where)
         conservation(round, before, after, applied, ctl, c, where)
 
+        for (entry in applied?.summary?.trashed.orEmpty()) {
+            val info = trash.infoFor(entry.trashedPath)
+            if (info == null || info.originalPath != entry.original || info.deletedMs <= 0L) {
+                c.error("FS-007", "Раунд $round: неверная запись корзины для «${rel(entry.original)}»", context = where)
+            }
+        }
         val (trashFiles, trashInfos) = trashState()
         val unrestorable = (trashFiles - trashInfos) - (trashFilesBefore - trashInfosBefore)
         if (unrestorable.isNotEmpty()) c.error("FS-007", "Раунд $round: в корзине без записи о происхождении: $unrestorable", context = where)
@@ -304,7 +325,7 @@ internal class FuzzWorld(
         val clean = thrown == null && !cancelled && applied != null && injected.isEmpty() &&
             applied.summary?.errors.isNullOrEmpty() && !ctl.skippedOrCancelled && !applied.mustFail
         if (clean) {
-            postconditions(round, before, after, applied!!, ctl, c, where)
+            postconditions(round, before, after, applied, ctl, c, where)
             undo(round, before, applied, ctl, c, where)
         }
     }

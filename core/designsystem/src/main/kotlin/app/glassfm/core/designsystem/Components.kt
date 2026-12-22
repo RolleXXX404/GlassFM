@@ -66,6 +66,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -549,7 +550,7 @@ fun ThinProgress(fraction: Float?, modifier: Modifier = Modifier, color: Color =
 @Composable
 fun InfoRow(label: String, value: String, modifier: Modifier = Modifier, valueColor: Color = GlassColors.TextHigh) {
     BoxWithConstraints(modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
-        if (maxWidth < 250.dp) {
+        if (maxWidth < 260.dp * LocalDensity.current.fontScale) {
             Column {
                 Text(label, fontSize = 12.sp, color = GlassColors.TextMid)
                 Text(value, fontSize = 14.sp, color = valueColor)

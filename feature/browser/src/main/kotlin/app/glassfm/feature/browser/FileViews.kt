@@ -70,7 +70,6 @@ import app.glassfm.core.designsystem.rememberThumbnail
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Location
-import app.glassfm.core.model.formatBytes
 import app.glassfm.core.model.formatDate
 import app.glassfm.core.model.objectsLabel
 import kotlinx.coroutines.launch
@@ -254,7 +253,7 @@ fun CompactRow(
             val size = when {
                 item.trash != null -> null
                 item.isDirectory -> if (folderCounts && item.childCount >= 0) "${item.childCount}" else ""
-                else -> formatBytes(item.sizeBytes)
+                else -> item.displaySize(compact = true)
             }
             if (size != null) Text(size, Modifier.width(72.dp), fontSize = 12.sp, color = GlassColors.TextMid, textAlign = TextAlign.End, maxLines = 1)
             if (wide || item.trash != null) {
@@ -333,7 +332,7 @@ fun FileTile(
                     Text(
                         when {
                             item.isDirectory -> if (folderCounts && item.childCount >= 0) objectsLabel(item.childCount.toLong()) else "папка"
-                            else -> formatBytes(item.sizeBytes)
+                            else -> item.displaySize(compact = true)
                         },
                         fontSize = 11.sp,
                         lineHeight = 14.sp,

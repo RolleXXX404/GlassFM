@@ -1,5 +1,6 @@
 package app.glassfm.feature.browser
 
+import androidx.lifecycle.viewModelScope
 import app.glassfm.core.archive.ArchiveFormat
 import app.glassfm.core.archive.ArchiveOperations
 import app.glassfm.core.archive.CompressionLevel
@@ -11,6 +12,7 @@ import app.glassfm.core.fs.MediaLibrary
 import app.glassfm.core.fs.OperationQueue
 import app.glassfm.core.fs.StorageAnalyzer
 import app.glassfm.core.fs.TrashStore
+import app.glassfm.core.fs.Vfs
 import app.glassfm.core.fs.VfsResolver
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.FileCategory
@@ -28,10 +30,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -56,7 +59,10 @@ class WorkspaceViewModelTest {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var root: File
     private lateinit var env: FakeEnv
-    private lateinit var vm: WorkspaceViewModel
+    private val models = mutableListOf<WorkspaceViewModel>()
+    private var vm: WorkspaceViewModel
+        get() = models.last()
+        set(value) { models += value }
 
     private class FakeEnv(root: File, cache: File, scope: CoroutineScope) : BrowserEnv {
         private val vfs = LocalVfs(trashRootFor = { p -> if (Paths.isSameOrInside(p, root.path)) root.path else null })
@@ -117,7 +123,10 @@ class WorkspaceViewModelTest {
 
     @After
     fun tearDown() {
-        appScope.cancel()
+        runBlocking {
+            for (model in models) model.viewModelScope.coroutineContext.job.cancelAndJoin()
+            appScope.coroutineContext.job.cancelAndJoin()
+        }
         Dispatchers.resetMain()
         main.close()
     }
@@ -341,6 +350,93 @@ class WorkspaceViewModelTest {
         act(WsAction.FocusPane(second))
         val after = await("повторный выбор правой панели") { it.activePane.id == second }
         assertEquals(null, after.panes.getValue(first).filter)
+    }
+
+    @Test
+    fun `a missing item cannot silently reduce the total in a properties request`() {
+        await("листинг") { ready(it) && "A.txt" in names(it) }
+        act(WsAction.ShowProperties(listOf(p("A.txt"), p("нет"))))
+        val event = runBlocking { withTimeout(5_000) { vm.events.first { it is WsEvent.Snack } } }
+        assertTrue("Не все выбранные объекты доступны" in (event as WsEvent.Snack).text)
+        assertEquals(null, vm.state.value.dialog)
+    }
+
+    @Test
+    fun `a failed storage analysis leaves a usable properties dialog with no fictional size`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        act(WsAction.ShowProperties(listOf(p("Docs"))))
+        val ui = await("ошибка анализа папки") { (it.dialog as? WsDialog.Properties)?.ui?.computing == false }
+        val props = (ui.dialog as WsDialog.Properties).ui
+        assertEquals("Docs", props.title)
+        assertEquals(null, props.sizeBytes)
+        assertFalse(props.sizeError.isNullOrBlank())
+    }
+
+    @Test
+    fun `properties stop at foreign paths and keep an unknown remote size unknown`() = runBlocking {
+        val folder = FileItem("/сетевой", "сетевой", true, 0, 0)
+        val file = FileItem("/сетевой/а", "а", false, 0, 0, sizeKnown = false)
+        val local = LocalVfs()
+        for (invalid in listOf(true, false)) {
+            val remote = object : Vfs by local {
+                override fun localFile(path: String): File? = null
+                override fun list(path: String): List<FileItem> {
+                    assertEquals(folder.path, path)
+                    return if (invalid) listOf(folder.copy(path = "/чужой", name = "чужой")) else listOf(file)
+                }
+            }
+            val browser = object : BrowserEnv by env { override val resolver = VfsResolver { remote } }
+            val items = listOf(folder)
+            val result = runCatching { Properties.compute(items, Properties.base(items), browser) {} }
+            if (invalid) {
+                assertTrue(result.exceptionOrNull() is java.io.IOException)
+            } else {
+                val props = result.getOrThrow()
+                assertFalse(props.computing)
+                assertEquals(1L, props.files)
+                assertEquals(null, props.sizeBytes)
+            }
+        }
+    }
+
+    @Test
+    fun `a checksum is returned only for the complete unchanged file`() = runBlocking {
+        val local = LocalVfs()
+        for (kind in listOf("short", "long", "changed", "stalled", "unknown", "ok")) {
+            val src = tmp.newFile().apply { writeText("data") }
+            val file = local.stat(src.path)!!.let { if (kind == "unknown") it.copy(sizeKnown = false, sizeBytes = 0) else it }
+            val v = object : Vfs by local {
+                override fun stat(path: String) = if (kind == "unknown") file else local.stat(path)
+                override fun openRead(path: String): java.io.InputStream {
+                    if (kind == "changed") src.writeText("longer")
+                    val data = when (kind) {
+                        "short" -> "dat"
+                        "long" -> "data!"
+                        else -> "data"
+                    }
+                    return object : java.io.ByteArrayInputStream(data.toByteArray()) {
+                        private var first = true
+                        override fun read(b: ByteArray, off: Int, len: Int): Int {
+                            if (first && kind == "stalled") {
+                                first = false
+                                return 0
+                            }
+                            return super.read(b, off, len)
+                        }
+                    }
+                }
+            }
+            val browser = object : BrowserEnv by env { override val resolver = VfsResolver { v } }
+            val progress = mutableListOf<Float>()
+            val result = runCatching { Properties.checksums(file, browser) { progress += it } }
+            assertTrue(progress.all { it in 0f..1f })
+            if (kind in listOf("ok", "unknown")) {
+                assertEquals(3, result.getOrThrow().size)
+            } else {
+                assertTrue(kind, result.exceptionOrNull() is java.io.IOException)
+                assertFalse(1f in progress)
+            }
+        }
     }
 
     @Test

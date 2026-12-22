@@ -89,7 +89,6 @@ import app.glassfm.core.designsystem.twinkle
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Location
 import app.glassfm.core.model.ViewMode
-import app.glassfm.core.model.formatBytes
 
 internal sealed class PaneScroll(val mode: ViewMode) {
     abstract val index: Int
@@ -412,8 +411,7 @@ private fun StatusLine(pane: PaneUi) {
     val items = pane.items ?: return
     val selected = pane.selectedItems
     val text = if (selected.isNotEmpty()) {
-        val files = selected.filter { !it.isDirectory }
-        "выбрано ${selected.size} из ${items.size}" + if (files.isNotEmpty()) " · ${formatBytes(files.sumOf { it.sizeBytes })}" else ""
+        "выбрано ${selected.size} из ${items.size}" + pane.selectionTotals.sizeLabel?.let { " · $it" }.orEmpty()
     } else pane.summary() ?: return
     Text(
         text,

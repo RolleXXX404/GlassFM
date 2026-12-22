@@ -367,11 +367,7 @@ private fun Compare(label: String, item: FileItem, other: FileItem) {
         Column(Modifier.padding(start = Spacing.s).weight(1f)) {
             Text(label + if (notes.isNotEmpty()) " — " + notes.joinToString(", ") else "", fontSize = 13.sp, color = if (notes.isNotEmpty()) GlassColors.Aqua else GlassColors.TextHigh)
             Text(
-                listOfNotNull(when {
-                    item.isDirectory -> null
-                    item.sizeKnown -> formatBytes(item.sizeBytes)
-                    else -> "Размер неизвестен"
-                }, formatDate(item.modifiedMs)).joinToString(" · "),
+                listOfNotNull(if (item.isDirectory) null else item.displaySize(), formatDate(item.modifiedMs)).joinToString(" · "),
                 fontSize = 12.sp,
                 color = GlassColors.TextMid,
             )
@@ -538,7 +534,9 @@ private fun PropertiesDialog(p: PropertiesUi, onAction: (WsAction) -> Unit) {
                 when {
                     size != null -> InfoRow("Размер", formatBytes(size) + " (" + String.format(Locale.getDefault(), "%,d", size) + " байт)" + if (p.computing) " …" else "")
                     p.computing -> InfoRow("Размер", "подсчёт…")
+                    else -> InfoRow("Размер", "Неизвестен")
                 }
+                p.sizeError?.let { Text(it, color = GlassColors.Amber, fontSize = 13.sp) }
                 if (p.files != null || p.dirs != null) {
                     InfoRow("Содержит", listOfNotNull(p.files?.let { "файлов: $it" }, p.dirs?.let { "папок: $it" }).joinToString(", "))
                 }
@@ -578,7 +576,7 @@ private fun PropertiesDialog(p: PropertiesUi, onAction: (WsAction) -> Unit) {
                             Text(name, fontSize = 12.sp, color = GlassColors.TextMid)
                             Text(sum, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(bottom = Spacing.xs))
                         }
-                        p.checksumProgress != null -> ThinProgress(p.checksumProgress)
+                        p.checksumProgress != null -> ThinProgress(p.checksumProgress.takeIf { single.sizeKnown })
                         else -> DialogButton("Вычислить MD5, SHA-1, SHA-256", { onAction(WsAction.ComputeChecksums) }, accent = true)
                     }
                 }
@@ -674,12 +672,12 @@ fun OperationCard(op: OpSnapshot, onAction: (WsAction) -> Unit) {
 private fun ItemMenuSheet(ui: WorkspaceUi, items: List<FileItem>, onAction: (WsAction) -> Unit) {
     val close = { onAction(WsAction.DismissDialog) }
     val item = items.singleOrNull()
-    val total = items.filterNot { it.isDirectory }.takeIf { it.isNotEmpty() }?.sumOf { it.sizeBytes }
+    val totals = remember(items) { ItemTotals(items) }
     GlassSheet(
         title = item?.name ?: objectsLabel(items.size.toLong()),
         subtitle = listOfNotNull(
             item?.let { if (it.isDirectory) "Папка" else it.category.label },
-            total?.let { formatBytes(it) },
+            totals.sizeLabel,
         ).joinToString(" · ").ifBlank { null },
         onDismiss = close,
         leading = {

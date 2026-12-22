@@ -306,7 +306,7 @@ fun NewButton(onAction: (WsAction) -> Unit, modifier: Modifier = Modifier) {
 @Composable
 fun PickBanner(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
     val pick = ui.pick ?: return
-    val count = ui.activePane.selectedItems.count { !it.isDirectory }
+    val count = ui.activePane.selectionTotals.files
     Row(Modifier.floatingBar(), verticalAlignment = Alignment.CenterVertically) {
         GlassIconButton(GlassIcons.Close, "Отменить выбор", { onAction(WsAction.CancelPick) })
         Text(
@@ -377,7 +377,7 @@ fun ItemMenuContent(ui: WorkspaceUi, items: List<app.glassfm.core.model.FileItem
     }
     if (single != null && !single.isDirectory) {
         SheetAction("Открыть с помощью…", { act(WsAction.ShowDialog(WsDialog.OpenAs(single))) }, GlassIcons.OpenWith)
-        if (writable && (app.glassfm.core.model.FileTypes.isText(single.name) || single.sizeBytes < 2_000_000 && single.category == app.glassfm.core.model.FileCategory.OTHER)) {
+        if (writable && (app.glassfm.core.model.FileTypes.isText(single.name) || single.sizeKnown && single.sizeBytes in 0L until 2_000_000L && single.category == app.glassfm.core.model.FileCategory.OTHER)) {
             SheetAction("Редактировать как текст", { act(WsAction.Edit(single.path)) }, GlassIcons.Code)
         }
     }

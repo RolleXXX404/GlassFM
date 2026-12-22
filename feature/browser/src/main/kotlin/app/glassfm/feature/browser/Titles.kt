@@ -59,7 +59,7 @@ fun subtitleOf(item: FileItem, location: Location, showFolderCounts: Boolean = t
     }
     val main = when {
         item.isDirectory -> if (showFolderCounts && item.childCount >= 0) objectsLabel(item.childCount.toLong()) else null
-        else -> formatBytes(item.sizeBytes)
+        else -> item.displaySize()
     }
     val date = formatDate(item.modifiedMs)
     val where = when (location) {
@@ -67,4 +67,10 @@ fun subtitleOf(item: FileItem, location: Location, showFolderCounts: Boolean = t
         else -> null
     }
     return listOfNotNull(main, date, where?.let { "в «$it»" }).joinToString(" · ")
+}
+
+internal fun FileItem.displaySize(compact: Boolean = false): String = when {
+    sizeKnown && sizeBytes >= 0L -> formatBytes(sizeBytes)
+    compact -> "—"
+    else -> "Размер неизвестен"
 }

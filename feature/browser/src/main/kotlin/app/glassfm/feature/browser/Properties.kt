@@ -1,11 +1,15 @@
 package app.glassfm.feature.browser
 
+import app.glassfm.core.fs.FileVersion
+import app.glassfm.core.fs.addByteCount
+import app.glassfm.core.fs.isDirectChildOf
 import app.glassfm.core.model.ArchivePaths
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.FileTypes
 import app.glassfm.core.model.Paths
 import app.glassfm.core.model.objectsLabel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -31,14 +35,15 @@ internal object Properties {
                 type = FileTypes.describe(single),
                 location = inArchive?.let { (archive, inner) -> archive + "/" + inner.substringBeforeLast('/', "") }?.trimEnd('/')
                     ?: Paths.parent(single.path),
-                sizeBytes = if (single.isDirectory) null else single.sizeBytes,
+                sizeBytes = single.sizeBytes.takeIf { !single.isDirectory && single.sizeKnown && it >= 0 },
                 computing = single.isDirectory && inArchive == null,
                 modified = single.modifiedMs,
                 trash = single.trash,
             )
         }
-        val parents = items.mapNotNull { Paths.parent(it.path) }.toSet()
-        val folders = items.count { it.isDirectory }
+        val parent = items.firstOrNull()?.let { Paths.parent(it.path) }
+        val totals = ItemTotals(items)
+        val folders = totals.folders
         return PropertiesUi(
             items = items,
             title = objectsLabel(items.size.toLong()),
@@ -47,8 +52,8 @@ internal object Properties {
                 items.size -> "Папки"
                 else -> "Файлы и папки"
             },
-            location = parents.singleOrNull(),
-            sizeBytes = if (folders == 0) items.sumOf { it.sizeBytes } else null,
+            location = parent?.takeIf { p -> items.all { Paths.parent(it.path) == p } },
+            sizeBytes = if (folders == 0) totals.bytes else null,
             files = items.size.toLong() - folders,
             dirs = folders.toLong(),
             computing = folders > 0,
@@ -64,81 +69,106 @@ internal object Properties {
                 ui = attributes(single, ui)
                 update(ui)
                 if (!single.isDirectory) {
-                    ui = ui.copy(media = runCatching { env.details.details(single) }.getOrDefault(emptyList()))
+                    val media = try {
+                        env.details.details(single)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    ui = ui.copy(media = media)
                     update(ui)
                 } else {
-                    ui = ui.copy(space = env.space(single.path))
+                    val space = try {
+                        env.space(single.path)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    ui = ui.copy(space = space)
                 }
             }
             if (items.none { it.isDirectory }) return@withContext ui.copy(computing = false)
 
             var bytes = 0L
+            var complete = true
             var files = 0L
             var dirs = 0L
             val breakdown = HashMap<FileCategory, Long>()
+            fun add(size: Long, known: Boolean, category: FileCategory) {
+                if (!complete) return
+                if (!known || size < 0 || size > Long.MAX_VALUE - bytes) {
+                    complete = false
+                    return
+                }
+                bytes += size
+                breakdown.merge(category, size, Long::plus)
+            }
+            fun account(file: FileItem) {
+                if (file.isDirectory) {
+                    dirs++
+                } else {
+                    files++
+                    add(file.sizeBytes, file.sizeKnown, file.category)
+                }
+            }
+            var lastUpdate = System.nanoTime()
             for (item in items) {
                 currentCoroutineContext().ensureActive()
-                if (!item.isDirectory) {
-                    bytes += item.sizeBytes
-                    files++
-                    breakdown.merge(item.category, item.sizeBytes, Long::plus)
-                    continue
+                account(item)
+                if (item.isDirectory) {
+                    val local = env.resolver.vfsFor(item.path).localFile(item.path)
+                    when {
+                        item.isSymlink -> complete = false
+                        local != null && local.canRead() -> {
+                            val analysis = env.analyzer.analyze(item.path, topFiles = 0)
+                            files += analysis.fileCount
+                            dirs += (analysis.dirCount - 1).coerceAtLeast(0)
+                            analysis.bytesByCategory.forEach { (c, b) -> add(b, true, c) }
+                        }
+                        else -> walk(item.path, env, ::account)
+                    }
                 }
-                dirs++
-                val local = env.resolver.vfsFor(item.path).localFile(item.path)?.takeIf { it.canRead() && !item.isSymlink }
-                if (local != null) {
-                    val a = env.analyzer.analyze(item.path, topFiles = 0)
-                    bytes += a.scannedBytes
-                    files += a.fileCount
-                    dirs += (a.dirCount - 1).coerceAtLeast(0)
-                    a.bytesByCategory.forEach { (c, b) -> breakdown.merge(c, b, Long::plus) }
-                } else if (!item.isSymlink) {
-                    val (f, d, b) = walk(item.path, env)
-                    files += f
-                    dirs += d
-                    bytes += b
+                val now = System.nanoTime()
+                if (now - lastUpdate >= 100_000_000L) {
+                    lastUpdate = now
+                    update(ui.copy(sizeBytes = bytes.takeIf { complete }, files = files, dirs = if (single != null) dirs - 1 else dirs))
                 }
-                update(ui.copy(sizeBytes = bytes, files = files, dirs = if (single != null) dirs - 1 else dirs))
             }
             ui.copy(
-                sizeBytes = bytes,
+                sizeBytes = bytes.takeIf { complete },
                 files = files,
                 // У одной папки «содержит» считается без неё самой.
                 dirs = if (single != null) dirs - 1 else dirs,
-                breakdown = breakdown.filterValues { it > 0 },
+                breakdown = if (complete) breakdown.filterValues { it > 0 } else emptyMap(),
                 computing = false,
             )
         }
 
-    /** Обход через файловую систему пути (Shizuku, сеть): файлов, папок, байт. */
-    private suspend fun walk(path: String, env: BrowserEnv): Triple<Long, Long, Long> {
-        var files = 0L
-        var dirs = 0L
-        var bytes = 0L
+    /** Подсчёт через Shizuku и сеть ограничен прямыми потомками запрошенной папки. */
+    private suspend fun walk(path: String, env: BrowserEnv, account: (FileItem) -> Unit) {
         val stack = ArrayDeque<String>()
+        val context = currentCoroutineContext()
         stack.add(path)
         while (stack.isNotEmpty()) {
-            currentCoroutineContext().ensureActive()
+            context.ensureActive()
             val dir = stack.removeLast()
-            val children = try {
-                env.resolver.vfsFor(dir).list(dir)
-            } catch (_: IOException) {
-                continue
-            }
-            for (c in children) {
-                if (c.isDirectory) {
-                    dirs++
-                    if (!c.isSymlink) stack.add(c.path)
-                } else {
-                    files++
-                    bytes += c.sizeBytes
+            val seen = HashSet<String>()
+            for (child in env.resolver.vfsFor(dir).list(dir)) {
+                context.ensureActive()
+                if (!child.isDirectChildOf(dir) || !seen.add(child.name)) {
+                    throw IOException("Некорректный список файлов — подсчёт остановлен")
                 }
+                if (child.isSymlink) continue
+                account(child)
+                if (child.isDirectory) stack.add(child.path)
             }
         }
-        return Triple(files, dirs, bytes)
     }
 
     private fun attributes(item: FileItem, ui: PropertiesUi): PropertiesUi {
+        if (Paths.isRemote(item.path)) return ui
         val file = File(item.path)
         if (!file.exists() && !item.isSymlink) return ui
         val p = file.toPath()
@@ -159,23 +189,35 @@ internal object Properties {
     /** MD5, SHA-1 и SHA-256 за один проход по файлу. */
     suspend fun checksums(item: FileItem, env: BrowserEnv, progress: (Float) -> Unit): List<Pair<String, String>> = withContext(Dispatchers.IO) {
         val digests = listOf("MD5", "SHA-1", "SHA-256").map { it to MessageDigest.getInstance(it) }
-        val total = item.sizeBytes.coerceAtLeast(1)
+        val v = env.resolver.vfsFor(item.path)
+        val version = FileVersion(item, v)
+        val total = item.sizeBytes.takeIf { item.sizeKnown }
         var done = 0L
-        var lastReport = 0L
-        env.resolver.vfsFor(item.path).openRead(item.path).use { input ->
-            val buffer = ByteArray(1 shl 16)
+        var shown = 0
+        version.requireUnchanged()
+        v.openRead(item.path).use { input ->
+            val buffer = ByteArray(64 * 1024)
             while (true) {
                 currentCoroutineContext().ensureActive()
                 val n = input.read(buffer)
                 if (n < 0) break
+                if (n == 0) throw IOException("Чтение файла остановилось")
+                done = addByteCount(done, n.toLong())
+                if (total != null && done > total) throw IOException("Файл больше заявленного размера")
                 digests.forEach { (_, d) -> d.update(buffer, 0, n) }
-                done += n
-                if (done - lastReport > total / 100) {
-                    lastReport = done
-                    progress(done.toFloat() / total)
+                if (total != null && total > 0) {
+                    val percent = (done.toDouble() * 100 / total).toInt().coerceAtMost(99)
+                    if (percent > shown) {
+                        shown = percent
+                        progress(percent / 100f)
+                    }
                 }
             }
         }
-        digests.map { (name, d) -> name to d.digest().joinToString("") { "%02x".format(it) } }
+        if (total != null && done != total) throw IOException("Файл прочитан не целиком — повторите подсчёт")
+        version.requireUnchanged()
+        currentCoroutineContext().ensureActive()
+        progress(1f)
+        digests.map { (name, d) -> name to d.digest().toHexString() }
     }
 }

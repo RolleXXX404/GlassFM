@@ -32,6 +32,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -1129,16 +1130,42 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     private fun showProperties(paths: List<String>) {
         if (paths.isEmpty()) return
         propertiesJob?.cancel()
-        val known = paneUi.items.orEmpty().associateBy { it.path }
+        checksumJob?.cancel()
+        val visible = paneUi.items.orEmpty()
         propertiesJob = viewModelScope.launch {
-            val items = withContext(Dispatchers.IO) {
-                paths.mapNotNull { p -> known[p] ?: runCatching { env.resolver.vfsFor(p).stat(p) }.getOrNull() }
+            // Не строим на главном потоке индекс всего каталога ради одного файла.
+            val base = withContext(Dispatchers.IO) {
+                val requested = paths.toSet()
+                val known = HashMap<String, FileItem>()
+                for (file in visible) {
+                    if (file.path in requested) known[file.path] = file
+                    if (known.size == requested.size) break
+                }
+                val items = requested.mapNotNull { p ->
+                    ensureActive()
+                    known[p] ?: try {
+                        env.resolver.vfsFor(p).stat(p)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (items.size == requested.size) Properties.base(items) else null
             }
-            if (items.isEmpty()) return@launch
-            val base = Properties.base(items)
+            if (base == null) {
+                snack("Не все выбранные объекты доступны — обновите список и повторите")
+                return@launch
+            }
             dialog.value = WsDialog.Properties(base)
-            val computed = Properties.compute(items, base, env) { partial -> mergeProperties(partial) }
-            mergeProperties(computed)
+            try {
+                mergeProperties(Properties.compute(base.items, base, env, ::mergeProperties))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = e.humanMessage().takeUnless { it == e.javaClass.simpleName }
+                mergeProperties(base.copy(computing = false, sizeError = message ?: "Не удалось подсчитать размер. Проверьте доступ к файлам."))
+            }
         }
     }
 

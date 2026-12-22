@@ -19,12 +19,44 @@ import app.glassfm.core.model.StorageVolume
 import app.glassfm.core.model.TrashInfo
 import app.glassfm.core.model.ViewMode
 import app.glassfm.core.model.ViewPrefs
+import app.glassfm.core.model.formatBytes
 
 // ------------------------------------------------------------------ панели и вкладки
 
 enum class ErrorKind { GENERIC, NEEDS_SHIZUKU, PASSWORD }
 
 data class PaneError(val message: String, val kind: ErrorKind = ErrorKind.GENERIC)
+
+/** В размер выделения входят только файлы. Неполную сумму не показываем как точную. */
+internal class ItemTotals(items: List<FileItem>) {
+    val files: Int
+    val folders: Int
+    val bytes: Long?
+    val sizeLabel: String?
+
+    init {
+        var count = 0
+        var sum = 0L
+        var known = true
+        for (item in items) {
+            if (item.isDirectory) continue
+            count++
+            if (!item.sizeKnown || item.sizeBytes < 0 || item.sizeBytes > Long.MAX_VALUE - sum) {
+                known = false
+            } else {
+                sum += item.sizeBytes
+            }
+        }
+        files = count
+        folders = items.size - count
+        bytes = if (known) sum else null
+        sizeLabel = when {
+            count == 0 -> null
+            known -> formatBytes(sum)
+            else -> "Размер неизвестен"
+        }
+    }
+}
 
 data class PaneUi(
     val id: Long,
@@ -63,6 +95,9 @@ data class PaneUi(
         }
         result
     }
+
+    internal val selectionTotals by lazy(LazyThreadSafetyMode.PUBLICATION) { ItemTotals(selectedItems) }
+    internal val trashTotals by lazy(LazyThreadSafetyMode.PUBLICATION) { ItemTotals(items.orEmpty()) }
 }
 
 data class TabUi(val id: Long, val panes: List<Long>, val activePane: Long)
@@ -133,6 +168,7 @@ data class PropertiesUi(
     val checksumProgress: Float? = null,
     val trash: TrashInfo? = null,
     val space: Pair<Long, Long>? = null,
+    val sizeError: String? = null,
 )
 
 enum class ExtractTarget { HERE, NEW_FOLDER, OTHER_PANE }

@@ -71,7 +71,6 @@ import app.glassfm.core.model.SearchQuery
 import app.glassfm.core.model.SizeFilter
 import app.glassfm.core.model.ViewMode
 import app.glassfm.core.model.folderPath
-import app.glassfm.core.model.formatBytes
 import app.glassfm.core.model.objectsLabel
 
 private val BarShape = RoundedCornerShape(Radius.xl)
@@ -119,21 +118,19 @@ internal fun PaneUi.summary(brief: Boolean = false): String? {
             else -> objectsLabel(visible.size.toLong())
         })
         if (hidden > 0 && !brief) add("скрыто $hidden")
-        if (location == Location.Trash && visible.isNotEmpty()) add(formatBytes(visible.sumOf { it.sizeBytes }))
+        if (location == Location.Trash && visible.isNotEmpty()) trashTotals.sizeLabel?.let { add(it) }
     }.joinToString("  ·  ")
 }
 
 @Composable
 private fun RowScope.SelectionBarContent(pane: PaneUi, onAction: (WsAction) -> Unit) {
-    val selected = pane.selectedItems
+    val totals = pane.selectionTotals
     GlassIconButton(GlassIcons.Close, "Снять выделение", { onAction(WsAction.ClearSelection) })
     Column(Modifier.weight(1f)) {
         Text("Выбрано: ${pane.selected.size}", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val files = selected.filter { !it.isDirectory }
-        val folders = selected.size - files.size
         val info = listOfNotNull(
-            files.takeIf { it.isNotEmpty() }?.let { formatBytes(it.sumOf { f -> f.sizeBytes }) },
-            folders.takeIf { it > 0 }?.let { "папок: $it" },
+            totals.sizeLabel,
+            totals.folders.takeIf { it > 0 }?.let { "папок: $it" },
         ).joinToString(" · ")
         if (info.isNotEmpty()) Text(info, fontSize = 12.sp, color = GlassColors.TextMid, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

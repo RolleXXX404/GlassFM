@@ -171,6 +171,8 @@ private fun UndoPreview(pane: PaneUi) {
 
 fun scenarios(): List<Pair<String, Scenario>> {
     val home = pane(10)
+    val unknown = file("Доклад.txt", 0).copy(sizeKnown = false)
+    val mixed = pane(18, items = listOf(unknown, file("Пустой.txt", 0), file("Словарь.pdf", 16_384)))
     val selected = setOf("$HOME/Отпуск 2026 — море, закат.jpg", "$HOME/IMG_20261003_141522.jpg", "$HOME/Видео с дачи.mp4")
     val download = pane(
         11, Location.Folder("$HOME/Download"),
@@ -227,6 +229,22 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "narrow-clip" to Scenario(w = 320, h = 560) { WorkspaceScreen(ui(download).copy(clipboard = Clipboard(selected.toList(), cut = true)), {}, snack()) },
         "path" to Scenario { WorkspaceScreen(ui(download).copy(pathEdit = "$HOME/Download"), {}, snack()) },
         "filter" to Scenario { WorkspaceScreen(ui(home.copy(filter = "pdf", items = home.items?.filter { it.extension == "pdf" })), {}, snack()) },
+        "size-unknown" to Scenario(w = 360, h = 660) { WorkspaceScreen(ui(mixed), {}, snack()) },
+        "size-selection" to Scenario(w = 320, h = 620, fontScale = 1.15f) {
+            WorkspaceScreen(ui(mixed.copy(selected = mixed.items!!.map { it.path }.toSet(), selectionMode = true)), {}, snack())
+        },
+        "size-grid" to Scenario(w = 360, h = 620) { WorkspaceScreen(ui(mixed, mode = ViewMode.GRID), {}, snack()) },
+        "size-properties" to Scenario(w = 360, h = 640) {
+            val info = PropertiesUi(listOf(unknown), unknown.name, "Текстовый документ", HOME, computing = false)
+            WorkspaceScreen(ui(mixed).copy(dialog = WsDialog.Properties(info)), {}, snack())
+        },
+        "size-failure" to Scenario(w = 320, h = 540, fontScale = 1.15f) {
+            val info = PropertiesUi(
+                listOf(dir("Документы", 2)), "Документы", "Папка", HOME, computing = false,
+                sizeError = "Не удалось открыть вложенную папку. Проверьте доступ и повторите.",
+            )
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.Properties(info)), {}, snack())
+        },
         "filter-empty" to Scenario(w = 320, h = 620, fontScale = 1.2f) {
             WorkspaceScreen(ui(filteredPane()), {}, snack())
         },

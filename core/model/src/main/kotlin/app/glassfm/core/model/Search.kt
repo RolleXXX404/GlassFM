@@ -55,9 +55,16 @@ object NameMatcher {
         var mark = 0
         while (n < name.length) {
             when {
-                p < pattern.length && (pattern[p] == '?' || pattern[p] == name[n]) -> { n++; p++ }
                 p < pattern.length && pattern[p] == '*' -> { star = p++; mark = n }
-                star >= 0 -> { p = star + 1; n = ++mark }
+                p < pattern.length && (pattern[p] == '?' || pattern.codePointAt(p) == name.codePointAt(n)) -> {
+                    n += Character.charCount(name.codePointAt(n))
+                    p += Character.charCount(pattern.codePointAt(p))
+                }
+                star >= 0 -> {
+                    p = star + 1
+                    mark += Character.charCount(name.codePointAt(mark))
+                    n = mark
+                }
                 else -> return false
             }
         }

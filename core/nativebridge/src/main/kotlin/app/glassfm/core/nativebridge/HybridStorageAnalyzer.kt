@@ -9,6 +9,7 @@ import app.glassfm.core.model.Paths
 import app.glassfm.core.model.SearchQuery
 import app.glassfm.core.model.SizedEntry
 import app.glassfm.core.model.StorageAnalysis
+import app.glassfm.core.model.extensionOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -17,6 +18,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
@@ -34,39 +36,52 @@ class NativeLister : DirectoryLister {
 
 /** Rust, если .so загружена; иначе тот же алгоритм на Kotlin (приложение работает и без нативки). */
 class HybridStorageAnalyzer : StorageAnalyzer {
-    private val tokens = AtomicLong(1)
+    // У всех экземпляров один реестр токенов в Rust.
+    private companion object {
+        val tokens = AtomicLong(1)
+    }
 
     /**
      * Нативный обход в отдельном потоке: при отмене корутины ядро получает сигнал и выходит
-     * через несколько сотен записей, а не дочитывает всё дерево.
+     * при следующей проверке файла или блока данных.
      */
-    private suspend fun <T> native(block: (token: Long) -> T): T = coroutineScope {
+    private suspend fun <T> native(
+        decode: (String) -> T,
+        block: (token: Long) -> String?,
+    ): T = coroutineScope {
         val token = tokens.getAndIncrement()
-        val work = async(Dispatchers.IO) { block(token) }
+        val work = async(Dispatchers.IO) {
+            val payload = block(token)
+            currentCoroutineContext().ensureActive()
+            decode(payload ?: throw IOException("Ядро не вернуло результат обхода"))
+        }
         try {
             work.await()
         } catch (e: CancellationException) {
             NativeBridge.nativeCancel(token)
+            // await может отмениться как до старта async, так и при разборе ответа.
+            // Убираем сигнал только после завершения задачи, чтобы не потерять раннюю отмену.
+            work.invokeOnCompletion { NativeBridge.nativeForget(token) }
             throw e
         }
     }
 
     override suspend fun analyze(root: String, topFiles: Int): StorageAnalysis =
         if (NativeBridge.isLoaded) {
-            native { token -> NativePayload.scan(root, NativeBridge.nativeScan(root, topFiles, token).orEmpty()) }
+            native({ NativePayload.scan(root, it) }) { token -> NativeBridge.nativeScan(root, topFiles, token) }
         } else {
             withContext(Dispatchers.IO) { kotlinScan(root, topFiles) }
         }
 
     override suspend fun search(root: String, query: SearchQuery, limit: Int): List<FileItem> {
-        if (!query.isRunnable) return emptyList()
+        if (!query.isRunnable || limit <= 0) return emptyList()
         val now = System.currentTimeMillis()
         if (!NativeBridge.isLoaded) return withContext(Dispatchers.IO) { kotlinSearch(root, query, limit, now) }
         var flags = 0
         if (query.contents) flags = flags or NativeBridge.FLAG_CONTENTS
         if (query.includeHidden) flags = flags or NativeBridge.FLAG_HIDDEN
-        return native { token ->
-            val payload = NativeBridge.nativeSearch(
+        return native(NativePayload::search) { token ->
+            NativeBridge.nativeSearch(
                 root = root,
                 text = query.text,
                 flags = flags,
@@ -77,8 +92,19 @@ class HybridStorageAnalyzer : StorageAnalyzer {
                 limit = limit,
                 token = token,
             )
-            NativePayload.search(payload.orEmpty())
         }
+    }
+
+    private fun children(dir: File, root: File): Array<File>? {
+        val entries = dir.listFiles()
+        if (entries == null && dir == root) {
+            throw IOException(when {
+                !dir.exists() -> "Папка не найдена"
+                !dir.isDirectory -> "Это не папка"
+                else -> "Нет доступа к папке"
+            })
+        }
+        return entries
     }
 
     // internal: debugcli сверяет с ними нативное ядро (исходники моста он компилирует у себя).
@@ -90,11 +116,12 @@ class HybridStorageAnalyzer : StorageAnalyzer {
         val childMeta = HashMap<String, Pair<Boolean, Long>>()
         val top = PriorityQueue<SizedEntry>(compareBy { it.bytes })
         val stack = ArrayDeque<Pair<File, String?>>()
-        stack.add(File(root) to null)
+        val start = File(root)
+        stack.add(start to null)
         while (stack.isNotEmpty()) {
             currentCoroutineContext().ensureActive()
             val (dir, owner) = stack.removeLast()
-            val list = dir.listFiles() ?: continue
+            val list = children(dir, start) ?: continue
             dirs++
             for (f in list) {
                 val attrs = runCatching { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }.getOrNull() ?: continue
@@ -108,7 +135,7 @@ class HybridStorageAnalyzer : StorageAnalyzer {
                 } else if (attrs.isRegularFile) {
                     val len = attrs.size()
                     files++
-                    bytes[FileCategory.fromExtension(f.extension).ordinal] += len
+                    bytes[FileCategory.fromExtension(extensionOf(f.name)).ordinal] += len
                     children.getValue(slot).let { it[0] += len; it[1]++ }
                     if (topN > 0) {
                         top += SizedEntry(f.path, f.name, false, len, 1, attrs.lastModifiedTime().toMillis())
@@ -137,10 +164,11 @@ class HybridStorageAnalyzer : StorageAnalyzer {
         val fileFilters = q.category != null || q.size.min != null || q.size.max != null
         val out = ArrayList<FileItem>()
         val stack = ArrayDeque<File>()
-        stack.add(File(root))
+        val start = File(root)
+        stack.add(start)
         while (stack.isNotEmpty() && out.size < limit) {
             currentCoroutineContext().ensureActive()
-            val children = stack.removeLast().listFiles() ?: continue
+            val children = children(stack.removeLast(), start) ?: continue
             for (f in children) {
                 if (!q.includeHidden && f.name.startsWith('.')) continue
                 val attrs = runCatching { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }.getOrNull() ?: continue
@@ -148,10 +176,10 @@ class HybridStorageAnalyzer : StorageAnalyzer {
                 val size = if (attrs.isRegularFile) attrs.size() else 0
                 val mtime = attrs.lastModifiedTime().toMillis()
                 val passes = (after == null || mtime >= after) && (!fileFilters || (!isDir &&
-                    (q.category == null || FileCategory.fromExtension(f.extension) == q.category) &&
+                    (q.category == null || FileCategory.fromExtension(extensionOf(f.name)) == q.category) &&
                     (q.size.min == null || size >= q.size.min!!) && (q.size.max == null || size <= q.size.max!!)))
                 if (passes && NameMatcher.matches(f.name, tokens)) {
-                    out += FileItem(f.path, f.name, isDir, size, mtime)
+                    out += FileItem(f.path, f.name, isDir, size, mtime, isSymlink = attrs.isSymbolicLink)
                     if (out.size >= limit) break
                 }
                 if (isDir && !attrs.isSymbolicLink) stack.add(f)

@@ -22,16 +22,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +48,7 @@ import app.glassfm.core.designsystem.DialogButton
 import app.glassfm.core.designsystem.GlassChip
 import app.glassfm.core.designsystem.GlassColors
 import app.glassfm.core.designsystem.GlassIcons
+import app.glassfm.core.designsystem.GlassSheet
 import app.glassfm.core.designsystem.Spacing
 import app.glassfm.core.designsystem.glass
 import app.glassfm.core.model.FoundServer
@@ -66,46 +62,44 @@ import kotlin.math.sin
  * загораются на нём точками и вспыхивают, когда луч проходит над ними; ниже — карточки с
  * тем, что на сервере отвечает. Нажатие на службу — диалог подключения с готовыми полями.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DiscoverSheet(ui: DiscoverUi, onAction: (WsAction) -> Unit) {
-    ModalBottomSheet(onDismissRequest = { onAction(WsAction.DismissDialog) }, containerColor = GlassColors.Panel) {
-        Column(
-            Modifier.padding(horizontal = Spacing.l).padding(bottom = Spacing.xl).navigationBarsPadding().verticalScroll(rememberScrollState()),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Radar(ui.found, scanning = ui.scanning, Modifier.size(112.dp))
-                Spacer(Modifier.width(Spacing.l))
-                Column(Modifier.weight(1f)) {
-                    Text("Поиск в сети", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                    ui.network?.let { Text(it, fontSize = 13.sp, color = GlassColors.TextMid) }
-                    Spacer(Modifier.height(Spacing.xs))
-                    AnimatedContent(status(ui), transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "status") { text ->
-                        Text(text, fontSize = 13.sp, color = if (ui.error != null) GlassColors.Danger else GlassColors.Aqua)
-                    }
+    GlassSheet(
+        title = "Поиск в сети",
+        onDismiss = { onAction(WsAction.DismissDialog) },
+        leading = { Icon(GlassIcons.Wifi, null, tint = GlassColors.Aqua) },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Radar(ui.found, scanning = ui.scanning, Modifier.size(112.dp))
+            Spacer(Modifier.width(Spacing.l))
+            Column(Modifier.weight(1f)) {
+                ui.network?.let { Text(it, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+                Spacer(Modifier.height(Spacing.xs))
+                AnimatedContent(status(ui), transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "status") { text ->
+                    Text(text, fontSize = 13.sp, color = if (ui.error != null) GlassColors.Danger else GlassColors.Aqua)
                 }
             }
-            Spacer(Modifier.height(Spacing.m))
+        }
+        Spacer(Modifier.height(Spacing.m))
+        when {
+            ui.needsPermission -> Notice(
+                "Чтобы видеть компьютеры и NAS в вашей сети, Glass FM нужно разрешение «Устройства поблизости» — " +
+                    "Android 17 спрашивает его у всех приложений, которые ходят в локальную сеть.",
+            )
+            ui.error != null && ui.found.isEmpty() -> Notice(ui.error)
+            ui.found.isEmpty() && !ui.scanning -> Notice(
+                "Никто не ответил. На компьютере включите общий доступ к папкам (SMB), SSH или FTP; " +
+                    "у NAS — службу файлов. Не пускать могут брандмауэр и VPN на телефоне (он часто уводит в туннель и локальную сеть).",
+            )
+            ui.found.isEmpty() -> Notice("Спрашиваю mDNS и проверяю адреса сети: SMB, SFTP, FTP, WebDAV…")
+        }
+        ui.found.forEachIndexed { i, server -> ServerCard(server, i, onAction) }
+        Spacer(Modifier.height(Spacing.s))
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            DialogButton("Ввести вручную", { onAction(WsAction.AddServer) })
             when {
-                ui.needsPermission -> Notice(
-                    "Чтобы видеть компьютеры и NAS в вашей сети, Glass FM нужно разрешение «Устройства поблизости» — " +
-                        "Android 17 спрашивает его у всех приложений, которые ходят в локальную сеть.",
-                )
-                ui.error != null && ui.found.isEmpty() -> Notice(ui.error)
-                ui.found.isEmpty() && !ui.scanning -> Notice(
-                    "Никто не ответил. На компьютере включите общий доступ к папкам (SMB), SSH или FTP; " +
-                        "у NAS — службу файлов. Не пускать могут брандмауэр и VPN на телефоне (он часто уводит в туннель и локальную сеть).",
-                )
-                ui.found.isEmpty() -> Notice("Спрашиваю mDNS и проверяю адреса сети: SMB, SFTP, FTP, WebDAV…")
-            }
-            ui.found.forEachIndexed { i, server -> ServerCard(server, i, onAction) }
-            Spacer(Modifier.height(Spacing.s))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                DialogButton("Ввести вручную", { onAction(WsAction.AddServer) })
-                when {
-                    ui.needsPermission -> DialogButton("Разрешить", { onAction(WsAction.DiscoverServers) }, accent = true)
-                    !ui.scanning -> DialogButton("Искать снова", { onAction(WsAction.DiscoverServers) }, accent = true)
-                }
+                ui.needsPermission -> DialogButton("Разрешить", { onAction(WsAction.DiscoverServers) }, accent = true)
+                !ui.scanning -> DialogButton("Искать снова", { onAction(WsAction.DiscoverServers) }, accent = true)
             }
         }
     }

@@ -5,12 +5,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
+import app.glassfm.core.designsystem.LocalGlassTilt
 import app.glassfm.core.designsystem.LocalRemoteNav
 import app.glassfm.core.designsystem.glass
 import app.glassfm.core.fs.OpKind
@@ -26,9 +31,7 @@ import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Location
 import app.glassfm.core.model.SearchQuery
-import app.glassfm.core.model.SizeFilter
 import app.glassfm.core.model.SizedEntry
-import app.glassfm.core.model.SortSpec
 import app.glassfm.core.model.StorageAnalysis
 import app.glassfm.core.model.StorageVolume
 import app.glassfm.core.model.TrashInfo
@@ -39,6 +42,8 @@ import app.glassfm.core.model.arrange
 import app.glassfm.feature.analytics.AnalyticsScreen
 import app.glassfm.feature.analytics.AnalyticsState
 import app.glassfm.feature.browser.Clipboard
+import app.glassfm.feature.browser.ErrorKind
+import app.glassfm.feature.browser.PaneError
 import app.glassfm.feature.browser.PaneUi
 import app.glassfm.feature.browser.Place
 import app.glassfm.feature.browser.PlaceKind
@@ -52,8 +57,7 @@ import app.glassfm.feature.browser.TabUi
 import app.glassfm.feature.browser.WorkspaceScreen
 import app.glassfm.feature.browser.WorkspaceUi
 import app.glassfm.feature.browser.WsDialog
-import app.glassfm.feature.browser.ErrorKind
-import app.glassfm.feature.browser.PaneError
+import app.glassfm.feature.editor.EditorMatches
 import app.glassfm.feature.editor.EditorScreen
 import app.glassfm.feature.editor.EditorState
 import app.glassfm.feature.editor.TextFormat
@@ -140,6 +144,15 @@ fun ui(
 
 fun op(id: Long, kind: OpKind, title: String, p: OpProgress, summary: OpSummary? = null) = OpSnapshot(id, kind, title, p, summary, now - id * 1000)
 
+@androidx.compose.runtime.Composable
+private fun UndoPreview(pane: PaneUi) {
+    val host = snack()
+    LaunchedEffect(host) {
+        host.showSnackbar("«Майский закат.jpg» в корзине", "Отменить", duration = SnackbarDuration.Indefinite)
+    }
+    WorkspaceScreen(ui(pane), {}, host)
+}
+
 fun scenarios(): List<Pair<String, Scenario>> {
     val home = pane(10)
     val selected = setOf("$HOME/Отпуск 2026 — море, закат.jpg", "$HOME/IMG_20261003_141522.jpg", "$HOME/Видео с дачи.mp4")
@@ -185,7 +198,35 @@ fun scenarios(): List<Pair<String, Scenario>> {
 
     return listOf(
         "list" to Scenario { WorkspaceScreen(ui(home), {}, snack()) },
+        "undo" to Scenario { UndoPreview(home) },
+        "undo-narrow" to Scenario(w = 320, h = 560, fontScale = 1.4f) { UndoPreview(home) },
+        "narrow" to Scenario(w = 320, h = 640) { WorkspaceScreen(ui(home), {}, snack()) },
+        "large-font" to Scenario(w = 360, h = 740, fontScale = 1.45f) { WorkspaceScreen(ui(home), {}, snack()) },
+        "narrow-selected" to Scenario(w = 320, h = 620, fontScale = 1.25f) {
+            WorkspaceScreen(ui(pane(10, selected = selected).copy(selectionMode = true)), {}, snack())
+        },
+        "narrow-grid" to Scenario(w = 320, h = 640, fontScale = 1.35f) {
+            WorkspaceScreen(ui(home, mode = ViewMode.GRID), {}, snack())
+        },
+        "narrow-clip" to Scenario(w = 320, h = 560) { WorkspaceScreen(ui(download).copy(clipboard = Clipboard(selected.toList(), cut = true)), {}, snack()) },
+        "path" to Scenario { WorkspaceScreen(ui(download).copy(pathEdit = "$HOME/Download"), {}, snack()) },
+        "filter" to Scenario { WorkspaceScreen(ui(home.copy(filter = "pdf", items = home.items?.filter { it.extension == "pdf" })), {}, snack()) },
         "compact" to Scenario { WorkspaceScreen(ui(home, mode = ViewMode.COMPACT), {}, snack()) },
+        "tilt-left" to Scenario {
+            CompositionLocalProvider(LocalGlassTilt provides remember { mutableStateOf(Offset(-0.66f, 0.31f)) }) {
+                WorkspaceScreen(ui(home, mode = ViewMode.GRID), {}, snack())
+            }
+        },
+        "tilt-right" to Scenario {
+            CompositionLocalProvider(LocalGlassTilt provides remember { mutableStateOf(Offset(0.73f, -0.15f)) }) {
+                WorkspaceScreen(ui(home, mode = ViewMode.GRID), {}, snack())
+            }
+        },
+        "tilt-list" to Scenario {
+            CompositionLocalProvider(LocalGlassTilt provides remember { mutableStateOf(Offset(0.45f, 0.48f)) }) {
+                WorkspaceScreen(ui(home), {}, snack())
+            }
+        },
         "grid" to Scenario { WorkspaceScreen(ui(home, mode = ViewMode.GRID), {}, snack()) },
         "grid-selection" to Scenario { WorkspaceScreen(ui(pane(10, selected = selected).copy(selectionMode = true), mode = ViewMode.GRID), {}, snack()) },
         "loading" to Scenario { WorkspaceScreen(ui(pane(10).copy(items = null, loading = true), mode = ViewMode.GRID), {}, snack()) },
@@ -215,11 +256,18 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "tablet" to Scenario(w = 1280, h = 800, density = 1.5f) {
             WorkspaceScreen(ui(home, download, tabs = listOf(TabUi(1, listOf(10, 11), 10)), mode = ViewMode.GRID), {}, snack())
         },
+        "search-narrow" to Scenario(w = 320, h = 600, fontScale = 1.25f) {
+            WorkspaceScreen(ui(searchPane).copy(search = SearchUi(12, searchQuery, SearchScope.VOLUME, HOME, showFilters = true)), {}, snack())
+        },
+        "search-wide" to Scenario(w = 920, h = 450, density = 1.5f) {
+            WorkspaceScreen(ui(searchPane).copy(search = SearchUi(12, searchQuery, SearchScope.HERE, HOME, showFilters = true)), {}, snack())
+        },
         "search" to Scenario {
             WorkspaceScreen(ui(searchPane).copy(search = SearchUi(12, searchQuery, SearchScope.HERE, HOME, showFilters = true)), {}, snack())
         },
         "trash" to Scenario { WorkspaceScreen(ui(trashPane.copy(selected = setOf(trashPane.items!!.first().path))), {}, snack()) },
         "archive" to Scenario { WorkspaceScreen(ui(archivePane), {}, snack()) },
+        "empty-archive" to Scenario { WorkspaceScreen(ui(archivePane.copy(items = emptyList(), total = 0)), {}, snack()) },
         "clipboard" to Scenario {
             WorkspaceScreen(ui(download).copy(clipboard = Clipboard(selected.toList(), cut = false), operations = listOf(copying)), {}, snack())
         },
@@ -250,6 +298,13 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "dlg-batch" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.BatchRename(homeItems.filter { it.category == FileCategory.IMAGES })), {}, snack()) },
         "dlg-compress" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.Compress(selected.toList(), "Отпуск")), {}, snack()) },
         "dlg-extract" to Scenario { WorkspaceScreen(ui(home, download, tabs = listOf(TabUi(1, listOf(10, 11), 10))).copy(dialog = WsDialog.Extract("$HOME/фото архив.zip", null, "", "$HOME/Download")), {}, snack()) },
+        "dlg-new-narrow" to Scenario(w = 320, h = 560, fontScale = 1.4f) {
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.NewItem(folder = true, suggested = "Новая папка")), {}, snack())
+        },
+        "dlg-rename" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.Rename(homeItems[7])), {}, snack()) },
+        "dlg-open" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.OpenAs(homeItems[7])), {}, snack()) },
+        "dlg-server-small" to Scenario(w = 640, h = 272) { WorkspaceScreen(ui(home).copy(dialog = WsDialog.ServerEdit(null)), {}, snack()) },
+        "sheet-view-small" to Scenario(w = 320, h = 480, fontScale = 1.3f) { WorkspaceScreen(ui(home).copy(dialog = WsDialog.ViewOptions), {}, snack()) },
         "dlg-new" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.NewItem(folder = true, suggested = "Новая папка")), {}, snack()) },
         "sheet-ops" to Scenario { WorkspaceScreen(ui(home).copy(operations = listOf(copying, paused, queued, failed), dialog = WsDialog.Operations), {}, snack()) },
         "discover" to Scenario {
@@ -280,6 +335,8 @@ fun scenarios(): List<Pair<String, Scenario>> {
         },
         "sheet-menu" to Scenario { WorkspaceScreen(ui(pane(10, selected = setOf(homeItems[7].path))).copy(dialog = WsDialog.ItemMenu(listOf(homeItems[7]))), {}, snack()) },
         "sheet-view" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.ViewOptions), {}, snack()) },
+        "analytics-loading" to Scenario { AnalyticsScreen(AnalyticsState(HOME, volumes), {}) },
+        "analytics-error" to Scenario { AnalyticsScreen(AnalyticsState(HOME, volumes, loading = false, error = "Нет доступа к папке"), {}) },
         "analytics" to Scenario {
             AnalyticsScreen(
                 AnalyticsState(
@@ -302,15 +359,50 @@ fun scenarios(): List<Pair<String, Scenario>> {
             )
         },
         "editor" to Scenario {
-            EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), modified = true, findOpen = true, find = "хлеб", matches = 1), remember { editorText() }, {}, snack())
+            EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), modified = true, findOpen = true, find = "хлеб", matches = remember { EditorMatches.find(editorText().text.toString(), "хлеб") }), remember { editorText() }, {}, snack())
+        },
+        "editor-narrow" to Scenario(w = 320, h = 590, fontScale = 1.3f) {
+            val value = remember { editorText() }
+            EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"),
+                wrap = false, findOpen = true, find = "о", matches = remember { EditorMatches.find(value.text.toString(), "о") }), value, {}, snack())
+        },
+        "editor-large" to Scenario(w = 760, h = 380) {
+            EditorScreen(EditorState("$HOME/заметки об отпуске.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), wrap = false),
+                remember { editorText() }, {}, snack())
+        },
+        "editor-read" to Scenario {
+            EditorScreen(EditorState("$HOME/events.log", loading = false, format = TextFormat("UTF-8", false, "\n"), readOnly = true,
+                wrap = false, lines = List(450) { "Обработка изображения $it" }), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
+        },
+        "editor-ask" to Scenario(w = 320, h = 640, fontScale = 1.25f) {
+            EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, askSave = true, modified = true), remember { editorText() }, {}, snack())
+        },
+        "editor-blank" to Scenario {
+            EditorScreen(EditorState("$HOME/Новый файл.txt", loading = false, format = TextFormat("UTF-8", false, "\n")), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
+        },
+        "editor-error" to Scenario {
+            EditorScreen(EditorState("$HOME/Сценарий.txt", loading = false, error = "Не удалось прочитать файл"), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
         },
         "editor-conflict" to Scenario {
             EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), modified = true, changedOnDisk = true), remember { editorText() }, {}, snack())
         },
-        "settings" to Scenario {
-            SettingsScreen(AppSettings(), SettingsInfo("0.5.0", "Rust", "Запущен, нужно разрешение", true), {}, {}, {})
+        "access" to Scenario { app.glassfm.core.designsystem.StorageAccessScreen("app.glassfm", false, {}, {}) },
+        "access-tv" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) { app.glassfm.core.designsystem.StorageAccessScreen("app.glassfm", true, {}, {}) }
         },
-        "icons" to Scenario(h = 760) { IconSheet() },
+        "settings-narrow" to Scenario(w = 320, h = 760, fontScale = 1.3f) {
+            SettingsScreen(AppSettings(), SettingsInfo("0.5.0", "Rust", "Не запущен", true, gyroAvailable = true), {}, {}, {})
+        },
+        "settings-tablet" to Scenario(w = 1024, h = 920, density = 1.5f) {
+            SettingsScreen(AppSettings(liveBackground = false, gyroHighlights = false), SettingsInfo("0.5.0", "Rust", "Запущен, нужно разрешение", true, gyroAvailable = true), {}, {}, {})
+        },
+        "settings-no-gyro" to Scenario {
+            SettingsScreen(AppSettings(), SettingsInfo("0.5.0", "Rust", "Не запущен", true, gyroAvailable = false), {}, {}, {})
+        },
+        "settings" to Scenario {
+            SettingsScreen(AppSettings(), SettingsInfo("0.5.0", "Rust", "Запущен, нужно разрешение", true, gyroAvailable = true), {}, {}, {})
+        },
+        "icons" to Scenario(w = 444, h = 940) { IconSheet() },
         "launcher" to Scenario(h = 520) { LauncherSheet() },
         // Смена темы волной: через 200 мс тёмная → светлая; смотреть кадр посередине (theme-wave@560).
         "theme-wave" to Scenario {
@@ -323,7 +415,7 @@ fun scenarios(): List<Pair<String, Scenario>> {
                 app.glassfm.core.designsystem.GlassBackground { WorkspaceScreen(ui(home, mode = ViewMode.GRID), {}, snack()) }
             }
         },
-        "places-net" to Scenario(h = 1500) { Box(Modifier.fillMaxSize().padding(8.dp)) { PlacesPanel(ui(home), {}, {}, Modifier.width(300.dp).glass(RoundedCornerShape(26.dp), fill = 0.1f)) } },
+        "places-net" to Scenario(h = 1940) { Box(Modifier.fillMaxSize().padding(8.dp)) { PlacesPanel(ui(home), {}, {}, Modifier.width(300.dp).glass(RoundedCornerShape(26.dp), fill = 0.1f)) } },
         "dlg-server" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.ServerEdit(null)), {}, snack()) },
         "dlg-server-ftp" to Scenario {
             WorkspaceScreen(ui(home).copy(dialog = WsDialog.ServerEdit(app.glassfm.core.model.RemoteServer("f", app.glassfm.core.model.Protocol.FTP, "192.168.1.10", user = "me"))), {}, snack())

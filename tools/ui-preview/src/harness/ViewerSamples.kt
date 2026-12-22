@@ -3,6 +3,7 @@ package harness
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -42,7 +43,7 @@ private fun picture(w: Int, h: Int, draw: DrawScope.() -> Unit): ImageBitmap {
 }
 
 /** «Снимок»: закатное небо, солнце, горы и их отражение в воде. */
-private fun sunset(w: Int, h: Int, hue: Float = 0f) = picture(w, h) {
+internal fun sunset(w: Int, h: Int, hue: Float = 0f) = picture(w, h) {
     val sky = listOf(Color.hsv((230f + hue) % 360, 0.55f, 0.35f), Color.hsv((300f + hue) % 360, 0.45f, 0.75f), Color.hsv((28f + hue) % 360, 0.75f, 0.98f))
     drawRect(Brush.verticalGradient(sky, 0f, h * 0.62f), size = Size(w.toFloat(), h * 0.62f))
     drawCircle(Brush.radialGradient(listOf(Color(0xFFFFF3C4), Color(0x00FFC86B)), Offset(w * 0.62f, h * 0.5f), w * 0.22f), w * 0.22f, Offset(w * 0.62f, h * 0.5f))
@@ -105,6 +106,13 @@ fun viewerScenarios(): List<Pair<String, Scenario>> = listOf(
             ImageView(img, zoom) {}
         }, snack())
     },
+    "viewer-trash" to Scenario {
+        val ui = ViewerUi(photoItems, 1, ready(photoItems), canTrash = true, pendingTrash = photoItems[1].path)
+        ViewerScreen(ui, {}, page = { _, _, zoom, _ ->
+            val img = remember { ImageContent(BitmapPainter(sunset(1600, 1200)), 4000, 3000) }
+            ImageView(img, zoom) {}
+        }, snack())
+    },
     "viewer-zoom" to Scenario {
         val ui = ViewerUi(photoItems, 1, ready(photoItems), chrome = false)
         ViewerScreen(ui, {}, page = { _, _, zoom, _ ->
@@ -113,30 +121,13 @@ fun viewerScenarios(): List<Pair<String, Scenario>> = listOf(
             ImageView(img, zoom) {}
         }, snack())
     },
-    "viewer-video" to Scenario {
-        val items = photoItems
-        val ui = ViewerUi(items, 2, ready(items), canTrash = true)
-        val player = PlayerUi(ready = true, playing = false, positionMs = 47_000, durationMs = 3 * 60_000 + 12_000, videoWidth = 1920, videoHeight = 1080)
-        ViewerScreen(ui, {}, page = { _, _, _, _ ->
-            VideoView(player, chrome = true, surface = { m ->
-                val frame = remember { sunset(960, 540, hue = 140f) }
-                Box(m) { Image(frame, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
-            }, onToggle = {}, onSeek = {}, onTap = {}, controlsPadding = androidx.compose.foundation.layout.PaddingValues(bottom = chromePadding().calculateBottomPadding()))
-        }, snack())
-    },
-    "viewer-audio" to Scenario {
-        val tracks = listOf(
-            ViewerItem("$HOME/Music/01 — Утро.flac", "01 — Утро.flac", ViewKind.AUDIO),
-            ViewerItem("$HOME/Music/02 — Северный ветер.mp3", "02 — Северный ветер.mp3", ViewKind.AUDIO),
-            ViewerItem("$HOME/Music/03 — Дом.mp3", "03 — Дом.mp3", ViewKind.AUDIO),
-        )
-        val ui = ViewerUi(tracks, 1, ready(tracks), canTrash = true)
-        val player = PlayerUi(ready = true, playing = true, positionMs = 83_000, durationMs = 241_000, title = "Северный ветер", artist = "Лагуна", album = "Туман над водой")
-        ViewerScreen(ui, {}, page = { item, _, _, _ ->
-            val art = remember { sunset(600, 600, hue = 200f) }
-            AudioView(player, item.name, art, hasPrev = true, hasNext = true, onToggle = {}, onSeek = {}, onPrev = {}, onNext = {}, contentPadding = chromePadding())
-        }, snack())
-    },
+    "viewer-video" to Scenario { VideoSample() },
+    "viewer-video-wide" to Scenario(w = 780, h = 368) { VideoSample() },
+    "viewer-audio" to Scenario { AudioSample() },
+    "viewer-album" to Scenario(w = 360, h = 712) { AudioSample(hasCover = false) },
+    "viewer-audio-wide" to Scenario(w = 800, h = 386) { AudioSample() },
+    "viewer-audio-small" to Scenario(w = 320, h = 568, fontScale = 1.3f) { AudioSample() },
+    "viewer-audio-short" to Scenario(w = 620, h = 274) { AudioSample(hasCover = false) },
     "viewer-pdf" to Scenario {
         val items = listOf(ViewerItem("$HOME/Download/Счёт №5.pdf", "Счёт №5.pdf", ViewKind.PDF))
         val ui = ViewerUi(items, 0, ready(items), canTrash = true)
@@ -169,3 +160,31 @@ fun viewerScenarios(): List<Pair<String, Scenario>> = listOf(
         }, snack())
     },
 )
+
+@Composable
+private fun VideoSample() {
+    val items = photoItems
+    val ui = ViewerUi(items, 2, ready(items), canTrash = true)
+    val player = PlayerUi(ready = true, playing = false, positionMs = 47_000, durationMs = 3 * 60_000 + 12_000, videoWidth = 1920, videoHeight = 1080)
+    ViewerScreen(ui, {}, page = { _, _, _, _ ->
+        VideoView(player, chrome = true, surface = { m ->
+            val frame = remember { sunset(960, 540, hue = 140f) }
+            Box(m) { Image(frame, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+        }, onToggle = {}, onSeek = {}, onTap = {}, controlsPadding = androidx.compose.foundation.layout.PaddingValues(bottom = chromePadding().calculateBottomPadding()))
+    }, snack())
+}
+
+@Composable
+private fun AudioSample(hasCover: Boolean = true) {
+    val tracks = listOf(
+        ViewerItem("$HOME/Music/01 — Утро.flac", "01 — Утро.flac", ViewKind.AUDIO),
+        ViewerItem("$HOME/Music/02 — Северный ветер.mp3", "02 — Северный ветер.mp3", ViewKind.AUDIO),
+        ViewerItem("$HOME/Music/03 — Дом.mp3", "03 — Дом.mp3", ViewKind.AUDIO),
+    )
+    val ui = ViewerUi(tracks, 1, ready(tracks), canTrash = true)
+    val player = PlayerUi(ready = true, playing = hasCover, positionMs = 83_000, durationMs = 241_000, title = "Северный ветер", artist = "Лагуна", album = "Туман над водой")
+    ViewerScreen(ui, {}, page = { item, _, _, _ ->
+        val art = if (hasCover) remember { sunset(600, 600, hue = 200f) } else null
+        AudioView(player, item.name, art, hasPrev = true, hasNext = true, onToggle = {}, onSeek = {}, onPrev = {}, onNext = {}, contentPadding = chromePadding())
+    }, snack())
+}

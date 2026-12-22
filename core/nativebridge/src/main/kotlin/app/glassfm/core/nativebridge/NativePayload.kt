@@ -38,7 +38,8 @@ object NativePayload {
         FileItem(
             path = path,
             name = Paths.name(path),
-            isDirectory = f[0] == "d",
+            isDirectory = 'd' in f[0],
+            isSymlink = 'l' in f[0],
             sizeBytes = f[1].toLongOrNull() ?: 0,
             modifiedMs = f[2].toLongOrNull() ?: 0,
         )

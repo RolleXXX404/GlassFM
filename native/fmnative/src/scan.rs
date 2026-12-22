@@ -3,10 +3,10 @@
 
 use crate::cancel::Checker;
 use crate::category::{category_of, CATS};
-use crate::meta::{mtime_ms, Payload};
+use crate::meta::{entries, mtime_ms, Payload};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub struct Child {
@@ -17,6 +17,7 @@ pub struct Child {
     pub mtime_ms: i64,
 }
 
+#[derive(Default)]
 pub struct Scan {
     pub files: u64,
     pub dirs: u64,
@@ -26,80 +27,96 @@ pub struct Scan {
     pub top: Vec<(u64, i64, String)>,
 }
 
-pub fn scan(root: &Path, top_n: usize, checker: &mut Checker) -> Scan {
-    let mut s = Scan { files: 0, dirs: 0, bytes: [0; CATS], children: Vec::new(), top: Vec::new() };
+pub fn scan(root: &Path, top_n: usize, checker: &Checker) -> io::Result<Scan> {
+    let mut s = Scan::default();
     let mut heap: BinaryHeap<Reverse<(u64, i64, String)>> = BinaryHeap::new();
     // В стеке — папка и номер прямого потомка корня, к которому она относится.
     let mut stack: Vec<(PathBuf, Option<usize>)> = vec![(root.to_path_buf(), None)];
     'outer: while let Some((dir, owner)) = stack.pop() {
-        let rd = match fs::read_dir(&dir) {
-            Ok(r) => r,
-            Err(_) => continue,
+        if checker.stop() {
+            break;
+        }
+        let Some(rd) = entries(&dir, root)? else {
+            continue;
         };
         s.dirs += 1;
-        for entry in rd.flatten() {
+        for entry in rd {
+            let entry = entry?;
             if checker.stop() {
                 break 'outer;
             }
-            let ft = match entry.file_type() {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            if ft.is_symlink() {
+            // DirEntry::metadata делает lstat. Тип уже есть в результате.
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_symlink() {
                 continue;
             }
-            let meta = match entry.metadata() {
-                Ok(m) => m,
-                Err(_) => continue,
-            };
+            let name = entry.file_name();
             let slot = owner.unwrap_or_else(|| {
                 s.children.push(Child {
-                    name: entry.file_name().to_string_lossy().into_owned(),
-                    is_dir: ft.is_dir(),
+                    name: name.to_string_lossy().into_owned(),
+                    is_dir: meta.is_dir(),
                     bytes: 0,
                     files: 0,
                     mtime_ms: mtime_ms(&meta),
                 });
                 s.children.len() - 1
             });
-            if ft.is_dir() {
+            if meta.is_dir() {
                 stack.push((entry.path(), Some(slot)));
-            } else if ft.is_file() {
+            } else if meta.is_file() {
                 let len = meta.len();
-                let name = entry.file_name();
                 s.files += 1;
                 s.bytes[category_of(&name.to_string_lossy())] += len;
                 s.children[slot].bytes += len;
                 s.children[slot].files += 1;
-                if top_n > 0 {
-                    let item = (len, mtime_ms(&meta), entry.path().to_string_lossy().into_owned());
-                    if heap.len() < top_n {
-                        heap.push(Reverse(item));
-                    } else if heap.peek().is_some_and(|Reverse(min)| len > min.0) {
-                        heap.pop();
-                        heap.push(Reverse(item));
-                    }
+
+                // Для подавляющего большинства файлов хватает сравнения размера.
+                // Полный путь нужен только при попадании в список крупнейших.
+                if top_n == 0
+                    || (heap.len() == top_n && heap.peek().is_some_and(|Reverse(min)| len <= min.0))
+                {
+                    continue;
                 }
+                if heap.len() == top_n {
+                    heap.pop();
+                }
+                let path = entry
+                    .path()
+                    .into_os_string()
+                    .into_string()
+                    .unwrap_or_else(|s| s.to_string_lossy().into_owned());
+                heap.push(Reverse((len, mtime_ms(&meta), path)));
             }
         }
     }
-    s.children.sort_by_key(|a| std::cmp::Reverse(a.bytes));
-    let mut top: Vec<(u64, i64, String)> = heap.into_iter().map(|Reverse(x)| x).collect();
-    top.sort_by_key(|a| std::cmp::Reverse(a.0));
-    s.top = top;
-    s
+    if checker.stop() {
+        // Не сортируем и не передаём в JNI неполный отчёт.
+        return Ok(Scan::default());
+    }
+    s.children.sort_by_key(|a| Reverse(a.bytes));
+    s.top = heap
+        .into_sorted_vec()
+        .into_iter()
+        .map(|Reverse(x)| x)
+        .collect();
+    Ok(s)
 }
 
 pub fn encode(s: Scan) -> String {
     let mut p = Payload::default();
-    let mut head = vec!["S".to_string(), s.files.to_string(), s.dirs.to_string()];
-    head.extend(s.bytes.iter().map(|b| b.to_string()));
-    p.record(&head.iter().map(String::as_str).collect::<Vec<_>>());
+    p.record(format_args!("S/{}/{}", s.files, s.dirs));
+    for bytes in s.bytes {
+        p.append(format_args!("/{bytes}"));
+    }
     for c in s.children {
-        p.record(&["C", if c.is_dir { "d" } else { "-" }, &c.bytes.to_string(), &c.files.to_string(), &c.mtime_ms.to_string(), &c.name]);
+        let flags = if c.is_dir { "d" } else { "-" };
+        p.record(format_args!(
+            "C/{flags}/{}/{}/{}/{}",
+            c.bytes, c.files, c.mtime_ms, c.name
+        ));
     }
     for (bytes, mtime, path) in s.top {
-        p.record(&["T", &bytes.to_string(), &mtime.to_string(), &path]);
+        p.record(format_args!("T/{bytes}/{mtime}/{path}"));
     }
     p.finish()
 }

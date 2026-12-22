@@ -20,6 +20,10 @@ class SearchTest {
         assertTrue(NameMatcher.glob("img_0001.jpg", "img_????.jpg"))
         assertTrue(NameMatcher.glob("abc", "*"))
         assertFalse(NameMatcher.glob("abc", "a?"))
+        assertTrue(NameMatcher.glob("*фото.jpg", "*.jpg"))
+        assertTrue(NameMatcher.glob("фото🌅.jpg", "фото?.jpg"))
+        assertFalse(NameMatcher.glob("фото🌅.jpg", "фото??.jpg"))
+        assertTrue(NameMatcher.glob("🌟*отчёт", "**?*отчёт"))
     }
 
     @Test

@@ -25,6 +25,13 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.glassfm.core.designsystem.FocusRingIndication
 import app.glassfm.core.designsystem.LocalKeyRepeat
@@ -94,6 +101,7 @@ fun Modifier.itemGestures(
     doubleTapWindowMs: Long = 300L,
     /** Палец на элементе (true) и отпущен (false) — для отклика нажатием. */
     onPress: ((Boolean) -> Unit)? = null,
+    fileActions: Boolean = false,
 ): Modifier {
     val haptics = LocalHapticFeedback.current
     val tap by rememberUpdatedState(onTap)
@@ -110,6 +118,19 @@ fun Modifier.itemGestures(
     val focusSource = remember { MutableInteractionSource() }
 
     return this
+        .semantics(mergeDescendants = true) {
+            role = Role.Button
+            onClick(label = if (fileActions && doubleTapEnabled) "Открыть" else null) {
+                if (doubleTapEnabled) double() else tap()
+                true
+            }
+            if (fileActions) {
+                onLongClick("Выбрать") { long(); true }
+                customActions = listOf(CustomAccessibilityAction("Действия") { secondary(); true })
+            } else if (onLongPress !== onTap) {
+                onLongClick("Действия") { long(); true }
+            }
+        }
         .onFocusChanged { if (!it.isFocused) ok.reset() }
         .onKeyEvent { e ->
             when (e.key) {
@@ -157,8 +178,8 @@ fun Modifier.itemGestures(
                     long()
                 },
                 onTap = {
-                    val now = System.currentTimeMillis()
-                    if (doubleTapEnabled && now - lastTapAt[0] <= doubleTapWindowMs) {
+                    val now = System.nanoTime() / 1_000_000L
+                    if (doubleTapEnabled && lastTapAt[0] != 0L && now - lastTapAt[0] in 0L..doubleTapWindowMs) {
                         lastTapAt[0] = 0L
                         double()
                     } else {

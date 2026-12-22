@@ -53,7 +53,7 @@ data class PaneUi(
      */
     val appear: Long = 0,
 ) {
-    val selectedItems: List<FileItem> get() = items.orEmpty().filter { it.path in selected }
+    val selectedItems: List<FileItem> get() = if (selected.isEmpty()) emptyList() else items.orEmpty().filter { it.path in selected }
 }
 
 data class TabUi(val id: Long, val panes: List<Long>, val activePane: Long)

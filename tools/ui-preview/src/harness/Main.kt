@@ -21,15 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.glassfm.core.designsystem.GlassBackground
@@ -45,6 +38,8 @@ import java.io.File
 /** Стенд: экраны Glass FM в PNG. Аргументы — имена сценариев (пусто — все). */
 fun main(args: Array<String>) {
     val out = File(System.getProperty("out", "out-png")).apply { mkdirs() }
+    if (args.singleOrNull() == "--check") return checkInteractions()
+    if (args.singleOrNull() == "--motion") return recordMotion(File(out.parentFile, "motion"))
     val all = scenarios().toMap()
     // Имя сценария, «имя-light» — в светлой теме, «имя@мс» — кадр на этой миллисекунде (середина анимации).
     val requests = if (args.isEmpty()) all.keys.toList() else args.toList()
@@ -53,10 +48,7 @@ fun main(args: Array<String>) {
         val base = request.substringBefore('@')
         val light = base.endsWith("-light")
         val name = base.removeSuffix("-light")
-        val sc = all[name] ?: run {
-            println("нет сценария: $name")
-            continue
-        }
+        val sc = requireNotNull(all[name]) { "Нет сценария «$name»" }
         val t = System.currentTimeMillis()
         render(File(out, request.replace('@', '_') + ".png"), sc, light, at)
         println("$request: ${System.currentTimeMillis() - t} мс")
@@ -65,19 +57,11 @@ fun main(args: Array<String>) {
 
 class Scenario(val w: Int = 412, val h: Int = 892, val density: Float = 2f, val fontScale: Float = 1f, val content: @Composable () -> Unit)
 
-/** Подставные миниатюры: градиент с «солнцем» — видно, где на экране стоят снимки. */
+/** Те же тестовые кадры, что в сценариях просмотрщика. */
 val fakeThumbs = Thumbnails { item, px ->
     if (item.category != app.glassfm.core.model.FileCategory.IMAGES && item.category != app.glassfm.core.model.FileCategory.VIDEO) return@Thumbnails null
-    val bmp = ImageBitmap(px, px)
-    val hue = (item.name.hashCode().toUInt() % 360u).toFloat()
-    val a = Color.hsv(hue, 0.55f, 0.85f)
-    val b = Color.hsv((hue + 60) % 360, 0.6f, 0.45f)
-    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bmp), Size(px.toFloat(), px.toFloat())) {
-        drawRect(Brush.linearGradient(listOf(a, b), Offset.Zero, Offset(px.toFloat(), px.toFloat())))
-        drawCircle(Color.White.copy(alpha = 0.7f), px * 0.12f, Offset(px * 0.7f, px * 0.3f))
-        drawRect(Color.Black.copy(alpha = 0.25f), Offset(0f, px * 0.7f), Size(px.toFloat(), px * 0.3f))
-    }
-    bmp
+    val hue = if (item.category == app.glassfm.core.model.FileCategory.VIDEO) 140f else (item.name.hashCode().toUInt() % 48u).toFloat()
+    sunset(px, px, hue)
 }
 
 fun render(file: File, sc: Scenario, light: Boolean = false, atMs: Long? = null) {
@@ -93,14 +77,18 @@ fun render(file: File, sc: Scenario, light: Boolean = false, atMs: Long? = null)
         // Кадры через 16 мс до нужного момента — как на экране, чтобы анимации шли своим ходом.
         var t = 16L
         while (t < atMs) {
-            scene.render(t * 1_000_000L)
+            scene.render(t * 1_000_000L).close()
             t += 16
         }
+        img.close()
         img = scene.render(atMs * 1_000_000L)
     } else {
-        for (i in 1..6) img = scene.render(i * 400_000_000L)
+        for (i in 1..6) {
+            img.close()
+            img = scene.render(i * 400_000_000L)
+        }
     }
-    file.writeBytes(img.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+    img.use { image -> image.encodeToData(EncodedImageFormat.PNG)!!.use { file.writeBytes(it.bytes) } }
     scene.close()
 }
 
@@ -169,4 +157,3 @@ fun LauncherSheet() {
         }
     }
 }
-

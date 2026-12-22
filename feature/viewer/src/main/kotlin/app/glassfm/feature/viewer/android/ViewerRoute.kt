@@ -39,11 +39,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.glassfm.core.designsystem.GlassColors
 import app.glassfm.core.designsystem.GlassIcons
 import app.glassfm.core.model.ViewKind
 import app.glassfm.feature.viewer.AudioView
+import app.glassfm.feature.viewer.ImageView
 import app.glassfm.feature.viewer.Message
 import app.glassfm.feature.viewer.PageState
 import app.glassfm.feature.viewer.PdfView
@@ -54,7 +56,6 @@ import app.glassfm.feature.viewer.ViewerAction
 import app.glassfm.feature.viewer.ViewerEvent
 import app.glassfm.feature.viewer.ViewerScreen
 import app.glassfm.feature.viewer.ViewerViewModel
-import app.glassfm.feature.viewer.ImageView
 import app.glassfm.feature.viewer.ZoomState
 import app.glassfm.feature.viewer.chromePadding
 import kotlinx.coroutines.CancellationException
@@ -98,11 +99,12 @@ fun ViewerRoute(vm: ViewerViewModel, onEvent: (ViewerEvent) -> Unit) {
     }
 
     // Играет только открытая страница; ушли с неё — плеер отпущен.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val active = ui.current
     val activeFile = active?.let { (ui.pages[it.path] as? PageState.Ready)?.file }
     LaunchedEffect(active?.path, activeFile) {
         if (active != null && activeFile != null && (active.kind == ViewKind.VIDEO || active.kind == ViewKind.AUDIO)) {
-            player.open(activeFile, video = active.kind == ViewKind.VIDEO, autoplay = true)
+            player.open(activeFile, video = active.kind == ViewKind.VIDEO, autoplay = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         } else {
             player.release()
         }
@@ -128,7 +130,7 @@ fun ViewerRoute(vm: ViewerViewModel, onEvent: (ViewerEvent) -> Unit) {
         page = { item, file, zoom, isActive ->
             when (item.kind) {
                 ViewKind.IMAGE -> ImagePage(file, screenLong, zoom, toggleChrome)
-                ViewKind.PDF -> PdfPage(file, toggleChrome)
+                ViewKind.PDF -> PdfPage(file, toggleChrome, ui.chrome)
                 ViewKind.VIDEO -> if (isActive) {
                     VideoView(
                         playing, ui.chrome,
@@ -136,7 +138,7 @@ fun ViewerRoute(vm: ViewerViewModel, onEvent: (ViewerEvent) -> Unit) {
                         onToggle = player::toggle,
                         onSeek = player::seek,
                         onTap = toggleChrome,
-                        controlsPadding = PaddingValues(bottom = chromePadding().calculateBottomPadding()),
+                        controlsPadding = if (ui.chrome) PaddingValues(bottom = chromePadding().calculateBottomPadding()) else PaddingValues(),
                     )
                 } else {
                     VideoPoster(file)
@@ -196,7 +198,7 @@ private fun ImagePage(file: String, screenLong: Int, zoom: ZoomState, onTap: () 
 }
 
 @Composable
-private fun PdfPage(file: String, onTap: () -> Unit) {
+private fun PdfPage(file: String, onTap: () -> Unit, chrome: Boolean) {
     var doc by remember(file) { mutableStateOf<Result<PdfDocument>?>(null) }
     LaunchedEffect(file) {
         doc = try {
@@ -211,7 +213,7 @@ private fun PdfPage(file: String, onTap: () -> Unit) {
     when (val d = doc) {
         null -> Centered { Spinner() }
         else -> d.fold(
-            { PdfView(it.content, onTap, chromePadding()) },
+            { PdfView(it.content, onTap, if (chrome) chromePadding() else PaddingValues()) },
             { e -> Centered { Message(e.message ?: "Не удалось открыть PDF") } },
         )
     }

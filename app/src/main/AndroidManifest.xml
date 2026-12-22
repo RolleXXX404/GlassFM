@@ -18,6 +18,7 @@
 
     <!-- Ставится и на ТВ: сенсорный экран не обязателен, есть вход для ТВ-лаунчера (управление с пульта). -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
     <!-- Видимость приложения Shizuku: чтобы предложить его запустить. -->

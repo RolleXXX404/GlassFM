@@ -1,41 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  Стеклянная папка Glass FM: янтарная задняя стенка с ушком, белые листы внутри и передняя
-  стенка из матового стекла с бликом и светлой кромкой; в углу — искра. Безопасная зона — круг 66 dp.
--->
+<!-- Папка с монограммой G в безопасной зоне адаптивного значка. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- тень под папкой -->
-    <path android:pathData="M30,75.5a24,3.2 0,1 0,48 0a24,3.2 0,1 0,-48 0z">
+    <path android:fillColor="#33020C26" android:pathData="M28 43 Q28 35 36 35 H46 L53 41 H72 Q81 41 81 49 L79 70 Q79 77 70 77 H36 Q29 77 29 70 Z" />
+    <path android:strokeColor="#99BAEAFF" android:strokeWidth="0.9" android:strokeLineCap="round"
+        android:pathData="M30 42 Q30 34 38 34 H46 C51 34 51 40 56 40 H71 Q78 40 78 47 V66 Q78 74 70 74 H38 Q30 74 30 66 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="radial" android:centerX="54" android:centerY="75.5" android:gradientRadius="24"
-                android:startColor="#66000000" android:endColor="#00000000" />
+            <gradient android:type="linear" android:startX="31" android:startY="33" android:endX="55" android:endY="62"
+                android:startColor="#5EDCF8" android:endColor="#1C54D6" />
         </aapt:attr>
     </path>
-    <!-- задняя стенка с ушком -->
-    <path android:pathData="M30,39.5a4.5,4.5 0,0 1,4.5 -4.5h9.6c2.6,0 3.4,5 6.2,5H73.5a4.5,4.5 0,0 1,4.5 4.5V69.5a4.5,4.5 0,0 1,-4.5 4.5H34.5a4.5,4.5 0,0 1,-4.5 -4.5Z">
+    <path android:fillColor="#B3C1EBFF" android:pathData="M35 48 Q34 43 38 42 L69 38 Q72 37.6 72.5 41 L74 54 H35 Z" />
+    <path android:fillColor="#F2FAFFFF" android:pathData="M33 48 Q33 43.4 37.6 43.4 H70.5 Q75 43.4 75 48 V58 H33 Z" />
+    <path android:strokeColor="#C5DCFAFF" android:strokeWidth="0.9" android:strokeLineCap="round"
+        android:pathData="M28.4 54 Q27.7 47.6 34.5 47.6 H48 C54 47.6 55 45 61 45 H73.8 Q80.3 45 79.6 51.3 L77.7 67.4 Q77 74 70.4 74 H37.6 Q31 74 30.3 67.4 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="0" android:startY="35" android:endX="0" android:endY="74"
-                android:startColor="#FFFFC453" android:endColor="#FFDD820A" />
+            <gradient android:type="linear" android:startX="50" android:startY="45" android:endX="58" android:endY="74"
+                android:startColor="#E95CF1F2" android:endColor="#FC1460F1" />
         </aapt:attr>
     </path>
-    <!-- листы -->
-    <path android:fillColor="#E6FFFFFF" android:pathData="M37,43.5a2,2 0,0 1,2 -2h26a2,2 0,0 1,2 2v18h-30z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M42,46a2,2 0,0 1,2 -2h26a2,2 0,0 1,2 2v18h-30z" />
-    <!-- передняя стенка: матовое стекло -->
-    <path android:pathData="M29,53a3.5,3.5 0,0 1,3.5 -3.5h43a3.5,3.5 0,0 1,3.5 3.5V69.5a4.5,4.5 0,0 1,-4.5 4.5H33.5a4.5,4.5 0,0 1,-4.5 -4.5Z"
-        android:strokeColor="#E6FFFFFF" android:strokeWidth="1.6">
+    <path android:pathData="M29 54 Q28.5 48.1 34.5 48.1 H48 C54 48.1 55 45.5 61 45.5 H73.8 Q78.5 45.5 79 49 C72 59 48 53 30.7 65 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="0" android:startY="49.5" android:endX="0" android:endY="74"
-                android:startColor="#B3FFE7B8" android:endColor="#66FFB454" />
+            <gradient android:type="linear" android:startX="38" android:startY="43" android:endX="45" android:endY="64"
+                android:startColor="#83FFFFFF" android:endColor="#0EFFFFFF" />
         </aapt:attr>
     </path>
-    <!-- блик по стеклу -->
-    <path android:strokeColor="#CCFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
-        android:pathData="M35,55.5h16" />
-    <!-- искра -->
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M75.5,27q0.6,3.9 4.5,4.5q-3.9,0.6 -4.5,4.5q-0.6,-3.9 -4.5,-4.5q3.9,-0.6 4.5,-4.5z" />
+    <path android:pathData="M32 70 C46 66 70 68 78.1 58 L77.2 67 Q76.6 73.5 70.4 73.5 H37.6 Q33 73.5 32 70 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="46" android:startY="63" android:endX="79" android:endY="70"
+                android:startColor="#075D83FF" android:endColor="#83745AFF" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFF" android:pathData="M61.1 54.1 L58.4 56.6 A5.6 5.6 0 1 0 59.3 62.1 H53.9 V58.7 H63.1 C64.4 70.8 49.7 73.3 45.9 63.8 C42 54.5 53.8 46.1 61.1 54.1 Z" />
 </vector>

@@ -5,10 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,6 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.glassfm.core.designsystem.CheckRow
@@ -136,10 +136,12 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
         if (k != Kind.YANDEX && label == DavPreset.YANDEX.label) label = ""
     }
 
+    val invalidPort = port.isNotBlank() && (port.toIntOrNull() ?: 0) !in 1..65535
     val error = when {
+        invalidPort -> "Порт должен быть от 1 до 65535"
         host.isBlank() -> "Укажите адрес сервера"
         "://" in host && ServerAddress.parse(host) == null -> "Ссылка неполная — нужен адрес сервера после «://»"
-        "://" !in host && (host.contains('/') || host.contains(' ')) -> "Адрес — только имя или IP, без «/»; папку укажите ниже"
+        "://" !in host && (host.contains('/') || host.contains(' ')) -> "Укажите имя или IP без «/». Для папки есть отдельное поле."
         preset == DavPreset.NEXTCLOUD && path.trim('/') == NEXTCLOUD_FILES.trim('/') -> "Укажите пользователя — папка Nextcloud называется по нему"
         else -> null
     }
@@ -171,13 +173,11 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
         wide = true,
         confirm = { DialogButton("Подключить", { onAction(WsAction.SaveServer(build(), connect = true)) }, enabled = error == null, accent = true) },
         dismiss = {
-            Row {
-                if (existing != null) DialogButton("Удалить", { onAction(WsAction.DeleteServer(existing.id)) }, danger = true)
-                DialogButton("Отмена", { onAction(WsAction.DismissDialog) })
-            }
+            if (existing != null) DialogButton("Удалить", { onAction(WsAction.DeleteServer(existing.id)) }, danger = true)
+            DialogButton("Отмена", { onAction(WsAction.DismissDialog) })
         },
     ) {
-        Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 Kind.entries.forEach { k -> GlassChip(k.label, k == kind, { choose(k) }) }
             }
@@ -198,10 +198,17 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
                     // Вставили ссылку (длина выросла скачком) — сразу по полям; набранную — при уходе из поля.
                     { v -> if (!(v.length - host.length > 1 && applyAddress(v))) host = v },
                     Modifier.weight(1f).onFocusChanged { if (!it.isFocused && "://" in host) applyAddress(host) },
-                    placeholder = if (dav) "cloud.example.com" else "nas.local или 192.168.1.10",
+                    label = "Адрес сервера",
+                    placeholder = if (dav) "cloud.example.com" else "nas.local",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                 )
-                GlassTextField(port, { port = it.filter(Char::isDigit).take(5) }, Modifier.width(96.dp), placeholder = protocol.defaultPort.toString())
+                GlassTextField(
+                    port, { port = it.filter(Char::isDigit).take(5) }, Modifier.width(96.dp),
+                    label = "Порт", placeholder = protocol.defaultPort.toString(), isError = invalidPort,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                )
             }
+            if (error != null && (host.isNotEmpty() || invalidPort)) Text(error, color = GlassColors.Danger, fontSize = 13.sp)
             GlassTextField(
                 user,
                 { v ->
@@ -210,18 +217,21 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
                     user = v
                 },
                 Modifier.fillMaxWidth(),
+                label = if (preset == DavPreset.YANDEX) "Логин Яндекса" else "Пользователь",
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false),
                 placeholder = when (protocol) {
                     Protocol.SFTP -> "Пользователь"
                     Protocol.WEBDAV, Protocol.WEBDAVS -> if (preset == DavPreset.YANDEX) "Логин Яндекса" else "Пользователь (пусто — без входа)"
                     else -> "Пользователь (пусто — гость)"
                 },
             )
-            GlassPasswordField(password, { password = it }, Modifier.fillMaxWidth(), placeholder = if (preset == DavPreset.YANDEX) "Пароль приложения" else "Пароль")
+            GlassPasswordField(password, { password = it }, Modifier.fillMaxWidth(), label = if (preset == DavPreset.YANDEX) "Пароль приложения" else "Пароль")
             if (protocol == Protocol.SMB) {
-                GlassTextField(domain, { domain = it }, Modifier.fillMaxWidth(), placeholder = "Домен Windows (обычно не нужен)")
+                GlassTextField(domain, { domain = it }, Modifier.fillMaxWidth(), label = "Домен Windows", placeholder = "Необязательно")
             }
             GlassTextField(
                 path, { path = it }, Modifier.fillMaxWidth(),
+                label = if (protocol == Protocol.SMB) "Общая папка" else "Папка",
                 placeholder = when {
                     protocol == Protocol.SMB -> "Общая папка (пусто — все): Public/Фото"
                     dav -> "Папка (необязательно): Документы"
@@ -231,7 +241,7 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
             if (protocol == Protocol.SMB) {
                 SharesPicker(shares, enabled = host.isNotBlank() && "://" !in host, chosen = path.trim('/').substringBefore('/'), onLoad = { onAction(WsAction.LoadShares(build())) }) { path = it }
             }
-            GlassTextField(label, { label = it }, Modifier.fillMaxWidth(), placeholder = "Название (необязательно)")
+            GlassTextField(label, { label = it }, Modifier.fillMaxWidth(), label = "Название", placeholder = "Необязательно")
             when (kind) {
                 Kind.FTP -> CheckRow("Шифрование TLS (FTPS)", protocol == Protocol.FTPS, { protocol = if (it) Protocol.FTPS else Protocol.FTP })
                 Kind.WEBDAV -> CheckRow("Шифрование HTTPS", protocol == Protocol.WEBDAVS, { https ->
@@ -244,7 +254,6 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
             if (protocol == Protocol.WEBDAVS && kind != Kind.YANDEX) {
                 CheckRow("Доверять самоподписанному сертификату", selfSigned, { selfSigned = it })
             }
-            if (error != null && host.isNotEmpty()) Text(error, color = GlassColors.Danger, fontSize = 12.sp)
             Hints(protocol, preset, selfSigned)
         }
     }

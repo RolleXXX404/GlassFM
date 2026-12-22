@@ -3,17 +3,19 @@
 
 mod cancel;
 mod category;
+mod content;
 mod list;
 mod meta;
 mod rar;
+mod rar_handles;
 mod scan;
 mod search;
 
 use cancel::Checker;
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring};
-use std::cell::RefCell;
 use jni::JNIEnv;
+use std::cell::RefCell;
 use std::path::Path;
 
 fn arg(env: &mut JNIEnv, s: &JString) -> String {
@@ -21,7 +23,9 @@ fn arg(env: &mut JNIEnv, s: &JString) -> String {
 }
 
 fn answer(env: &mut JNIEnv, s: String) -> jstring {
-    env.new_string(s).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+    env.new_string(s)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[no_mangle]
@@ -32,8 +36,8 @@ pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeLis
     count_children: jboolean,
 ) -> jstring {
     let path = arg(&mut env, &path);
-    let out = list::encode(list::list(Path::new(&path), count_children != 0));
-    answer(&mut env, out)
+    let out = list::list(Path::new(&path), count_children != 0);
+    answer(&mut env, meta::response(out))
 }
 
 #[no_mangle]
@@ -53,10 +57,17 @@ pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeSea
 ) -> jstring {
     let root = arg(&mut env, &root);
     let text = arg(&mut env, &text);
-    let q = search::Query::new(&text, flags, category, min_size, max_size, modified_after_ms);
-    let mut checker = Checker::new(token);
-    let hits = search::search(Path::new(&root), &q, limit.max(1) as usize, &mut checker);
-    answer(&mut env, search::encode(hits))
+    let q = search::Query::new(
+        &text,
+        flags,
+        category,
+        min_size,
+        max_size,
+        modified_after_ms,
+    );
+    let checker = Checker::new(token);
+    let hits = search::search(Path::new(&root), &q, limit.max(0) as usize, &checker);
+    answer(&mut env, meta::response(hits))
 }
 
 #[no_mangle]
@@ -68,9 +79,9 @@ pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeSca
     token: jlong,
 ) -> jstring {
     let root = arg(&mut env, &root);
-    let mut checker = Checker::new(token);
-    let s = scan::scan(Path::new(&root), top_n.max(0) as usize, &mut checker);
-    answer(&mut env, scan::encode(s))
+    let checker = Checker::new(token);
+    let s = scan::scan(Path::new(&root), top_n.max(0) as usize, &checker);
+    answer(&mut env, meta::response(s.map(scan::encode)))
 }
 
 #[no_mangle]
@@ -82,20 +93,20 @@ pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeCan
     cancel::cancel(token);
 }
 
+#[no_mangle]
+pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeForget<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    token: jlong,
+) {
+    cancel::forget(token);
+}
+
 // ---------------------------------------------------------------- RAR
 
 thread_local! {
     /// Ошибка последнего nativeRarOpen в этом потоке (открытие возвращает только дескриптор).
     static RAR_LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
-}
-
-fn rar_reader<'a>(handle: jlong) -> Option<&'a mut rar::Reader> {
-    if handle == 0 {
-        None
-    } else {
-        // SAFETY: дескриптор выдан nativeRarOpen и ещё не закрыт (за этим следит Kotlin).
-        Some(unsafe { &mut *(handle as *mut rar::Reader) })
-    }
 }
 
 fn opt_string(env: &mut JNIEnv, s: &JString) -> Option<String> {
@@ -117,7 +128,10 @@ pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeRar
     let path = arg(&mut env, &path);
     let password = opt_string(&mut env, &password);
     match rar::Reader::open(&path, password.as_deref()) {
-        Ok(r) => Box::into_raw(Box::new(r)) as jlong,
+        Ok(r) => {
+            RAR_LAST_ERROR.with_borrow_mut(String::clear);
+            rar_handles::register(r)
+        }
         Err(e) => {
             RAR_LAST_ERROR.with(|cell| *cell.borrow_mut() = e.code());
             0
@@ -126,7 +140,9 @@ pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeRar
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeRarLastError<'local>(
+pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeRarLastError<
+    'local,
+>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
 ) -> jstring {
@@ -142,16 +158,26 @@ pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeRar
     _class: JClass<'local>,
     handle: jlong,
 ) -> jstring {
-    let Some(r) = rar_reader(handle) else { return answer(&mut env, "!ERROR:архив закрыт".into()) };
-    match r.next() {
+    match rar_handles::with_reader(handle, rar::Reader::next) {
         Ok(None) => std::ptr::null_mut(),
         Ok(Some(e)) => {
             let mut flags = String::new();
-            if e.is_dir { flags.push('d') }
-            if e.encrypted { flags.push('e') }
-            if e.redirect { flags.push('l') }
-            if flags.is_empty() { flags.push('-') }
-            answer(&mut env, format!("{flags}/{}/{}/{}", e.size, e.mtime_ms, e.name))
+            if e.is_dir {
+                flags.push('d')
+            }
+            if e.encrypted {
+                flags.push('e')
+            }
+            if e.redirect {
+                flags.push('l')
+            }
+            if flags.is_empty() {
+                flags.push('-')
+            }
+            answer(
+                &mut env,
+                format!("{flags}/{}/{}/{}", e.size, e.mtime_ms, e.name),
+            )
         }
         Err(e) => answer(&mut env, format!("!{}", e.code())),
     }
@@ -164,8 +190,7 @@ pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeRar
     _class: JClass<'local>,
     handle: jlong,
 ) -> jstring {
-    let Some(r) = rar_reader(handle) else { return answer(&mut env, "!ERROR:архив закрыт".into()) };
-    match r.skip() {
+    match rar_handles::with_reader(handle, rar::Reader::skip) {
         Ok(()) => std::ptr::null_mut(),
         Err(e) => answer(&mut env, format!("!{}", e.code())),
     }
@@ -180,38 +205,44 @@ pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeRar
     handle: jlong,
     sink: JObject<'local>,
 ) -> jstring {
-    let Some(r) = rar_reader(handle) else { return answer(&mut env, "!ERROR:архив закрыт".into()) };
     const PIECE: usize = 1 << 20;
-    let buffer = match env.new_byte_array(PIECE as jint) {
-        Ok(b) => b,
-        Err(_) => return answer(&mut env, "!ERROR:не хватает памяти".into()),
-    };
-    let result = {
-        let env_ref = &mut env;
-        let mut push = |data: &[u8]| -> bool {
-            for piece in data.chunks(PIECE) {
-                // SAFETY: u8 и i8 одного размера; JNI копирует байты как есть.
-                let signed = unsafe { std::slice::from_raw_parts(piece.as_ptr() as *const i8, piece.len()) };
-                if env_ref.set_byte_array_region(&buffer, 0, signed).is_err() {
-                    let _ = env_ref.exception_clear();
-                    return false;
-                }
-                let ok = env_ref
-                    .call_method(&sink, "write", "([BI)Z", &[JValue::Object(&buffer), JValue::Int(piece.len() as jint)])
-                    .and_then(|v| v.z());
-                match ok {
-                    Ok(true) => {}
-                    _ => {
-                        let _ = env_ref.exception_clear();
-                        return false;
-                    }
-                }
+    // UnRAR отдаёт уже готовые блоки. Пустая запись не требует Java-массива,
+    // а для мелких файлов достаточно фактической длины блока.
+    let mut buffer = None;
+    let mut capacity = 0;
+    let mut push = |data: &[u8]| {
+        let needed = data.len().min(PIECE);
+        if needed > capacity {
+            let Ok(array) = env.new_byte_array(needed as jint) else {
+                return false;
+            };
+            buffer = Some(env.auto_local(array));
+            capacity = needed;
+        }
+        let Some(array) = &buffer else { return true };
+        for piece in data.chunks(capacity) {
+            // SAFETY: u8 и i8 одного размера и выравнивания. JNI копирует байты как есть.
+            let signed =
+                unsafe { std::slice::from_raw_parts(piece.as_ptr().cast::<i8>(), piece.len()) };
+            if env.set_byte_array_region(&**array, 0, signed).is_err() {
+                return false;
             }
-            true
-        };
-        r.stream(&mut push)
+            let args = [JValue::Object(array), JValue::Int(piece.len() as jint)];
+            let ok = env
+                .call_method(&sink, "write", "([BI)Z", &args)
+                .and_then(|v| v.z());
+            if !matches!(ok, Ok(true)) {
+                return false;
+            }
+        }
+        true
     };
-    let _ = env.delete_local_ref(buffer);
+    let result = rar_handles::with_reader(handle, |r| r.stream(&mut push));
+    // Если JVM сама выбросила исключение, вернём управление с исходной ошибкой.
+    // Создавать строку через JNI в этом состоянии нельзя.
+    if env.exception_check().unwrap_or(true) {
+        return std::ptr::null_mut();
+    }
     match result {
         Ok(()) => std::ptr::null_mut(),
         Err(e) => answer(&mut env, format!("!{}", e.code())),
@@ -224,10 +255,7 @@ pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeRar
     _class: JClass<'local>,
     handle: jlong,
 ) {
-    if handle != 0 {
-        // SAFETY: дескриптор выдан nativeRarOpen; Kotlin закрывает его ровно один раз.
-        drop(unsafe { Box::from_raw(handle as *mut rar::Reader) });
-    }
+    rar_handles::close(handle);
 }
 
 #[cfg(test)]
@@ -247,7 +275,11 @@ mod tests {
         write(root.join(".hidden/secret beach.txt"), b"x").unwrap();
         write(root.join("notes.txt"), "Купить молоко\nи хлеб".as_bytes()).unwrap();
         // «ПРИВЕТ мир» в Windows-1251
-        write(root.join("old.txt"), [0xCF, 0xD0, 0xC8, 0xC2, 0xC5, 0xD2, 0x20, 0xEC, 0xE8, 0xF0]).unwrap();
+        write(
+            root.join("old.txt"),
+            [0xCF, 0xD0, 0xC8, 0xC2, 0xC5, 0xD2, 0x20, 0xEC, 0xE8, 0xF0],
+        )
+        .unwrap();
         root
     }
 
@@ -255,82 +287,156 @@ mod tests {
         search::Query::new(text, 0, -1, -1, -1, 0)
     }
 
+    fn search_paths(
+        root: &Path,
+        q: &search::Query,
+        limit: usize,
+        checker: &Checker,
+    ) -> Vec<String> {
+        search::search(root, q, limit, checker)
+            .unwrap()
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(|r| r.splitn(4, '/').nth(3).unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn unavailable_root_is_not_an_empty_directory() {
+        let root = tree("missing");
+        let checker = Checker::new(0);
+        for (dir, err) in [
+            (root.join("gone"), "!Папка не найдена"),
+            (root.join("README"), "!Это не папка"),
+        ] {
+            assert_eq!(meta::response(list::list(&dir, false)), err);
+            assert_eq!(
+                meta::response(search::search(&dir, &q("*"), 10, &checker)),
+                err
+            );
+            assert_eq!(
+                meta::response(scan::scan(&dir, 10, &checker).map(scan::encode)),
+                err
+            );
+        }
+        let empty = root.join("empty");
+        fs::create_dir(&empty).unwrap();
+        assert_eq!(search::search(&empty, &q("*"), 10, &checker).unwrap(), "");
+        assert_eq!(scan::scan(&empty, 0, &checker).unwrap().dirs, 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_marked_but_not_walked_or_counted_twice() {
+        use std::os::unix::fs::symlink;
+        let root = tree("links");
+        symlink(&root, root.join("loop")).unwrap();
+        symlink(root.join("missing"), root.join("broken")).unwrap();
+        let records = list::list(&root, false).unwrap();
+        assert!(records
+            .split('\0')
+            .any(|r| r.starts_with("dl/0/") && r.ends_with("/loop")));
+        assert!(records
+            .split('\0')
+            .any(|r| r.starts_with("l/0/") && r.ends_with("/broken")));
+        let checker = Checker::new(0);
+        let hit = search::search(&root, &q("loop"), 10, &checker).unwrap();
+        assert!(hit.starts_with("l/0/") && !hit.contains('\0'));
+        let report = scan::scan(&root, 0, &checker).unwrap();
+        assert_eq!(report.files, 6);
+        assert!(report.top.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn category_follows_kotlin_rules() {
         assert_eq!(category::category_of("A.PNG"), 0);
         assert_eq!(category::category_of("app.apk"), 5);
+        assert_eq!(category::category_of("movie.mKv"), 1);
         assert_eq!(category::category_of("Makefile"), category::OTHER);
-        assert_eq!(category::category_of(".mp3"), category::OTHER, "скрытое имя без расширения");
+        assert_eq!(
+            category::category_of(".mp3"),
+            category::OTHER,
+            "скрытое имя без расширения"
+        );
     }
 
     #[test]
     fn list_reports_types_sizes_and_counts() {
         let root = tree("list");
         let entries = list::list(&root, true).unwrap();
-        let photos = entries.iter().find(|e| e.name == "Photos").unwrap();
-        assert!(photos.is_dir);
-        assert_eq!(photos.child_count, 2);
-        let readme = entries.iter().find(|e| e.name == "README").unwrap();
-        assert_eq!(readme.size, 3);
-        assert!(readme.mtime_ms > 0);
+        let photos = entries
+            .split('\0')
+            .find(|e| e.ends_with("/Photos"))
+            .unwrap();
+        assert!(photos.starts_with("d/0/") && photos.ends_with("/2/Photos"));
+        let readme = entries
+            .split('\0')
+            .find(|e| e.ends_with("/README"))
+            .unwrap();
+        assert!(readme.starts_with("-/3/"));
+        assert!(readme.split('/').nth(2).unwrap().parse::<i64>().unwrap() > 0);
         assert!(list::list(&root.join("nope"), false).is_err());
-        let payload = list::encode(list::list(&root.join("Photos"), false));
-        assert!(payload.split('\0').any(|r| r.starts_with("d/0/") && r.ends_with("/-1/Trip")));
+        let payload = list::list(&root.join("Photos"), false).unwrap();
+        assert!(payload
+            .split('\0')
+            .any(|r| r.starts_with("d/0/") && r.ends_with("/-1/Trip")));
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn search_needs_every_word_and_skips_hidden() {
         let root = tree("search");
-        let mut c = Checker::new(0);
-        let found = search::search(&root, &q("beach .jpg"), 10, &mut c);
+        let c = Checker::new(0);
+        let found = search_paths(&root, &q("beach .jpg"), 10, &c);
         assert_eq!(found.len(), 1);
-        assert!(found[0].path.ends_with("Beach.JPG"));
-        assert!(search::search(&root, &q("secret"), 10, &mut c).is_empty());
+        assert!(found[0].ends_with("Beach.JPG"));
+        assert!(search_paths(&root, &q("secret"), 10, &c).is_empty());
         let hidden = search::Query::new("secret", search::FLAG_HIDDEN, -1, -1, -1, 0);
-        assert_eq!(search::search(&root, &hidden, 10, &mut c).len(), 1);
-        assert_eq!(search::search(&root, &q("o"), 1, &mut c).len(), 1);
+        assert_eq!(search_paths(&root, &hidden, 10, &c).len(), 1);
+        assert_eq!(search_paths(&root, &q("o"), 1, &c).len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn masks_and_filters() {
         let root = tree("filters");
-        let mut c = Checker::new(0);
-        assert_eq!(search::search(&root, &q("*.mp4"), 10, &mut c).len(), 1);
+        let c = Checker::new(0);
+        assert_eq!(search_paths(&root, &q("*.mp4"), 10, &c).len(), 1);
         assert!(search::glob("img_0001.jpg", "img_????.jpg"));
         assert!(!search::glob("scan.pdf.bak", "*.pdf"));
         // Все видео — пустой текст и категория.
         let videos = search::Query::new("", 0, 1, -1, -1, 0);
-        let hits = search::search(&root, &videos, 10, &mut c);
+        let hits = search_paths(&root, &videos, 10, &c);
         assert_eq!(hits.len(), 1);
-        assert!(hits[0].path.ends_with("clip.mp4"));
+        assert!(hits[0].ends_with("clip.mp4"));
         // 15–25 байт: только clip.mp4 (notes.txt — 37 байт), папки отсекаются фильтром размера.
         let mid = search::Query::new("", 0, -1, 15, 25, 0);
-        let hits = search::search(&root, &mid, 10, &mut c);
+        let hits = search_paths(&root, &mid, 10, &c);
         assert_eq!(hits.len(), 1);
-        assert!(hits[0].path.ends_with("clip.mp4"));
+        assert!(hits[0].ends_with("clip.mp4"));
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn content_search_reads_utf8_and_cp1251() {
         let root = tree("content");
-        let mut c = Checker::new(0);
+        let c = Checker::new(0);
         let milk = search::Query::new("МОЛОКО", search::FLAG_CONTENTS, -1, -1, -1, 0);
-        let hits = search::search(&root, &milk, 10, &mut c);
+        let hits = search_paths(&root, &milk, 10, &c);
         assert_eq!(hits.len(), 1);
-        assert!(hits[0].path.ends_with("notes.txt"));
+        assert!(hits[0].ends_with("notes.txt"));
         let old = search::Query::new("привет мир", search::FLAG_CONTENTS, -1, -1, -1, 0);
-        assert!(search::search(&root, &old, 10, &mut c)[0].path.ends_with("old.txt"));
+        assert!(search_paths(&root, &old, 10, &c)[0].ends_with("old.txt"));
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn scan_totals_children_and_largest_files() {
         let root = tree("scan");
-        let mut c = Checker::new(0);
-        let s = scan::scan(&root, 2, &mut c);
+        let c = Checker::new(0);
+        let s = scan::scan(&root, 2, &c).unwrap();
         assert_eq!(s.files, 6);
         assert_eq!(s.bytes[0], 10, "изображения");
         assert_eq!(s.bytes[1], 20, "видео");
@@ -353,12 +459,125 @@ mod tests {
             write(root.join(format!("f{i}.txt")), b"x").unwrap();
         }
         cancel::cancel(77);
-        let mut c = Checker::new(77);
-        let hits = search::search(&root, &q("f"), 10_000, &mut c);
+        let c = Checker::new(77);
+        let hits = search_paths(&root, &q("f"), 10_000, &c);
         assert!(hits.len() < 2000, "обход остановился: {}", hits.len());
         drop(c);
-        let mut fresh = Checker::new(77);
-        assert_eq!(search::search(&root, &q("f"), 10_000, &mut fresh).len(), 2000, "токен забыт после обхода");
+        let fresh = Checker::new(77);
+        assert_eq!(
+            search_paths(&root, &q("f"), 10_000, &fresh).len(),
+            2000,
+            "токен забыт после обхода"
+        );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn zero_limit_does_not_return_first_match() {
+        let root = tree("empty-limit");
+        let hits = search_paths(&root, &q("*"), 0, &Checker::new(0));
+        assert!(hits.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cancelled_before_start_also_stops_small_trees() {
+        let root = tree("cancel-small");
+        cancel::cancel(78);
+        let checker = Checker::new(78);
+        let hits = search_paths(&root, &q("*"), 25, &checker);
+        assert!(hits.is_empty());
+        drop(checker);
+        cancel::cancel(79);
+        let scan = scan::scan(&root, 10, &Checker::new(79)).unwrap();
+        assert_eq!((scan.dirs, scan.files), (0, 0));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cancellation_during_walk_is_seen_before_next_file() {
+        let checker = Checker::new(80);
+        let other = Checker::new(81);
+        assert!(!checker.stop());
+        std::thread::spawn(|| cancel::cancel(80)).join().unwrap();
+        assert!(checker.stop());
+        assert!(!other.stop());
+        cancel::cancel(0);
+        assert!(!Checker::new(0).stop());
+    }
+
+    #[test]
+    fn wildcards_consume_unicode_and_literal_stars_in_names() {
+        assert!(search::glob("*фото.jpg", "*.jpg"));
+        assert!(search::glob("фото🌅.jpg", "фото?.jpg"));
+        assert!(!search::glob("фото🌅.jpg", "фото??.jpg"));
+        assert!(search::glob("🌟*отчёт", "**?*отчёт"));
+        assert!(search::glob("абба", "*?б*а"));
+        assert!(!search::glob("аа", "а*б"));
+    }
+
+    #[test]
+    fn content_windows_1251_includes_letters_and_punctuation() {
+        let root = tree("win-letters");
+        // «Їжак і ґанок — Є!» в Windows-1251.
+        write(
+            root.join("letters.txt"),
+            [
+                0xaf, 0xe6, 0xe0, 0xea, 0x20, 0xb3, 0x20, 0xb4, 0xe0, 0xed, 0xee, 0xea, 0x20, 0x97,
+                0x20, 0xaa, 0x21,
+            ],
+        )
+        .unwrap();
+        let query = search::Query::new("їжак І ҐАНОК — є!", search::FLAG_CONTENTS, -1, -1, -1, 0);
+        let hits = search_paths(&root, &query, 10, &Checker::new(0));
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].ends_with("letters.txt"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn timestamps_before_epoch_keep_the_sign() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let root = tree("negative-time");
+        let file = fs::File::open(root.join("notes.txt")).unwrap();
+        file.set_modified(UNIX_EPOCH - Duration::from_millis(1500))
+            .unwrap();
+        assert_eq!(meta::mtime_ms(&file.metadata().unwrap()), -1500);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn glob_matches_exhaustive_reference_for_short_names() {
+        // Для коротких вариантов можно независимо перебрать все длины звёздочки.
+        fn reference(name: &[char], pattern: &[char]) -> bool {
+            match pattern {
+                [] => name.is_empty(),
+                ['*', rest @ ..] => (0..=name.len()).any(|n| reference(&name[n..], rest)),
+                [p, rest @ ..] => {
+                    !name.is_empty() && (*p == '?' || name[0] == *p) && reference(&name[1..], rest)
+                }
+            }
+        }
+
+        let mut words = vec![(String::new(), Vec::<char>::new())];
+        for _ in 0..4 {
+            let mut next = vec![(String::new(), Vec::new())];
+            for (word, _) in &words {
+                for ch in ['я', '🌅', '*', '?'] {
+                    let s = format!("{word}{ch}");
+                    next.push((s.clone(), s.chars().collect()));
+                }
+            }
+            words = next;
+        }
+        for (name, chars) in &words {
+            for (mask, pattern) in &words {
+                assert_eq!(
+                    search::glob(name, mask),
+                    reference(chars, pattern),
+                    "{name:?} {mask:?}"
+                );
+            }
+        }
     }
 }

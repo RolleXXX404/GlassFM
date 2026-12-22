@@ -1,488 +1,529 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="576" height="900" viewBox="0 0 576 900">
+<svg xmlns="http://www.w3.org/2000/svg" width="576" height="990" viewBox="0 0 576 990">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <g transform="translate(12,6) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M4 7 H20 M4 12 H20 M4 17 H14" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M6 4 H9 V20 H6 Q3 20 3 17 V7 Q3 4 6 4 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M6.5 3.5 H17.5 a4 4 0 0 1 4 4 V16.5 a4 4 0 0 1 -4 4 H6.5 a4 4 0 0 1 -4 -4 V7.5 a4 4 0 0 1 4 -4 Z M9 4 V20 M5.5 8 H6 M5.5 12 H6" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="36" y="70" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Menu</text>
 <g transform="translate(84,6) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M19 12 H5.5 M11 6 L5 12 L11 18" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M20 12 H4 M11 5 L4 12 L11 19" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="108" y="70" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Back</text>
 <g transform="translate(156,6) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M5 12 H18.5 M13 6 L19 12 L13 18" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4 12 H20 M13 5 L20 12 L13 19" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="180" y="70" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Forward</text>
 <g transform="translate(228,6) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M12 19 V5.5 M6 11 L12 5 L18 11" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M12 20 V4 M5 11 L12 4 L19 11" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="252" y="70" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Up</text>
 <g transform="translate(300,6) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M9.5 6 L15.5 12 L9.5 18" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M9.5 6.8 L14.7 12 L9.5 17.2" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="324" y="70" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Chevron</text>
 <g transform="translate(372,6) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M6 9.5 L12 15.5 L18 9.5" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M6 9 L12 15 L18 9" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="396" y="70" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Expand</text>
 <g transform="translate(444,6) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M6 14.5 L12 8.5 L18 14.5" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M6 15 L12 9 L18 15" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="468" y="70" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Collapse</text>
 <g transform="translate(516,6) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M6 6 L18 18 M6 18 L18 6" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="540" y="70" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Close</text>
 <g transform="translate(12,96) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M5 12.6 L9.8 17.4 L19 7.6" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4.4 12.3 L9.6 17.5 L20 6.8" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="36" y="160" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Done</text>
 <g transform="translate(84,96) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M10.3 5.4 a1.7 1.7 0 1 0 3.4 0 a1.7 1.7 0 1 0 -3.4 0 Z" fill="#171c22"/>
-<path d="M10.3 12 a1.7 1.7 0 1 0 3.4 0 a1.7 1.7 0 1 0 -3.4 0 Z" fill="#171c22"/>
-<path d="M10.3 18.6 a1.7 1.7 0 1 0 3.4 0 a1.7 1.7 0 1 0 -3.4 0 Z" fill="#171c22"/>
+<path d="M3.15 12 a1.85 1.85 0 1 0 3.7 0 a1.85 1.85 0 1 0 -3.7 0 Z" fill="#171c22"/>
+<path d="M10.15 12 a1.85 1.85 0 1 0 3.7 0 a1.85 1.85 0 1 0 -3.7 0 Z" fill="#171c22"/>
+<path d="M17.15 12 a1.85 1.85 0 1 0 3.7 0 a1.85 1.85 0 1 0 -3.7 0 Z" fill="#171c22"/>
 </g>
 <text x="108" y="160" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">More</text>
 <g transform="translate(156,96) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M12 5 V19 M5 12 H19" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M12 4 V20 M4 12 H20" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="180" y="160" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Plus</text>
 <g transform="translate(228,96) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M4.2 10.6 a6.4 6.4 0 1 0 12.8 0 a6.4 6.4 0 1 0 -12.8 0 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M4.2 10.6 a6.4 6.4 0 1 0 12.8 0 a6.4 6.4 0 1 0 -12.8 0 Z M15.3 15.3 L20 20" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M3.05 10.4 a7.35 7.35 0 1 0 14.7 0 a7.35 7.35 0 1 0 -14.7 0 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M3.05 10.4 a7.35 7.35 0 1 0 14.7 0 a7.35 7.35 0 1 0 -14.7 0 Z M15.8 15.8 L21 21" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M6.9 10.1 Q7 8.1 9 7.2" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="252" y="160" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Search</text>
 <g transform="translate(300,96) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M4 5.2 H20 L14 12.6 V18.4 L10 20.4 V12.6 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M4 5.2 H20 L14 12.6 V18.4 L10 20.4 V12.6 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M3 5 H21 L14.1 13 V18.1 L9.9 20.5 V13 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M3 5 H21 L14.1 13 V18.1 L9.9 20.5 V13 Z M7 9 H17" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="324" y="160" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Filter</text>
 <g transform="translate(372,96) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M20.2 12 a8.2 8.2 0 1 1 -2.4 -5.8 L20.2 8.6 M20.2 3.8 V8.6 H15.4" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M20.5 8.7 A9 9 0 0 0 4 8 M20.5 3.5 V8.7 H15.3 M3.5 15.3 A9 9 0 0 0 20 16 M3.5 20.5 V15.3 H8.7" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="396" y="160" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Refresh</text>
 <g transform="translate(444,96) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M9 14.5 L4 9.5 L9 4.5 M4 9.5 H14.5 a5.5 5.5 0 0 1 0 11 H11" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M9 4.5 L3.5 10 L9 15.5 M4.5 10 H14 Q20.5 10 20.5 16.5 V19" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="468" y="160" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Undo</text>
 <g transform="translate(516,96) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M15 14.5 L20 9.5 L15 4.5 M20 9.5 H9.5 a5.5 5.5 0 0 0 0 11 H13" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M15 4.5 L20.5 10 L15 15.5 M19.5 10 H10 Q3.5 10 3.5 16.5 V19" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="540" y="160" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Redo</text>
 <g transform="translate(12,186) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M3 10.5 H21 V17.4 A2.1 2.1 0 0 1 18.9 19.5 H5.1 A2.1 2.1 0 0 1 3 17.4 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M3 7.6 A2.1 2.1 0 0 1 5.1 5.5 H9.3 A1.5 1.5 0 0 1 10.36 5.94 L11.9 7.5 H18.9 A2.1 2.1 0 0 1 21 9.6 V17.4 A2.1 2.1 0 0 1 18.9 19.5 H5.1 A2.1 2.1 0 0 1 3 17.4 Z M3 10.5 H21" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2.5 11 H10 Q11.5 11 12.7 10 H21.5 V16.5 Q21.5 20 18 20 H6 Q2.5 20 2.5 16.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M2.5 8 Q2.5 4.2 6.3 4.2 H9 Q10.5 4.2 11.5 5.6 L12.6 7 H18 Q21.5 7 21.5 10.5 V16.5 Q21.5 20 18 20 H6 Q2.5 20 2.5 16.5 Z M3 11 H10 Q11.5 11 12.7 10 H21" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="36" y="250" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Folder</text>
 <g transform="translate(84,186) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M3 10.5 H21 V17.4 A2.1 2.1 0 0 1 18.9 19.5 H5.1 A2.1 2.1 0 0 1 3 17.4 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M3 7.6 A2.1 2.1 0 0 1 5.1 5.5 H9.3 A1.5 1.5 0 0 1 10.36 5.94 L11.9 7.5 H18.9 A2.1 2.1 0 0 1 21 9.6 V17.4 A2.1 2.1 0 0 1 18.9 19.5 H5.1 A2.1 2.1 0 0 1 3 17.4 Z M12 12.2 V17.2 M9.5 14.7 H14.5" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2.5 11 H10 Q11.5 11 12.7 10 H21.5 V16.5 Q21.5 20 18 20 H6 Q2.5 20 2.5 16.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M2.5 8 Q2.5 4.2 6.3 4.2 H9 Q10.5 4.2 11.5 5.6 L12.6 7 H18 Q21.5 7 21.5 10.5 V16.5 Q21.5 20 18 20 H6 Q2.5 20 2.5 16.5 Z M12 10 V16.5 M8.75 13.25 H15.25" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="108" y="250" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">FolderPlus</text>
 <g transform="translate(156,186) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M14.2 3 H7.1 A2.1 2.1 0 0 0 5 5.1 V18.9 A2.1 2.1 0 0 0 7.1 21 H16.9 A2.1 2.1 0 0 0 19 18.9 V7.8 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M14.2 3 H7.1 A2.1 2.1 0 0 0 5 5.1 V18.9 A2.1 2.1 0 0 0 7.1 21 H16.9 A2.1 2.1 0 0 0 19 18.9 V7.8 Z M14 3.2 V6.8 A1.2 1.2 0 0 0 15.2 8 H18.8" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5 6.5 Q5 2.5 9 2.5 H14.3 L20 8.2 V17.5 Q20 21.5 16 21.5 H9 Q5 21.5 5 17.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M14 3 V6 Q14 8.5 16.5 8.5 H19.5 Z" fill="#171c22"/>
+<path d="M5 6.5 Q5 2.5 9 2.5 H14.3 L20 8.2 V17.5 Q20 21.5 16 21.5 H9 Q5 21.5 5 17.5 Z M14 3 V6 Q14 8.5 16.5 8.5 H19.5 " fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="180" y="250" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">File</text>
 <g transform="translate(228,186) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M14.2 3 H7.1 A2.1 2.1 0 0 0 5 5.1 V18.9 A2.1 2.1 0 0 0 7.1 21 H16.9 A2.1 2.1 0 0 0 19 18.9 V7.8 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M14.2 3 H7.1 A2.1 2.1 0 0 0 5 5.1 V18.9 A2.1 2.1 0 0 0 7.1 21 H16.9 A2.1 2.1 0 0 0 19 18.9 V7.8 Z M14 3.2 V6.8 A1.2 1.2 0 0 0 15.2 8 H18.8 M12 11.5 V17.5 M9 14.5 H15" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5 6.5 Q5 2.5 9 2.5 H14.3 L20 8.2 V17.5 Q20 21.5 16 21.5 H9 Q5 21.5 5 17.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M14 3 V6 Q14 8.5 16.5 8.5 H19.5 Z" fill="#171c22"/>
+<path d="M5 6.5 Q5 2.5 9 2.5 H14.3 L20 8.2 V17.5 Q20 21.5 16 21.5 H9 Q5 21.5 5 17.5 Z M14 3 V6 Q14 8.5 16.5 8.5 H19.5 M12.5 11 V17.5 M9.25 14.25 H15.75" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="252" y="250" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">FilePlus</text>
 <g transform="translate(300,186) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M14.2 3 H7.1 A2.1 2.1 0 0 0 5 5.1 V18.9 A2.1 2.1 0 0 0 7.1 21 H16.9 A2.1 2.1 0 0 0 19 18.9 V7.8 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M14.2 3 H7.1 A2.1 2.1 0 0 0 5 5.1 V18.9 A2.1 2.1 0 0 0 7.1 21 H16.9 A2.1 2.1 0 0 0 19 18.9 V7.8 Z M14 3.2 V6.8 A1.2 1.2 0 0 0 15.2 8 H18.8 M8.6 12.6 H15.4 M8.6 16.4 H13" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5 6.5 Q5 2.5 9 2.5 H14.3 L20 8.2 V17.5 Q20 21.5 16 21.5 H9 Q5 21.5 5 17.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M14 3 V6 Q14 8.5 16.5 8.5 H19.5 Z" fill="#171c22"/>
+<path d="M5 6.5 Q5 2.5 9 2.5 H14.3 L20 8.2 V17.5 Q20 21.5 16 21.5 H9 Q5 21.5 5 17.5 Z M14 3 V6 Q14 8.5 16.5 8.5 H19.5 M9 12.4 H16 M9 16.3 H13.5" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="324" y="250" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Document</text>
 <g transform="translate(372,186) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M10.8 8.6 H18.3 a2.2 2.2 0 0 1 2.2 2.2 V18.8 a2.2 2.2 0 0 1 -2.2 2.2 H10.8 a2.2 2.2 0 0 1 -2.2 -2.2 V10.8 a2.2 2.2 0 0 1 2.2 -2.2 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M10.8 8.6 H18.3 a2.2 2.2 0 0 1 2.2 2.2 V18.8 a2.2 2.2 0 0 1 -2.2 2.2 H10.8 a2.2 2.2 0 0 1 -2.2 -2.2 V10.8 a2.2 2.2 0 0 1 2.2 -2.2 Z M6 15.4 H5.6 A2.1 2.1 0 0 1 3.5 13.3 V5.1 A2.1 2.1 0 0 1 5.6 3 H13.8 A2.1 2.1 0 0 1 15.9 5.1 V5.6" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M11.6 8 H17.7 a3.6 3.6 0 0 1 3.6 3.6 V17.7 a3.6 3.6 0 0 1 -3.6 3.6 H11.6 a3.6 3.6 0 0 1 -3.6 -3.6 V11.6 a3.6 3.6 0 0 1 3.6 -3.6 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M11.6 8 H17.7 a3.6 3.6 0 0 1 3.6 3.6 V17.7 a3.6 3.6 0 0 1 -3.6 3.6 H11.6 a3.6 3.6 0 0 1 -3.6 -3.6 V11.6 a3.6 3.6 0 0 1 3.6 -3.6 Z M5 15.5 Q2.7 15.1 2.7 12 V6.3 Q2.7 2.7 6.3 2.7 H12 Q15.1 2.7 15.5 5" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="396" y="250" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Copy</text>
 <g transform="translate(444,186) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M3.3 6.3 a2.9 2.9 0 1 0 5.8 0 a2.9 2.9 0 1 0 -5.8 0 Z M3.3 17.7 a2.9 2.9 0 1 0 5.8 0 a2.9 2.9 0 1 0 -5.8 0 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M3.3 6.3 a2.9 2.9 0 1 0 5.8 0 a2.9 2.9 0 1 0 -5.8 0 Z M3.3 17.7 a2.9 2.9 0 1 0 5.8 0 a2.9 2.9 0 1 0 -5.8 0 Z M20.5 4.2 L8.3 15.7 M14.6 14.2 L20.5 19.8 M8.3 8.3 L12.1 11.8" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2.9 6 a3.1 3.1 0 1 0 6.2 0 a3.1 3.1 0 1 0 -6.2 0 Z M2.9 18 a3.1 3.1 0 1 0 6.2 0 a3.1 3.1 0 1 0 -6.2 0 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M2.9 6 a3.1 3.1 0 1 0 6.2 0 a3.1 3.1 0 1 0 -6.2 0 Z M2.9 18 a3.1 3.1 0 1 0 6.2 0 a3.1 3.1 0 1 0 -6.2 0 Z M8.5 16.1 L21 4 M8.5 7.9 L12.7 12 M16 15 L21 20" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="468" y="250" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Cut</text>
 <g transform="translate(516,186) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M7.2 4.4 H16.8 a2.4 2.4 0 0 1 2.4 2.4 V19.1 a2.4 2.4 0 0 1 -2.4 2.4 H7.2 a2.4 2.4 0 0 1 -2.4 -2.4 V6.8 a2.4 2.4 0 0 1 2.4 -2.4 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M8.4 4.4 H6.9 A2.1 2.1 0 0 0 4.8 6.5 V19.4 A2.1 2.1 0 0 0 6.9 21.5 H17.1 A2.1 2.1 0 0 0 19.2 19.4 V6.5 A2.1 2.1 0 0 0 17.1 4.4 H15.6 M9.9 2.5 H14.1 a1.3 1.3 0 0 1 1.3 1.3 V5 a1.3 1.3 0 0 1 -1.3 1.3 H9.9 a1.3 1.3 0 0 1 -1.3 -1.3 V3.8 a1.3 1.3 0 0 1 1.3 -1.3 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M10 2.5 H14 a2 2 0 0 1 2 2 V5.3 a2 2 0 0 1 -2 2 H10 a2 2 0 0 1 -2 -2 V4.5 a2 2 0 0 1 2 -2 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M10 2.5 H14 a2 2 0 0 1 2 2 V5.3 a2 2 0 0 1 -2 2 H10 a2 2 0 0 1 -2 -2 V4.5 a2 2 0 0 1 2 -2 Z M8 4.6 H7 Q4.2 4.6 4.2 8 V18 Q4.2 21.5 7.7 21.5 H16.3 Q19.8 21.5 19.8 18 V8 Q19.8 4.6 16 4.6 M9 12 H15 M9 16 H13" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="540" y="250" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Paste</text>
 <g transform="translate(12,276) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M6.2 7 L7.15 19.15 A2 2 0 0 0 9.14 21 H14.86 A2 2 0 0 0 16.85 19.15 L17.8 7 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M6.2 7 L7.15 19.15 A2 2 0 0 0 9.14 21 H14.86 A2 2 0 0 0 16.85 19.15 L17.8 7 Z M3.8 7 H20.2 M9.4 7 V4.9 A1.4 1.4 0 0 1 10.8 3.5 H13.2 A1.4 1.4 0 0 1 14.6 4.9 V7 M10.1 11 V16.8 M13.9 11 V16.8" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5.1 6.8 L6 18 Q6.2 21 9.1 21 H14.9 Q17.8 21 18 18 L18.9 6.8 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M5.1 6.8 L6 18 Q6.2 21 9.1 21 H14.9 Q17.8 21 18 18 L18.9 6.8 Z M3 6.8 H21 M8.6 6 V5 Q8.6 2.8 10.8 2.8 H13.2 Q15.4 2.8 15.4 5 V6 M10 11 V16.5 M14 11 V16.5" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="36" y="340" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Trash</text>
 <g transform="translate(84,276) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M3.4 12 a8.6 8.6 0 1 0 17.2 0 a8.6 8.6 0 1 0 -17.2 0 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M3.4 12 a8.6 8.6 0 1 0 2.52 -6.08 L3.4 8.4 M3.4 3.6 V8.4 H8.2 M12 7.8 V12 L14.8 13.6" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M3 12 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M3 8.8 A9 9 0 1 1 3.5 15.5 M3 3.6 V8.8 H8.3 M12 7 V12 L15.5 14.2" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="108" y="340" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Restore</text>
 <g transform="translate(156,276) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M16.3 3.9 a2.2 2.2 0 0 1 3.11 3.11 L8.4 18.02 L3.9 19.6 L5.48 15.1 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M16.3 3.9 a2.2 2.2 0 0 1 3.11 3.11 L8.4 18.02 L3.9 19.6 L5.48 15.1 Z M14.3 5.9 L17.6 9.2 M12.5 20 H20" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4 15.4 L15.8 3.6 Q17.8 1.6 20 3.8 Q22.2 6 20.2 8 L8.4 19.8 L3 21 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M4 15.4 L15.8 3.6 Q17.8 1.6 20 3.8 Q22.2 6 20.2 8 L8.4 19.8 L3 21 Z M13.4 6 L17.7 10.3 M13.5 20.5 H21" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="180" y="340" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Edit</text>
 <g transform="translate(228,276) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M15 5.6 a2.6 2.6 0 1 0 5.2 0 a2.6 2.6 0 1 0 -5.2 0 Z M3.8 12 a2.6 2.6 0 1 0 5.2 0 a2.6 2.6 0 1 0 -5.2 0 Z M15 18.4 a2.6 2.6 0 1 0 5.2 0 a2.6 2.6 0 1 0 -5.2 0 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M15 5.6 a2.6 2.6 0 1 0 5.2 0 a2.6 2.6 0 1 0 -5.2 0 Z M3.8 12 a2.6 2.6 0 1 0 5.2 0 a2.6 2.6 0 1 0 -5.2 0 Z M15 18.4 a2.6 2.6 0 1 0 5.2 0 a2.6 2.6 0 1 0 -5.2 0 Z M8.7 10.7 L15.3 6.9 M8.7 13.3 L15.3 17.1" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M3.1 12 a2.9 2.9 0 1 0 5.8 0 a2.9 2.9 0 1 0 -5.8 0 Z M14.9 5.5 a2.9 2.9 0 1 0 5.8 0 a2.9 2.9 0 1 0 -5.8 0 Z M14.9 18.5 a2.9 2.9 0 1 0 5.8 0 a2.9 2.9 0 1 0 -5.8 0 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M3.1 12 a2.9 2.9 0 1 0 5.8 0 a2.9 2.9 0 1 0 -5.8 0 Z M14.9 5.5 a2.9 2.9 0 1 0 5.8 0 a2.9 2.9 0 1 0 -5.8 0 Z M14.9 18.5 a2.9 2.9 0 1 0 5.8 0 a2.9 2.9 0 1 0 -5.8 0 Z M8.5 10.5 L15.2 6.8 M8.5 13.5 L15.2 17.2" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="252" y="340" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Share</text>
 <g transform="translate(300,276) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M3 12 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M3 12 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 Z M12 11 V16.6" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M10.85 7.7 a1.15 1.15 0 1 0 2.3 0 a1.15 1.15 0 1 0 -2.3 0 Z" fill="#171c22"/>
+<path d="M2.6 12 a9.4 9.4 0 1 0 18.8 0 a9.4 9.4 0 1 0 -18.8 0 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M2.6 12 a9.4 9.4 0 1 0 18.8 0 a9.4 9.4 0 1 0 -18.8 0 Z M10.5 11 H12 V16.7 M10.3 16.7 H13.7" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M10.7 7.4 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 Z" fill="#171c22"/>
 </g>
 <text x="324" y="340" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Info</text>
 <g transform="translate(372,276) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M10.27 4.3 L2.75 17.4 A2 2 0 0 0 4.48 20.4 H19.52 A2 2 0 0 0 21.25 17.4 L13.73 4.3 A2 2 0 0 0 10.27 4.3 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M10.27 4.3 L2.75 17.4 A2 2 0 0 0 4.48 20.4 H19.52 A2 2 0 0 0 21.25 17.4 L13.73 4.3 A2 2 0 0 0 10.27 4.3 Z M12 9.4 V13.6" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M10.85 16.9 a1.15 1.15 0 1 0 2.3 0 a1.15 1.15 0 1 0 -2.3 0 Z" fill="#171c22"/>
+<path d="M9.9 4.3 Q12 0.8 14.1 4.3 L21.5 17.1 Q23.2 20.7 19 20.7 H5 Q0.8 20.7 2.5 17.1 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M9.9 4.3 Q12 0.8 14.1 4.3 L21.5 17.1 Q23.2 20.7 19 20.7 H5 Q0.8 20.7 2.5 17.1 Z M12 9 V13.2" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M10.8 17 a1.2 1.2 0 1 0 2.4 0 a1.2 1.2 0 1 0 -2.4 0 Z" fill="#171c22"/>
 </g>
 <text x="396" y="340" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Warning</text>
 <g transform="translate(444,276) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M4.6 4 H19.4 a1.6 1.6 0 0 1 1.6 1.6 V7 a1.6 1.6 0 0 1 -1.6 1.6 H4.6 a1.6 1.6 0 0 1 -1.6 -1.6 V5.6 a1.6 1.6 0 0 1 1.6 -1.6 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M4.6 8.6 H19.4 V18 A2 2 0 0 1 17.4 20 H6.6 A2 2 0 0 1 4.6 18 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M4.6 4 H19.4 a1.6 1.6 0 0 1 1.6 1.6 V7 a1.6 1.6 0 0 1 -1.6 1.6 H4.6 a1.6 1.6 0 0 1 -1.6 -1.6 V5.6 a1.6 1.6 0 0 1 1.6 -1.6 Z M4.6 8.6 V18 A2 2 0 0 0 6.6 20 H17.4 A2 2 0 0 0 19.4 18 V8.6 M10 12.6 H14" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4.6 3.5 H19.4 a1.9 1.9 0 0 1 1.9 1.9 V6.9 a1.9 1.9 0 0 1 -1.9 1.9 H4.6 a1.9 1.9 0 0 1 -1.9 -1.9 V5.4 a1.9 1.9 0 0 1 1.9 -1.9 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M4.6 3.5 H19.4 a1.9 1.9 0 0 1 1.9 1.9 V6.9 a1.9 1.9 0 0 1 -1.9 1.9 H4.6 a1.9 1.9 0 0 1 -1.9 -1.9 V5.4 a1.9 1.9 0 0 1 1.9 -1.9 Z M4.2 9 V17 Q4.2 20.5 7.7 20.5 H16.3 Q19.8 20.5 19.8 17 V9 M9.2 13.2 H14.8" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="468" y="340" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Archive</text>
 <g transform="translate(516,276) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M4.6 4 H19.4 a1.6 1.6 0 0 1 1.6 1.6 V7 a1.6 1.6 0 0 1 -1.6 1.6 H4.6 a1.6 1.6 0 0 1 -1.6 -1.6 V5.6 a1.6 1.6 0 0 1 1.6 -1.6 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M4.6 4 H19.4 a1.6 1.6 0 0 1 1.6 1.6 V7 a1.6 1.6 0 0 1 -1.6 1.6 H4.6 a1.6 1.6 0 0 1 -1.6 -1.6 V5.6 a1.6 1.6 0 0 1 1.6 -1.6 Z M4.6 8.6 V18 A2 2 0 0 0 6.6 20 H17.4 A2 2 0 0 0 19.4 18 V8.6 M12 17.6 V11.6 M9.4 14.1 L12 11.5 L14.6 14.1" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4.6 3.5 H19.4 a1.9 1.9 0 0 1 1.9 1.9 V6.9 a1.9 1.9 0 0 1 -1.9 1.9 H4.6 a1.9 1.9 0 0 1 -1.9 -1.9 V5.4 a1.9 1.9 0 0 1 1.9 -1.9 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M4.6 3.5 H19.4 a1.9 1.9 0 0 1 1.9 1.9 V6.9 a1.9 1.9 0 0 1 -1.9 1.9 H4.6 a1.9 1.9 0 0 1 -1.9 -1.9 V5.4 a1.9 1.9 0 0 1 1.9 -1.9 Z M4.2 9 V17 Q4.2 20.5 7.7 20.5 H16.3 Q19.8 20.5 19.8 17 V9 M12 17.6 V11.7 M9.4 14.3 L12 11.7 L14.6 14.3" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="540" y="340" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Extract</text>
 <g transform="translate(12,366) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M5.5 4.5 H11.6 V9.6 H3 V7 A2.5 2.5 0 0 1 5.5 4.5 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M5.5 4.5 H18.5 a2.5 2.5 0 0 1 2.5 2.5 V17 a2.5 2.5 0 0 1 -2.5 2.5 H5.5 a2.5 2.5 0 0 1 -2.5 -2.5 V7 a2.5 2.5 0 0 1 2.5 -2.5 Z M3 9.6 H21 M11.6 4.5 V9.6" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M11 3 H17.8 a3.5 3.5 0 0 1 3.5 3.5 V13.5 a3.5 3.5 0 0 1 -3.5 3.5 H11 a3.5 3.5 0 0 1 -3.5 -3.5 V6.5 a3.5 3.5 0 0 1 3.5 -3.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M11 3 H17.8 a3.5 3.5 0 0 1 3.5 3.5 V13.5 a3.5 3.5 0 0 1 -3.5 3.5 H11 a3.5 3.5 0 0 1 -3.5 -3.5 V6.5 a3.5 3.5 0 0 1 3.5 -3.5 Z M3 7.5 V17.3 Q3 21 6.7 21 H16 M11.6 10 H17.2 M14.4 7.2 V12.8" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="36" y="430" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Tab</text>
 <g transform="translate(84,366) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M6 4 H12 V20 H6 A2.5 2.5 0 0 1 3.5 17.5 V6.5 A2.5 2.5 0 0 1 6 4 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M6 4 H18 a2.5 2.5 0 0 1 2.5 2.5 V17.5 a2.5 2.5 0 0 1 -2.5 2.5 H6 a2.5 2.5 0 0 1 -2.5 -2.5 V6.5 a2.5 2.5 0 0 1 2.5 -2.5 Z M12 4 V20" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5.7 4 H7.4 a2.7 2.7 0 0 1 2.7 2.7 V17.3 a2.7 2.7 0 0 1 -2.7 2.7 H5.7 a2.7 2.7 0 0 1 -2.7 -2.7 V6.7 a2.7 2.7 0 0 1 2.7 -2.7 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M5.7 4 H7.4 a2.7 2.7 0 0 1 2.7 2.7 V17.3 a2.7 2.7 0 0 1 -2.7 2.7 H5.7 a2.7 2.7 0 0 1 -2.7 -2.7 V6.7 a2.7 2.7 0 0 1 2.7 -2.7 Z M16.6 4 H18.3 a2.7 2.7 0 0 1 2.7 2.7 V17.3 a2.7 2.7 0 0 1 -2.7 2.7 H16.6 a2.7 2.7 0 0 1 -2.7 -2.7 V6.7 a2.7 2.7 0 0 1 2.7 -2.7 Z" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="108" y="430" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Split</text>
 <g transform="translate(156,366) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M15.8 4 H18.3 a2.2 2.2 0 0 1 2.2 2.2 V17.8 a2.2 2.2 0 0 1 -2.2 2.2 H15.8 a2.2 2.2 0 0 1 -2.2 -2.2 V6.2 a2.2 2.2 0 0 1 2.2 -2.2 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M15.8 4 H18.3 a2.2 2.2 0 0 1 2.2 2.2 V17.8 a2.2 2.2 0 0 1 -2.2 2.2 H15.8 a2.2 2.2 0 0 1 -2.2 -2.2 V6.2 a2.2 2.2 0 0 1 2.2 -2.2 Z M3.5 12 H10.4 M7.4 8.6 L10.8 12 L7.4 15.4" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M16.5 3.5 H19 a2.5 2.5 0 0 1 2.5 2.5 V18 a2.5 2.5 0 0 1 -2.5 2.5 H16.5 a2.5 2.5 0 0 1 -2.5 -2.5 V6 a2.5 2.5 0 0 1 2.5 -2.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M16.5 3.5 H19 a2.5 2.5 0 0 1 2.5 2.5 V18 a2.5 2.5 0 0 1 -2.5 2.5 H16.5 a2.5 2.5 0 0 1 -2.5 -2.5 V6 a2.5 2.5 0 0 1 2.5 -2.5 Z M2.5 12 H10.4 M7 8.5 L10.5 12 L7 15.5" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="180" y="430" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">ToPane</text>
 <g transform="translate(228,366) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M6 4 H9 a2 2 0 0 1 2 2 V9 a2 2 0 0 1 -2 2 H6 a2 2 0 0 1 -2 -2 V6 a2 2 0 0 1 2 -2 Z M15 13 H18 a2 2 0 0 1 2 2 V18 a2 2 0 0 1 -2 2 H15 a2 2 0 0 1 -2 -2 V15 a2 2 0 0 1 2 -2 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M6 4 H9 a2 2 0 0 1 2 2 V9 a2 2 0 0 1 -2 2 H6 a2 2 0 0 1 -2 -2 V6 a2 2 0 0 1 2 -2 Z M15 4 H18 a2 2 0 0 1 2 2 V9 a2 2 0 0 1 -2 2 H15 a2 2 0 0 1 -2 -2 V6 a2 2 0 0 1 2 -2 Z M6 13 H9 a2 2 0 0 1 2 2 V18 a2 2 0 0 1 -2 2 H6 a2 2 0 0 1 -2 -2 V15 a2 2 0 0 1 2 -2 Z M15 13 H18 a2 2 0 0 1 2 2 V18 a2 2 0 0 1 -2 2 H15 a2 2 0 0 1 -2 -2 V15 a2 2 0 0 1 2 -2 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5.2 3 H7.8 a2.2 2.2 0 0 1 2.2 2.2 V7.8 a2.2 2.2 0 0 1 -2.2 2.2 H5.2 a2.2 2.2 0 0 1 -2.2 -2.2 V5.2 a2.2 2.2 0 0 1 2.2 -2.2 Z M16.2 14 H18.8 a2.2 2.2 0 0 1 2.2 2.2 V18.8 a2.2 2.2 0 0 1 -2.2 2.2 H16.2 a2.2 2.2 0 0 1 -2.2 -2.2 V16.2 a2.2 2.2 0 0 1 2.2 -2.2 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M5.2 3 H7.8 a2.2 2.2 0 0 1 2.2 2.2 V7.8 a2.2 2.2 0 0 1 -2.2 2.2 H5.2 a2.2 2.2 0 0 1 -2.2 -2.2 V5.2 a2.2 2.2 0 0 1 2.2 -2.2 Z M5.2 14 H7.8 a2.2 2.2 0 0 1 2.2 2.2 V18.8 a2.2 2.2 0 0 1 -2.2 2.2 H5.2 a2.2 2.2 0 0 1 -2.2 -2.2 V16.2 a2.2 2.2 0 0 1 2.2 -2.2 Z M16.2 3 H18.8 a2.2 2.2 0 0 1 2.2 2.2 V7.8 a2.2 2.2 0 0 1 -2.2 2.2 H16.2 a2.2 2.2 0 0 1 -2.2 -2.2 V5.2 a2.2 2.2 0 0 1 2.2 -2.2 Z M16.2 14 H18.8 a2.2 2.2 0 0 1 2.2 2.2 V18.8 a2.2 2.2 0 0 1 -2.2 2.2 H16.2 a2.2 2.2 0 0 1 -2.2 -2.2 V16.2 a2.2 2.2 0 0 1 2.2 -2.2 Z" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="252" y="430" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Grid</text>
 <g transform="translate(300,366) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M9.5 6.5 H20 M9.5 12 H20 M9.5 17.5 H20" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M3.65 6.5 a1.35 1.35 0 1 0 2.7 0 a1.35 1.35 0 1 0 -2.7 0 Z" fill="#171c22"/>
-<path d="M3.65 12 a1.35 1.35 0 1 0 2.7 0 a1.35 1.35 0 1 0 -2.7 0 Z" fill="#171c22"/>
-<path d="M3.65 17.5 a1.35 1.35 0 1 0 2.7 0 a1.35 1.35 0 1 0 -2.7 0 Z" fill="#171c22"/>
+<path d="M10 5.5 H21 M10 12 H21 M10 18.5 H18" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4.25 3.65 H5.45 a1.25 1.25 0 0 1 1.25 1.25 V6.1 a1.25 1.25 0 0 1 -1.25 1.25 H4.25 a1.25 1.25 0 0 1 -1.25 -1.25 V4.9 a1.25 1.25 0 0 1 1.25 -1.25 Z" fill="#171c22"/>
+<path d="M4.25 10.15 H5.45 a1.25 1.25 0 0 1 1.25 1.25 V12.6 a1.25 1.25 0 0 1 -1.25 1.25 H4.25 a1.25 1.25 0 0 1 -1.25 -1.25 V11.4 a1.25 1.25 0 0 1 1.25 -1.25 Z" fill="#171c22"/>
+<path d="M4.25 16.65 H5.45 a1.25 1.25 0 0 1 1.25 1.25 V19.1 a1.25 1.25 0 0 1 -1.25 1.25 H4.25 a1.25 1.25 0 0 1 -1.25 -1.25 V17.9 a1.25 1.25 0 0 1 1.25 -1.25 Z" fill="#171c22"/>
 </g>
 <text x="324" y="430" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">List</text>
 <g transform="translate(372,366) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M5 4.5 H19 a1.5 1.5 0 0 1 1.5 1.5 V7 a1.5 1.5 0 0 1 -1.5 1.5 H5 a1.5 1.5 0 0 1 -1.5 -1.5 V6 a1.5 1.5 0 0 1 1.5 -1.5 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M5 4.5 H19 a1.5 1.5 0 0 1 1.5 1.5 V7 a1.5 1.5 0 0 1 -1.5 1.5 H5 a1.5 1.5 0 0 1 -1.5 -1.5 V6 a1.5 1.5 0 0 1 1.5 -1.5 Z M3.5 12 H20.5 M3.5 16 H20.5 M3.5 20 H14" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4.5 4 H19.5 a1.5 1.5 0 0 1 1.5 1.5 V6.5 a1.5 1.5 0 0 1 -1.5 1.5 H4.5 a1.5 1.5 0 0 1 -1.5 -1.5 V5.5 a1.5 1.5 0 0 1 1.5 -1.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M4.5 4 H19.5 a1.5 1.5 0 0 1 1.5 1.5 V6.5 a1.5 1.5 0 0 1 -1.5 1.5 H4.5 a1.5 1.5 0 0 1 -1.5 -1.5 V5.5 a1.5 1.5 0 0 1 1.5 -1.5 Z M3 12 H13 M17.5 12 H21 M3 16 H13 M17.5 16 H21 M3 20 H13 M17.5 20 H21" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="396" y="430" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Rows</text>
 <g transform="translate(444,366) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M4 6 H13 M4 12 H10 M4 18 H7 M17 4 V20 M13.6 16.6 L17 20 L20.4 16.6" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M3 5 H12 M3 11 H10 M3 17 H7 M17.5 4 V20 M13.5 16 L17.5 20 L21.5 16" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="468" y="430" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Sort</text>
 <g transform="translate(516,366) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M2.6 12 C4.8 7.6 8.1 5.6 12 5.6 C15.9 5.6 19.2 7.6 21.4 12 C19.2 16.4 15.9 18.4 12 18.4 C8.1 18.4 4.8 16.4 2.6 12 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M2.6 12 C4.8 7.6 8.1 5.6 12 5.6 C15.9 5.6 19.2 7.6 21.4 12 C19.2 16.4 15.9 18.4 12 18.4 C8.1 18.4 4.8 16.4 2.6 12 Z M8.9 12 a3.1 3.1 0 1 0 6.2 0 a3.1 3.1 0 1 0 -6.2 0 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M10.75 12 a1.25 1.25 0 1 0 2.5 0 a1.25 1.25 0 1 0 -2.5 0 Z" fill="#171c22"/>
+<path d="M2 12 Q6 5.3 12 5.3 Q18 5.3 22 12 Q18 18.7 12 18.7 Q6 18.7 2 12 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M2 12 Q6 5.3 12 5.3 Q18 5.3 22 12 Q18 18.7 12 18.7 Q6 18.7 2 12 Z" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M8.6 12 a3.4 3.4 0 1 0 6.8 0 a3.4 3.4 0 1 0 -6.8 0 Z" fill="#171c22"/>
 </g>
 <text x="540" y="430" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Eye</text>
 <g transform="translate(12,456) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M2.6 12 C4.8 7.6 8.1 5.6 12 5.6 C15.9 5.6 19.2 7.6 21.4 12 C19.2 16.4 15.9 18.4 12 18.4 C8.1 18.4 4.8 16.4 2.6 12 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M2.6 12 C4.8 7.6 8.1 5.6 12 5.6 C15.9 5.6 19.2 7.6 21.4 12 C19.2 16.4 15.9 18.4 12 18.4 C8.1 18.4 4.8 16.4 2.6 12 Z M8.9 12 a3.1 3.1 0 1 0 6.2 0 a3.1 3.1 0 1 0 -6.2 0 Z M4 4 L20 20" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2 12 Q6 5.3 12 5.3 Q18 5.3 22 12 Q18 18.7 12 18.7 Q6 18.7 2 12 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M3 3 L21 21 M6.2 7 Q3.6 8.6 2 12 Q6 19 12 19 Q14.5 19 16.5 18 M10.5 5.2 Q17.6 4.3 22 12 Q21.2 14 19.6 15.4 M9.6 9.6 A3.4 3.4 0 0 0 14.4 14.4" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="36" y="520" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">EyeOff</text>
 <g transform="translate(84,456) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M12 3.1 L14.41 9.08 L20.84 9.53 L15.9 13.67 L17.47 19.92 L12 16.5 L6.53 19.92 L8.1 13.67 L3.16 9.53 L9.59 9.08 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M12 3.1 L14.41 9.08 L20.84 9.53 L15.9 13.67 L17.47 19.92 L12 16.5 L6.53 19.92 L8.1 13.67 L3.16 9.53 L9.59 9.08 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M12 2.4 L15.12 8.41 L21.8 9.52 L17.04 14.34 L18.05 21.03 L12 18 L5.95 21.03 L6.96 14.34 L2.2 9.52 L8.88 8.41 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M12 2.4 L15.12 8.41 L21.8 9.52 L17.04 14.34 L18.05 21.03 L12 18 L5.95 21.03 L6.96 14.34 L2.2 9.52 L8.88 8.41 Z" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="108" y="520" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Star</text>
 <g transform="translate(156,456) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M8.6 2.5 H15.4 a2.6 2.6 0 0 1 2.6 2.6 V18.9 a2.6 2.6 0 0 1 -2.6 2.6 H8.6 a2.6 2.6 0 0 1 -2.6 -2.6 V5.1 a2.6 2.6 0 0 1 2.6 -2.6 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M8.6 2.5 H15.4 a2.6 2.6 0 0 1 2.6 2.6 V18.9 a2.6 2.6 0 0 1 -2.6 2.6 H8.6 a2.6 2.6 0 0 1 -2.6 -2.6 V5.1 a2.6 2.6 0 0 1 2.6 -2.6 Z M10.4 18.4 H13.6" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M9.2 2.3 H14.8 a3.5 3.5 0 0 1 3.5 3.5 V18.2 a3.5 3.5 0 0 1 -3.5 3.5 H9.2 a3.5 3.5 0 0 1 -3.5 -3.5 V5.8 a3.5 3.5 0 0 1 3.5 -3.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M9.2 2.3 H14.8 a3.5 3.5 0 0 1 3.5 3.5 V18.2 a3.5 3.5 0 0 1 -3.5 3.5 H9.2 a3.5 3.5 0 0 1 -3.5 -3.5 V5.8 a3.5 3.5 0 0 1 3.5 -3.5 Z M10 18.3 H14 M10.6 3 H13.4" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="180" y="520" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Phone</text>
 <g transform="translate(228,456) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M9.2 2.6 H16.9 A2.1 2.1 0 0 1 19 4.7 V19.3 A2.1 2.1 0 0 1 16.9 21.4 H7.1 A2.1 2.1 0 0 1 5 19.3 V6.8 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M9.2 2.6 H16.9 A2.1 2.1 0 0 1 19 4.7 V19.3 A2.1 2.1 0 0 1 16.9 21.4 H7.1 A2.1 2.1 0 0 1 5 19.3 V6.8 Z M10 6.2 V9 M13 6.2 V9 M16 6.2 V9" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4.7 8 L10 2.7 H16.2 Q19.3 2.7 19.3 5.8 V18.2 Q19.3 21.3 16.2 21.3 H7.8 Q4.7 21.3 4.7 18.2 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M4.7 8 L10 2.7 H16.2 Q19.3 2.7 19.3 5.8 V18.2 Q19.3 21.3 16.2 21.3 H7.8 Q4.7 21.3 4.7 18.2 Z M9.3 8 V10 M12.4 6.2 V10 M15.5 6.2 V10 M9.3 17.1 H14.7" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="252" y="520" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">SdCard</text>
 <g transform="translate(300,456) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M12 2.8 V17 M9.6 5.2 L12 2.8 L14.4 5.2 M12 14.2 L7.6 11.4 V8.8 M12 11.6 L16.4 8.8 V7.2 M9.8 19.2 a2.2 2.2 0 1 0 4.4 0 a2.2 2.2 0 1 0 -4.4 0 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M6.8 6.6 H8.4 a0.5 0.5 0 0 1 0.5 0.5 V8.7 a0.5 0.5 0 0 1 -0.5 0.5 H6.8 a0.5 0.5 0 0 1 -0.5 -0.5 V7.1 a0.5 0.5 0 0 1 0.5 -0.5 Z" fill="#171c22"/>
-<path d="M15.05 5.9 a1.35 1.35 0 1 0 2.7 0 a1.35 1.35 0 1 0 -2.7 0 Z" fill="#171c22"/>
+<path d="M12 3 V17 M9.3 5.7 L12 3 L14.7 5.7 M12 14 L6 10.5 V7.7 M12 11.3 L18 8 V6.1" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M9.4 19 a2.6 2.6 0 1 0 5.2 0 a2.6 2.6 0 1 0 -5.2 0 Z" fill="#171c22"/>
+<path d="M4.95 5.1 H7.05 a0.75 0.75 0 0 1 0.75 0.75 V7.95 a0.75 0.75 0 0 1 -0.75 0.75 H4.95 a0.75 0.75 0 0 1 -0.75 -0.75 V5.85 a0.75 0.75 0 0 1 0.75 -0.75 Z" fill="#171c22"/>
+<path d="M16.1 5.4 a1.9 1.9 0 1 0 3.8 0 a1.9 1.9 0 1 0 -3.8 0 Z" fill="#171c22"/>
 </g>
 <text x="324" y="520" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Usb</text>
 <g transform="translate(372,456) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M2.5 12.5 H21.5 V17.4 A2.1 2.1 0 0 1 19.4 19.5 H4.6 A2.1 2.1 0 0 1 2.5 17.4 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M21.5 12.5 H2.5 M5.7 5.6 L2.5 12.5 V17.4 A2.1 2.1 0 0 0 4.6 19.5 H19.4 A2.1 2.1 0 0 0 21.5 17.4 V12.5 L18.3 5.6 A2.1 2.1 0 0 0 16.4 4.5 H7.6 A2.1 2.1 0 0 0 5.7 5.6 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M5.5 16 a1.1 1.1 0 1 0 2.2 0 a1.1 1.1 0 1 0 -2.2 0 Z" fill="#171c22"/>
-<path d="M8.9 16 a1.1 1.1 0 1 0 2.2 0 a1.1 1.1 0 1 0 -2.2 0 Z" fill="#171c22"/>
+<path d="M5.4 11.5 H18.6 a3.2 3.2 0 0 1 3.2 3.2 V16.5 a3.2 3.2 0 0 1 -3.2 3.2 H5.4 a3.2 3.2 0 0 1 -3.2 -3.2 V14.7 a3.2 3.2 0 0 1 3.2 -3.2 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M5.4 11.5 H18.6 a3.2 3.2 0 0 1 3.2 3.2 V16.5 a3.2 3.2 0 0 1 -3.2 3.2 H5.4 a3.2 3.2 0 0 1 -3.2 -3.2 V14.7 a3.2 3.2 0 0 1 3.2 -3.2 Z M2.5 13 L5.4 6.5 Q6.3 4.3 8.5 4.3 H15.5 Q17.7 4.3 18.6 6.5 L21.5 13 M12.5 15.5 H17.3" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5.65 15.5 a1.15 1.15 0 1 0 2.3 0 a1.15 1.15 0 1 0 -2.3 0 Z" fill="#171c22"/>
 </g>
 <text x="396" y="520" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Drive</text>
 <g transform="translate(444,456) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M4.5 14 V18.4 A2.1 2.1 0 0 0 6.6 20.5 H17.4 A2.1 2.1 0 0 0 19.5 18.4 V14 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M12 3.5 V14.5 M7.5 10 L12 14.5 L16.5 10 M4.5 14 V18.4 A2.1 2.1 0 0 0 6.6 20.5 H17.4 A2.1 2.1 0 0 0 19.5 18.4 V14" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5.5 14.5 H18.5 a2.5 2.5 0 0 1 2.5 2.5 V18 a2.5 2.5 0 0 1 -2.5 2.5 H5.5 a2.5 2.5 0 0 1 -2.5 -2.5 V17 a2.5 2.5 0 0 1 2.5 -2.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M12 3 V15 M7 10 L12 15 L17 10 M3 14.5 V17 Q3 20.5 6.5 20.5 H17.5 Q21 20.5 21 17 V14.5" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="468" y="520" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Download</text>
 <g transform="translate(516,456) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M3.5 8.6 A2.1 2.1 0 0 1 5.6 6.5 H7.8 L9.3 4.5 H14.7 L16.2 6.5 H18.4 A2.1 2.1 0 0 1 20.5 8.6 V17.4 A2.1 2.1 0 0 1 18.4 19.5 H5.6 A2.1 2.1 0 0 1 3.5 17.4 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M3.5 8.6 A2.1 2.1 0 0 1 5.6 6.5 H7.8 L9.3 4.5 H14.7 L16.2 6.5 H18.4 A2.1 2.1 0 0 1 20.5 8.6 V17.4 A2.1 2.1 0 0 1 18.4 19.5 H5.6 A2.1 2.1 0 0 1 3.5 17.4 Z M8.4 12.8 a3.6 3.6 0 1 0 7.2 0 a3.6 3.6 0 1 0 -7.2 0 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M16.35 9.6 a0.95 0.95 0 1 0 1.9 0 a0.95 0.95 0 1 0 -1.9 0 Z" fill="#171c22"/>
+<path d="M3 10 Q3 6.6 6.4 6.6 H7.7 L9.4 4 H14.6 L16.3 6.6 H17.6 Q21 6.6 21 10 V16.4 Q21 20 17.4 20 H6.6 Q3 20 3 16.4 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M3 10 Q3 6.6 6.4 6.6 H7.7 L9.4 4 H14.6 L16.3 6.6 H17.6 Q21 6.6 21 10 V16.4 Q21 20 17.4 20 H6.6 Q3 20 3 16.4 Z M8.2 12.8 a3.8 3.8 0 1 0 7.6 0 a3.8 3.8 0 1 0 -7.6 0 Z" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M16.85 9.8 a0.95 0.95 0 1 0 1.9 0 a0.95 0.95 0 1 0 -1.9 0 Z" fill="#171c22"/>
 </g>
 <text x="540" y="520" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Camera</text>
 <g transform="translate(12,546) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M6.1 4 H17.9 a2.6 2.6 0 0 1 2.6 2.6 V17.4 a2.6 2.6 0 0 1 -2.6 2.6 H6.1 a2.6 2.6 0 0 1 -2.6 -2.6 V6.6 a2.6 2.6 0 0 1 2.6 -2.6 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M6.1 4 H17.9 a2.6 2.6 0 0 1 2.6 2.6 V17.4 a2.6 2.6 0 0 1 -2.6 2.6 H6.1 a2.6 2.6 0 0 1 -2.6 -2.6 V6.6 a2.6 2.6 0 0 1 2.6 -2.6 Z M3.8 17.2 L8.9 12.1 A1.4 1.4 0 0 1 10.9 12.1 L15.2 16.4 M13.6 14.8 L15.2 13.2 A1.4 1.4 0 0 1 17.2 13.2 L20.2 16.2" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M13.7 8.8 a1.7 1.7 0 1 0 3.4 0 a1.7 1.7 0 1 0 -3.4 0 Z" fill="#171c22"/>
+<path d="M6.5 3.5 H17.5 a4 4 0 0 1 4 4 V16.5 a4 4 0 0 1 -4 4 H6.5 a4 4 0 0 1 -4 -4 V7.5 a4 4 0 0 1 4 -4 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M6.5 3.5 H17.5 a4 4 0 0 1 4 4 V16.5 a4 4 0 0 1 -4 4 H6.5 a4 4 0 0 1 -4 -4 V7.5 a4 4 0 0 1 4 -4 Z M3.5 18 L8 12.9 Q9.5 11.3 11.1 13 L15.5 17.4 M14.3 16 L16.7 13.3 Q18 11.9 19.4 13.3 L21.4 15.6" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M13.7 8.7 a1.9 1.9 0 1 0 3.8 0 a1.9 1.9 0 1 0 -3.8 0 Z" fill="#171c22"/>
 </g>
 <text x="36" y="610" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Image</text>
 <g transform="translate(84,546) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M6 5 H18 a3 3 0 0 1 3 3 V16 a3 3 0 0 1 -3 3 H6 a3 3 0 0 1 -3 -3 V8 a3 3 0 0 1 3 -3 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M6 5 H18 a3 3 0 0 1 3 3 V16 a3 3 0 0 1 -3 3 H6 a3 3 0 0 1 -3 -3 V8 a3 3 0 0 1 3 -3 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M10 9.2 V14.8 A0.6 0.6 0 0 0 10.9 15.3 L15.4 12.5 A0.6 0.6 0 0 0 15.4 11.5 L10.9 8.7 A0.6 0.6 0 0 0 10 9.2 Z" fill="#171c22"/>
+<path d="M6.5 4.2 H17.5 a4.2 4.2 0 0 1 4.2 4.2 V15.6 a4.2 4.2 0 0 1 -4.2 4.2 H6.5 a4.2 4.2 0 0 1 -4.2 -4.2 V8.4 a4.2 4.2 0 0 1 4.2 -4.2 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M6.5 4.2 H17.5 a4.2 4.2 0 0 1 4.2 4.2 V15.6 a4.2 4.2 0 0 1 -4.2 4.2 H6.5 a4.2 4.2 0 0 1 -4.2 -4.2 V8.4 a4.2 4.2 0 0 1 4.2 -4.2 Z" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M9.5 9.1 Q9.5 8 10.6 8.6 L15.6 11.4 Q16.5 12 15.6 12.6 L10.6 15.4 Q9.5 16 9.5 14.9 Z" fill="#171c22"/>
 </g>
 <text x="108" y="610" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Video</text>
 <g transform="translate(156,546) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M9 17.6 V5.6 L20 3.6 V15.6" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M3.8 17.6 a2.6 2.6 0 1 0 5.2 0 a2.6 2.6 0 1 0 -5.2 0 Z M14.8 15.6 a2.6 2.6 0 1 0 5.2 0 a2.6 2.6 0 1 0 -5.2 0 Z" fill="#171c22"/>
+<path d="M9 5 L20 3 V7 L9 9 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M9 18 V5.5 L20 3.2 V16 M9 9 L20 6.7" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M3.1 17.7 a3.2 3.2 0 1 0 6.4 0 a3.2 3.2 0 1 0 -6.4 0 Z" fill="#171c22"/>
+<path d="M14.1 15.7 a3.2 3.2 0 1 0 6.4 0 a3.2 3.2 0 1 0 -6.4 0 Z" fill="#171c22"/>
 </g>
 <text x="180" y="610" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Music</text>
 <g transform="translate(228,546) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M12 3 L19.8 7.4 L12 11.8 L4.2 7.4 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M12 3 L19.8 7.4 V16.6 L12 21 L4.2 16.6 V7.4 Z M4.2 7.4 L12 11.8 L19.8 7.4 M12 11.8 V21 M8.1 5.2 L15.9 9.6" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M12 12 L20.5 7.2 V16.8 L12 21.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M12 2.5 L20.5 7.2 V16.8 L12 21.5 L3.5 16.8 V7.2 Z M3.5 7.2 L12 12 L20.5 7.2 M12 12 V21.5 M7.75 4.8 L16.25 9.6 V13" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="252" y="610" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Package</text>
 <g transform="translate(300,546) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M3 12 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M3 12 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 Z M12 7.2 V12 L15.4 14" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2.6 12 a9.4 9.4 0 1 0 18.8 0 a9.4 9.4 0 1 0 -18.8 0 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M2.6 12 a9.4 9.4 0 1 0 18.8 0 a9.4 9.4 0 1 0 -18.8 0 Z M12 6.5 V12 L16.5 14.4" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="324" y="610" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Clock</text>
 <g transform="translate(372,546) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M9.3 7.5 H14.7 a1.8 1.8 0 0 1 1.8 1.8 V14.7 a1.8 1.8 0 0 1 -1.8 1.8 H9.3 a1.8 1.8 0 0 1 -1.8 -1.8 V9.3 a1.8 1.8 0 0 1 1.8 -1.8 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M4 7 V5.4 A1.4 1.4 0 0 1 5.4 4 H7 M11 4 H13 M17 4 H18.6 A1.4 1.4 0 0 1 20 5.4 V7 M20 11 V13 M20 17 V18.6 A1.4 1.4 0 0 1 18.6 20 H17 M13 20 H11 M7 20 H5.4 A1.4 1.4 0 0 1 4 18.6 V17 M4 13 V11 M9.4 12.2 L11.2 14 L14.8 10.4" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M7 3 H17 a4 4 0 0 1 4 4 V17 a4 4 0 0 1 -4 4 H7 a4 4 0 0 1 -4 -4 V7 a4 4 0 0 1 4 -4 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M3 8 V6.5 Q3 3 6.5 3 H8 M16 3 H17.5 Q21 3 21 6.5 V8 M21 16 V17.5 Q21 21 17.5 21 H16 M8 21 H6.5 Q3 21 3 17.5 V16 M7.5 12 L10.5 15 L16.5 9" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="396" y="610" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">SelectAll</text>
 <g transform="translate(444,546) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M7 4 L3 8 L7 12 M3 8 H17 M17 12 L21 16 L17 20 M21 16 H7" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M3 7.5 H20.5 L16 3 M21 16.5 H3.5 L8 21 M3 7.5 L8 12.5 M21 16.5 L16 11.5" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="468" y="610" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Invert</text>
 <g transform="translate(516,546) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M12 4.8 L13.35 2.5 L16.09 3.31 L15.95 5.98 L17.09 6.91 L19.68 6.24 L21.03 8.75 L19.05 10.54 L19.2 12 L21.5 13.35 L20.69 16.09 L18.02 15.95 L17.09 17.09 L17.76 19.68 L15.25 21.03 L13.46 19.05 L12 19.2 L10.65 21.5 L7.91 20.69 L8.05 18.02 L6.91 17.09 L4.32 17.76 L2.97 15.25 L4.95 13.46 L4.8 12 L2.5 10.65 L3.31 7.91 L5.98 8.05 L6.91 6.91 L6.24 4.32 L8.75 2.97 L10.54 4.95 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M12 4.8 L13.35 2.5 L16.09 3.31 L15.95 5.98 L17.09 6.91 L19.68 6.24 L21.03 8.75 L19.05 10.54 L19.2 12 L21.5 13.35 L20.69 16.09 L18.02 15.95 L17.09 17.09 L17.76 19.68 L15.25 21.03 L13.46 19.05 L12 19.2 L10.65 21.5 L7.91 20.69 L8.05 18.02 L6.91 17.09 L4.32 17.76 L2.97 15.25 L4.95 13.46 L4.8 12 L2.5 10.65 L3.31 7.91 L5.98 8.05 L6.91 6.91 L6.24 4.32 L8.75 2.97 L10.54 4.95 Z M9 12 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M12 4.6 L13.56 2.43 L16.21 3.26 L16.24 5.94 L17.79 7.39 L20.46 7.25 L21.46 9.84 L19.39 11.54 L19.21 13.65 L20.99 15.65 L19.58 18.05 L16.97 17.48 L15.21 18.67 L14.75 21.3 L12 21.7 L10.81 19.3 L8.79 18.67 L6.44 19.95 L4.42 18.05 L5.55 15.62 L4.79 13.65 L2.32 12.61 L2.54 9.84 L5.14 9.21 L6.21 7.39 L5.49 4.81 L7.79 3.26 L9.9 4.9 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M12 4.6 L13.56 2.43 L16.21 3.26 L16.24 5.94 L17.79 7.39 L20.46 7.25 L21.46 9.84 L19.39 11.54 L19.21 13.65 L20.99 15.65 L19.58 18.05 L16.97 17.48 L15.21 18.67 L14.75 21.3 L12 21.7 L10.81 19.3 L8.79 18.67 L6.44 19.95 L4.42 18.05 L5.55 15.62 L4.79 13.65 L2.32 12.61 L2.54 9.84 L5.14 9.21 L6.21 7.39 L5.49 4.81 L7.79 3.26 L9.9 4.9 Z M8.7 12 a3.3 3.3 0 1 0 6.6 0 a3.3 3.3 0 1 0 -6.6 0 Z" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="540" y="610" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Settings</text>
 <g transform="translate(12,636) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M13.5 2.9 A8.6 8.6 0 0 1 21.1 10.5 H13.5 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M20.6 14 A8.8 8.8 0 1 1 10 3.4 V14 Z M13.5 2.9 A8.6 8.6 0 0 1 21.1 10.5 H13.5 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M13.8 2.8 Q20.9 3.1 21.2 10.2 H13.8 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M13.8 2.8 Q20.9 3.1 21.2 10.2 H13.8 Z M20.6 13.7 A9 9 0 1 1 10.3 3.4 V13.7 Z" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="36" y="700" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Chart</text>
 <g transform="translate(84,636) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M10 6 H6.1 A2.1 2.1 0 0 0 4 8.1 V17.9 A2.1 2.1 0 0 0 6.1 20 H15.9 A2.1 2.1 0 0 0 18 17.9 V14 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M14 4 H20 V10 M20 4 L11 13 M18 14 V17.9 A2.1 2.1 0 0 1 15.9 20 H6.1 A2.1 2.1 0 0 1 4 17.9 V8.1 A2.1 2.1 0 0 1 6.1 6 H10" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M6.8 6 H14.2 a3.8 3.8 0 0 1 3.8 3.8 V17.2 a3.8 3.8 0 0 1 -3.8 3.8 H6.8 a3.8 3.8 0 0 1 -3.8 -3.8 V9.8 a3.8 3.8 0 0 1 3.8 -3.8 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M13.5 3 H21 V10.5 M21 3 L10.5 13.5 M18 14 V17 Q18 21 14 21 H7 Q3 21 3 17 V10 Q3 6 7 6 H10" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="108" y="700" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">OpenWith</text>
 <g transform="translate(156,636) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M10 13.8 a4.2 4.2 0 0 0 6.3 0.45 L19 11.5 a4.2 4.2 0 0 0 -5.94 -5.94 L11.7 6.9 M14 10.2 a4.2 4.2 0 0 0 -6.3 -0.45 L5 12.5 a4.2 4.2 0 0 0 5.94 5.94 L12.3 17.1" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M10 6.6 L12 4.6 A5.3 5.3 0 0 1 19.5 12.1 L16.2 15.4 Q13.4 18.1 10.2 15.5 M14 17.4 L12 19.4 A5.3 5.3 0 0 1 4.5 11.9 L7.8 8.6 Q10.6 5.9 13.8 8.5" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="180" y="700" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Link</text>
 <g transform="translate(228,636) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M8 7.2 L3.2 12 L8 16.8 M16 7.2 L20.8 12 L16 16.8 M13.6 4.6 L10.4 19.4" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M7 7.3 L2.3 12 L7 16.7 M17 7.3 L21.7 12 L17 16.7 M14.1 4 L9.9 20" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="252" y="700" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Code</text>
 <g transform="translate(300,636) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M7 10.4 H17 a2.4 2.4 0 0 1 2.4 2.4 V18.6 a2.4 2.4 0 0 1 -2.4 2.4 H7 a2.4 2.4 0 0 1 -2.4 -2.4 V12.8 a2.4 2.4 0 0 1 2.4 -2.4 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M7 10.4 H17 a2.4 2.4 0 0 1 2.4 2.4 V18.6 a2.4 2.4 0 0 1 -2.4 2.4 H7 a2.4 2.4 0 0 1 -2.4 -2.4 V12.8 a2.4 2.4 0 0 1 2.4 -2.4 Z M8 10.4 V7.4 a4 4 0 0 1 8 0 V10.4" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M10.5 15.4 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 Z" fill="#171c22"/>
+<path d="M7.4 10 H16.6 a3.4 3.4 0 0 1 3.4 3.4 V17.8 a3.4 3.4 0 0 1 -3.4 3.4 H7.4 a3.4 3.4 0 0 1 -3.4 -3.4 V13.4 a3.4 3.4 0 0 1 3.4 -3.4 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M7.4 10 H16.6 a3.4 3.4 0 0 1 3.4 3.4 V17.8 a3.4 3.4 0 0 1 -3.4 3.4 H7.4 a3.4 3.4 0 0 1 -3.4 -3.4 V13.4 a3.4 3.4 0 0 1 3.4 -3.4 Z M7.6 10 V7.3 A4.4 4.4 0 0 1 16.4 7.3 V10 M12 14.4 V17.2" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M10.5 14.5 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 Z" fill="#171c22"/>
 </g>
 <text x="324" y="700" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Lock</text>
 <g transform="translate(372,636) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M12 3.2 L19.2 6.1 V11.4 C19.2 15.9 16.3 19.3 12 20.8 C7.7 19.3 4.8 15.9 4.8 11.4 V6.1 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M12 3.2 L19.2 6.1 V11.4 C19.2 15.9 16.3 19.3 12 20.8 C7.7 19.3 4.8 15.9 4.8 11.4 V6.1 Z M8.8 12 L11 14.2 L15.3 9.9" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M12 2.4 Q15.6 5 20.1 5.4 V10.5 Q20 18 12 21.6 Q4 18 3.9 10.5 V5.4 Q8.4 5 12 2.4 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M12 2.4 Q15.6 5 20.1 5.4 V10.5 Q20 18 12 21.6 Q4 18 3.9 10.5 V5.4 Q8.4 5 12 2.4 Z M8.5 12 L11 14.5 L16 9.5" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="396" y="700" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Shield</text>
 <g transform="translate(444,636) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M9 4 H15 L14.2 9.4 L17.6 12.6 A1 1 0 0 1 16.9 14.4 H7.1 A1 1 0 0 1 6.4 12.6 L9.8 9.4 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M9 4 H15 L14.2 9.4 L17.6 12.6 A1 1 0 0 1 16.9 14.4 H7.1 A1 1 0 0 1 6.4 12.6 L9.8 9.4 Z M12 14.4 V20.6 M7.8 4 H16.2" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M7.5 3.5 H16.5 L15.8 10 L19 13.4 V15 H5 V13.4 L8.2 10 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M7.5 3.5 H16.5 L15.8 10 L19 13.4 V15 H5 V13.4 L8.2 10 Z M12 15 V21 M6.6 3.5 H17.4" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="468" y="700" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Pin</text>
 <g transform="translate(516,636) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M5.2 3.5 H18.8 a2.2 2.2 0 0 1 2.2 2.2 V8.3 a2.2 2.2 0 0 1 -2.2 2.2 H5.2 a2.2 2.2 0 0 1 -2.2 -2.2 V5.7 a2.2 2.2 0 0 1 2.2 -2.2 Z M5.2 13.5 H18.8 a2.2 2.2 0 0 1 2.2 2.2 V18.3 a2.2 2.2 0 0 1 -2.2 2.2 H5.2 a2.2 2.2 0 0 1 -2.2 -2.2 V15.7 a2.2 2.2 0 0 1 2.2 -2.2 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M5.2 3.5 H18.8 a2.2 2.2 0 0 1 2.2 2.2 V8.3 a2.2 2.2 0 0 1 -2.2 2.2 H5.2 a2.2 2.2 0 0 1 -2.2 -2.2 V5.7 a2.2 2.2 0 0 1 2.2 -2.2 Z M5.2 13.5 H18.8 a2.2 2.2 0 0 1 2.2 2.2 V18.3 a2.2 2.2 0 0 1 -2.2 2.2 H5.2 a2.2 2.2 0 0 1 -2.2 -2.2 V15.7 a2.2 2.2 0 0 1 2.2 -2.2 Z M11.5 7 H17.5 M11.5 17 H17.5" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M5.75 7 a1.15 1.15 0 1 0 2.3 0 a1.15 1.15 0 1 0 -2.3 0 Z" fill="#171c22"/>
-<path d="M5.75 17 a1.15 1.15 0 1 0 2.3 0 a1.15 1.15 0 1 0 -2.3 0 Z" fill="#171c22"/>
+<path d="M5.5 3 H18.5 a3 3 0 0 1 3 3 V7.2 a3 3 0 0 1 -3 3 H5.5 a3 3 0 0 1 -3 -3 V6 a3 3 0 0 1 3 -3 Z M5.5 13.8 H18.5 a3 3 0 0 1 3 3 V18 a3 3 0 0 1 -3 3 H5.5 a3 3 0 0 1 -3 -3 V16.8 a3 3 0 0 1 3 -3 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M5.5 3 H18.5 a3 3 0 0 1 3 3 V7.2 a3 3 0 0 1 -3 3 H5.5 a3 3 0 0 1 -3 -3 V6 a3 3 0 0 1 3 -3 Z M5.5 13.8 H18.5 a3 3 0 0 1 3 3 V18 a3 3 0 0 1 -3 3 H5.5 a3 3 0 0 1 -3 -3 V16.8 a3 3 0 0 1 3 -3 Z M12 6.6 H17 M12 17.4 H17" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5.7 6.6 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 Z" fill="#171c22"/>
+<path d="M5.7 17.4 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 Z" fill="#171c22"/>
 </g>
 <text x="540" y="700" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Server</text>
 <g transform="translate(12,726) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M3.4 12 a8.6 8.6 0 1 0 17.2 0 a8.6 8.6 0 1 0 -17.2 0 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M3.4 12 a8.6 8.6 0 1 0 17.2 0 a8.6 8.6 0 1 0 -17.2 0 Z M7.6 12 a4.4 4.4 0 1 0 8.8 0 a4.4 4.4 0 1 0 -8.8 0 Z M12 12 L18.08 5.92" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M10.7 12 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 Z" fill="#171c22"/>
-<path d="M15 15.5 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 Z" fill="#171c22"/>
+<path d="M12 12 V2.5 A9.5 9.5 0 0 1 19 5.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M2.5 12 a9.5 9.5 0 1 0 19 0 a9.5 9.5 0 1 0 -19 0 Z M16.7 13.7 A5 5 0 1 1 10.1 7.4 M12 12 L18.7 5.3" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M10.35 12 a1.65 1.65 0 1 0 3.3 0 a1.65 1.65 0 1 0 -3.3 0 Z" fill="#171c22"/>
 </g>
 <text x="36" y="790" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Radar</text>
 <g transform="translate(84,726) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M5 9 H19 M5 15 H19 M10 4 L8 20 M16 4 L14 20" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4 8 H21 M3 16 H20 M10 3 L7 21 M17 3 L14 21" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="108" y="790" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Hash</text>
 <g transform="translate(156,726) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M4.8 12 a7.2 7.2 0 1 0 14.4 0 a7.2 7.2 0 1 0 -14.4 0 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M4.8 12 a7.2 7.2 0 1 0 14.4 0 a7.2 7.2 0 1 0 -14.4 0 Z M12 2.5 V4.8 M12 19.2 V21.5 M2.5 12 H4.8 M19.2 12 H21.5" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M9.4 12 a2.6 2.6 0 1 0 5.2 0 a2.6 2.6 0 1 0 -5.2 0 Z" fill="#171c22"/>
+<path d="M4.3 12 a7.7 7.7 0 1 0 15.4 0 a7.7 7.7 0 1 0 -15.4 0 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M4.3 12 a7.7 7.7 0 1 0 15.4 0 a7.7 7.7 0 1 0 -15.4 0 Z M12 2 V5 M12 19 V22 M2 12 H5 M19 12 H22" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M9.2 12 a2.8 2.8 0 1 0 5.6 0 a2.8 2.8 0 1 0 -5.6 0 Z" fill="#171c22"/>
 </g>
 <text x="180" y="790" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Locate</text>
 <g transform="translate(228,726) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M4.5 7.2 V5 H19.5 V7.2 M12 5 V19 M9 19 H15" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4 8 V4.5 H20 V8 M12 5 V19.5 M8.7 19.5 H15.3" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="252" y="790" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Text</text>
 <g transform="translate(300,726) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M4 6 H20 M4 12 H16.6 a3.2 3.2 0 0 1 0 6.4 H12.6 M14.6 16.4 L12.6 18.4 L14.6 20.4 M4 18.4 H9" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M3 5 H21 M3 11 H17 A3.5 3.5 0 0 1 17 18 H11 L14 15 M11 18 L14 21 M3 17 H6" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="324" y="790" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Wrap</text>
 <g transform="translate(372,726) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M5.1 3.5 H15.6 L20.5 8.4 V18.9 A1.6 1.6 0 0 1 18.9 20.5 H5.1 A1.6 1.6 0 0 1 3.5 18.9 V5.1 A1.6 1.6 0 0 1 5.1 3.5 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M5.1 3.5 H15.6 L20.5 8.4 V18.9 A1.6 1.6 0 0 1 18.9 20.5 H5.1 A1.6 1.6 0 0 1 3.5 18.9 V5.1 A1.6 1.6 0 0 1 5.1 3.5 Z M7.6 3.5 V7.6 H14.4 V3.5 M7.6 20.5 V14.6 A1 1 0 0 1 8.6 13.6 H15.4 A1 1 0 0 1 16.4 14.6 V20.5" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M3.3 6.6 Q3.3 3.3 6.6 3.3 H15.8 L20.7 8.2 V17.4 Q20.7 20.7 17.4 20.7 H6.6 Q3.3 20.7 3.3 17.4 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M3.3 6.6 Q3.3 3.3 6.6 3.3 H15.8 L20.7 8.2 V17.4 Q20.7 20.7 17.4 20.7 H6.6 Q3.3 20.7 3.3 17.4 Z M8 3.5 V9 H15.5 V3.5 M7.6 20.5 V16 Q7.6 13.7 10 13.7 H14 Q16.4 13.7 16.4 16 V20.5" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="396" y="790" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Save</text>
 <g transform="translate(444,726) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M5.2 5.8 H18.8 a2.4 2.4 0 0 1 2.4 2.4 V15.8 a2.4 2.4 0 0 1 -2.4 2.4 H5.2 a2.4 2.4 0 0 1 -2.4 -2.4 V8.2 a2.4 2.4 0 0 1 2.4 -2.4 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M5.2 5.8 H18.8 a2.4 2.4 0 0 1 2.4 2.4 V15.8 a2.4 2.4 0 0 1 -2.4 2.4 H5.2 a2.4 2.4 0 0 1 -2.4 -2.4 V8.2 a2.4 2.4 0 0 1 2.4 -2.4 Z M9.4 14.4 H14.6" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M5.65 9.8 a0.95 0.95 0 1 0 1.9 0 a0.95 0.95 0 1 0 -1.9 0 Z" fill="#171c22"/>
-<path d="M9.25 9.8 a0.95 0.95 0 1 0 1.9 0 a0.95 0.95 0 1 0 -1.9 0 Z" fill="#171c22"/>
-<path d="M12.85 9.8 a0.95 0.95 0 1 0 1.9 0 a0.95 0.95 0 1 0 -1.9 0 Z" fill="#171c22"/>
-<path d="M16.45 9.8 a0.95 0.95 0 1 0 1.9 0 a0.95 0.95 0 1 0 -1.9 0 Z" fill="#171c22"/>
-<path d="M5.65 14.4 a0.95 0.95 0 1 0 1.9 0 a0.95 0.95 0 1 0 -1.9 0 Z" fill="#171c22"/>
-<path d="M16.45 14.4 a0.95 0.95 0 1 0 1.9 0 a0.95 0.95 0 1 0 -1.9 0 Z" fill="#171c22"/>
+<path d="M5.8 4.7 H18.2 a3.7 3.7 0 0 1 3.7 3.7 V15.6 a3.7 3.7 0 0 1 -3.7 3.7 H5.8 a3.7 3.7 0 0 1 -3.7 -3.7 V8.4 a3.7 3.7 0 0 1 3.7 -3.7 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M5.8 4.7 H18.2 a3.7 3.7 0 0 1 3.7 3.7 V15.6 a3.7 3.7 0 0 1 -3.7 3.7 H5.8 a3.7 3.7 0 0 1 -3.7 -3.7 V8.4 a3.7 3.7 0 0 1 3.7 -3.7 Z M8.2 15.5 H15.8" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5.1 8.7 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0 Z" fill="#171c22"/>
+<path d="M5.1 12 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0 Z" fill="#171c22"/>
+<path d="M9.1 8.7 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0 Z" fill="#171c22"/>
+<path d="M9.1 12 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0 Z" fill="#171c22"/>
+<path d="M13.1 8.7 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0 Z" fill="#171c22"/>
+<path d="M13.1 12 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0 Z" fill="#171c22"/>
+<path d="M17.1 8.7 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0 Z" fill="#171c22"/>
+<path d="M17.1 12 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0 Z" fill="#171c22"/>
 </g>
 <text x="468" y="790" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Keyboard</text>
 <g transform="translate(516,726) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M7.7 12 a4.3 4.3 0 1 0 8.6 0 a4.3 4.3 0 1 0 -8.6 0 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M7.7 12 a4.3 4.3 0 1 0 8.6 0 a4.3 4.3 0 1 0 -8.6 0 Z M12 2.6 V4.4 M12 19.6 V21.4 M2.6 12 H4.4 M19.6 12 H21.4 M5.35 5.35 L6.62 6.62 M17.38 17.38 L18.65 18.65 M5.35 18.65 L6.62 17.38 M17.38 6.62 L18.65 5.35" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M7.5 12 a4.5 4.5 0 1 0 9 0 a4.5 4.5 0 1 0 -9 0 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M7.5 12 a4.5 4.5 0 1 0 9 0 a4.5 4.5 0 1 0 -9 0 Z M12 2 V3.4 M12 20.6 V22 M2 12 H3.4 M20.6 12 H22 M5 5 L6.1 6.1 M17.9 17.9 L19 19 M5 19 L6.1 17.9 M17.9 6.1 L19 5" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <text x="540" y="790" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Sun</text>
 <g transform="translate(12,816) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M20.6 14.6 A8.6 8.6 0 1 1 9.4 3.4 A6.8 6.8 0 0 0 20.6 14.6 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M20.6 14.6 A8.6 8.6 0 1 1 9.4 3.4 A6.8 6.8 0 0 0 20.6 14.6 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M17.4 3.3 Q17.82 4.78 19.3 5.2 Q17.82 5.62 17.4 7.1 Q16.98 5.62 15.5 5.2 Q16.98 4.78 17.4 3.3 Z" fill="#171c22"/>
+<path d="M20.8 14.2 A9 9 0 1 1 9.8 3.2 A7.2 7.2 0 0 0 20.8 14.2 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M20.8 14.2 A9 9 0 1 1 9.8 3.2 A7.2 7.2 0 0 0 20.8 14.2 Z" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M16.9 3 Q17.6 5.5 20.1 6.2 Q17.6 6.9 16.9 9.4 Q16.2 6.9 13.7 6.2 Q16.2 5.5 16.9 3 Z" fill="#171c22"/>
 </g>
 <text x="36" y="880" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Moon</text>
 <g transform="translate(84,816) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M8.2 5.6 V18.4 A1 1 0 0 0 9.7 19.26 L19.9 12.86 A1 1 0 0 0 19.9 11.14 L9.7 4.74 A1 1 0 0 0 8.2 5.6 Z" fill="#171c22"/>
+<path d="M7 5.9 Q7 3.2 9.5 4.6 L20 10.6 Q22.2 12 20 13.4 L9.5 19.4 Q7 20.8 7 18.1 Z" fill="#171c22"/>
 </g>
 <text x="108" y="880" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Play</text>
 <g transform="translate(156,816) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M5.6 6.3 V17.7 A1 1 0 0 0 7.1 18.56 L15.5 13.3 A1.5 1.5 0 0 0 15.5 10.7 L7.1 5.44 A1 1 0 0 0 5.6 6.3 Z" fill="#171c22"/>
-<path d="M18.6 5.6 V18.4" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4 6 Q4 3.5 6 4.9 L14.9 10.7 Q16.9 12 14.9 13.3 L6 19.1 Q4 20.5 4 18 Z" fill="#171c22"/>
+<path d="M18.9 4.3 H18.9 a1.3 1.3 0 0 1 1.3 1.3 V18.4 a1.3 1.3 0 0 1 -1.3 1.3 H18.9 a1.3 1.3 0 0 1 -1.3 -1.3 V5.6 a1.3 1.3 0 0 1 1.3 -1.3 Z" fill="#171c22"/>
 </g>
 <text x="180" y="880" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">SkipNext</text>
 <g transform="translate(228,816) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M18.4 6.3 V17.7 A1 1 0 0 1 16.9 18.56 L8.5 13.3 A1.5 1.5 0 0 1 8.5 10.7 L16.9 5.44 A1 1 0 0 1 18.4 6.3 Z" fill="#171c22"/>
-<path d="M5.4 5.6 V18.4" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M20 6 Q20 3.5 18 4.9 L9.1 10.7 Q7.1 12 9.1 13.3 L18 19.1 Q20 20.5 20 18 Z" fill="#171c22"/>
+<path d="M5.1 4.3 H5.1 a1.3 1.3 0 0 1 1.3 1.3 V18.4 a1.3 1.3 0 0 1 -1.3 1.3 H5.1 a1.3 1.3 0 0 1 -1.3 -1.3 V5.6 a1.3 1.3 0 0 1 1.3 -1.3 Z" fill="#171c22"/>
 </g>
 <text x="252" y="880" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">SkipPrev</text>
 <g transform="translate(300,816) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M7.5 4.8 H8.7 a1.5 1.5 0 0 1 1.5 1.5 V17.7 a1.5 1.5 0 0 1 -1.5 1.5 H7.5 a1.5 1.5 0 0 1 -1.5 -1.5 V6.3 a1.5 1.5 0 0 1 1.5 -1.5 Z M15.3 4.8 H16.5 a1.5 1.5 0 0 1 1.5 1.5 V17.7 a1.5 1.5 0 0 1 -1.5 1.5 H15.3 a1.5 1.5 0 0 1 -1.5 -1.5 V6.3 a1.5 1.5 0 0 1 1.5 -1.5 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M7.5 4.8 H8.7 a1.5 1.5 0 0 1 1.5 1.5 V17.7 a1.5 1.5 0 0 1 -1.5 1.5 H7.5 a1.5 1.5 0 0 1 -1.5 -1.5 V6.3 a1.5 1.5 0 0 1 1.5 -1.5 Z M15.3 4.8 H16.5 a1.5 1.5 0 0 1 1.5 1.5 V17.7 a1.5 1.5 0 0 1 -1.5 1.5 H15.3 a1.5 1.5 0 0 1 -1.5 -1.5 V6.3 a1.5 1.5 0 0 1 1.5 -1.5 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M7.3 4 H8.4 a1.9 1.9 0 0 1 1.9 1.9 V18.1 a1.9 1.9 0 0 1 -1.9 1.9 H7.3 a1.9 1.9 0 0 1 -1.9 -1.9 V5.9 a1.9 1.9 0 0 1 1.9 -1.9 Z M15.6 4 H16.7 a1.9 1.9 0 0 1 1.9 1.9 V18.1 a1.9 1.9 0 0 1 -1.9 1.9 H15.6 a1.9 1.9 0 0 1 -1.9 -1.9 V5.9 a1.9 1.9 0 0 1 1.9 -1.9 Z" fill="#171c22"/>
 </g>
 <text x="324" y="880" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Pause</text>
 <g transform="translate(372,816) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M10 5.8 Q11.58 11.42 17.2 13 Q11.58 14.58 10 20.2 Q8.42 14.58 2.8 13 Q8.42 11.42 10 5.8 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M10 5.8 Q11.58 11.42 17.2 13 Q11.58 14.58 10 20.2 Q8.42 14.58 2.8 13 Q8.42 11.42 10 5.8 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M18 2.8 Q18.57 4.83 20.6 5.4 Q18.57 5.97 18 8 Q17.43 5.97 15.4 5.4 Q17.43 4.83 18 2.8 Z" fill="#171c22"/>
-<path d="M18.6 16.1 Q18.97 17.43 20.3 17.8 Q18.97 18.17 18.6 19.5 Q18.23 18.17 16.9 17.8 Q18.23 17.43 18.6 16.1 Z" fill="#171c22"/>
+<path d="M10 4.3 Q11.47 12.03 19.2 13.5 Q11.47 14.97 10 22.7 Q8.53 14.97 0.8 13.5 Q8.53 12.03 10 4.3 Z" fill="#171c22"/>
+<path d="M18.3 1.1 Q19.29 4.61 22.8 5.6 Q19.29 6.59 18.3 10.1 Q17.31 6.59 13.8 5.6 Q17.31 4.61 18.3 1.1 Z" fill="#171c22"/>
 </g>
 <text x="396" y="880" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Sparkles</text>
 <g transform="translate(444,816) scale(2)">
 <rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
-<path d="M12 3 A9 9 0 0 0 12 21 A2 2 0 0 0 13.6 17.8 A2 2 0 0 1 15.2 14.6 H17.6 A3.4 3.4 0 0 0 21 11.2 C21 6.6 17 3 12 3 Z" fill="#171c22" fill-opacity="0.22"/>
-<path d="M12 3 A9 9 0 0 0 12 21 A2 2 0 0 0 13.6 17.8 A2 2 0 0 1 15.2 14.6 H17.6 A3.4 3.4 0 0 0 21 11.2 C21 6.6 17 3 12 3 Z" fill="none" stroke="#171c22" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M6.25 11.4 a1.35 1.35 0 1 0 2.7 0 a1.35 1.35 0 1 0 -2.7 0 Z" fill="#171c22"/>
-<path d="M8.85 7.4 a1.35 1.35 0 1 0 2.7 0 a1.35 1.35 0 1 0 -2.7 0 Z" fill="#171c22"/>
-<path d="M13.45 7.4 a1.35 1.35 0 1 0 2.7 0 a1.35 1.35 0 1 0 -2.7 0 Z" fill="#171c22"/>
-<path d="M16.05 10.8 a1.35 1.35 0 1 0 2.7 0 a1.35 1.35 0 1 0 -2.7 0 Z" fill="#171c22"/>
+<path d="M11.6 21.3 A9.3 9.3 0 1 1 21.3 12 Q21 15.8 17.5 15.8 H14 Q11.6 15.8 13.1 18.4 Q14.4 21.3 11.6 21.3 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M11.6 21.3 A9.3 9.3 0 1 1 21.3 12 Q21 15.8 17.5 15.8 H14 Q11.6 15.8 13.1 18.4 Q14.4 21.3 11.6 21.3 Z" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5.55 11.8 a1.45 1.45 0 1 0 2.9 0 a1.45 1.45 0 1 0 -2.9 0 Z" fill="#171c22"/>
+<path d="M8.85 7.6 a1.45 1.45 0 1 0 2.9 0 a1.45 1.45 0 1 0 -2.9 0 Z" fill="#171c22"/>
+<path d="M13.95 8.1 a1.45 1.45 0 1 0 2.9 0 a1.45 1.45 0 1 0 -2.9 0 Z" fill="#171c22"/>
+<path d="M16.4 12 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 Z" fill="#171c22"/>
 </g>
 <text x="468" y="880" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Palette</text>
+<g transform="translate(516,816) scale(2)">
+<rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
+<path d="M7 20 V4 M3 8 L7 4 L11 8 M17 4 V20 M13 16 L17 20 L21 16" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="540" y="880" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Transfer</text>
+<g transform="translate(12,906) scale(2)">
+<rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
+<path d="M3.6 9 H3.6 a1.2 1.2 0 0 1 1.2 1.2 V13.8 a1.2 1.2 0 0 1 -1.2 1.2 H3.6 a1.2 1.2 0 0 1 -1.2 -1.2 V10.2 a1.2 1.2 0 0 1 1.2 -1.2 Z" fill="#171c22"/>
+<path d="M7.8 5.5 H7.8 a1.2 1.2 0 0 1 1.2 1.2 V17.3 a1.2 1.2 0 0 1 -1.2 1.2 H7.8 a1.2 1.2 0 0 1 -1.2 -1.2 V6.7 a1.2 1.2 0 0 1 1.2 -1.2 Z" fill="#171c22"/>
+<path d="M12 2 H12 a1.2 1.2 0 0 1 1.2 1.2 V20.8 a1.2 1.2 0 0 1 -1.2 1.2 H12 a1.2 1.2 0 0 1 -1.2 -1.2 V3.2 a1.2 1.2 0 0 1 1.2 -1.2 Z" fill="#171c22"/>
+<path d="M16.2 7 H16.2 a1.2 1.2 0 0 1 1.2 1.2 V15.8 a1.2 1.2 0 0 1 -1.2 1.2 H16.2 a1.2 1.2 0 0 1 -1.2 -1.2 V8.2 a1.2 1.2 0 0 1 1.2 -1.2 Z" fill="#171c22"/>
+<path d="M20.4 9 H20.4 a1.2 1.2 0 0 1 1.2 1.2 V13.8 a1.2 1.2 0 0 1 -1.2 1.2 H20.4 a1.2 1.2 0 0 1 -1.2 -1.2 V10.2 a1.2 1.2 0 0 1 1.2 -1.2 Z" fill="#171c22"/>
+</g>
+<text x="36" y="970" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Wave</text>
+<g transform="translate(84,906) scale(2)">
+<rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
+<path d="M5 6 H19 M5 10.5 H16 M5 15 H19 M5 19.5 H12" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="108" y="970" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">TextFile</text>
+<g transform="translate(156,906) scale(2)">
+<rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
+<path d="M6.5 3.5 H17.5 a4 4 0 0 1 4 4 V16.5 a4 4 0 0 1 -4 4 H6.5 a4 4 0 0 1 -4 -4 V7.5 a4 4 0 0 1 4 -4 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M6.5 3.5 H17.5 a4 4 0 0 1 4 4 V16.5 a4 4 0 0 1 -4 4 H6.5 a4 4 0 0 1 -4 -4 V7.5 a4 4 0 0 1 4 -4 Z M3 9 H21 M3 14.6 H21 M9.2 9 V20" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="180" y="970" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Table</text>
+<g transform="translate(228,906) scale(2)">
+<rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
+<path d="M2 8 Q12 -0.5 22 8 M5.4 12 Q12 6.4 18.6 12 M8.7 16 Q12 13.1 15.3 16" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M10.4 19.5 a1.6 1.6 0 1 0 3.2 0 a1.6 1.6 0 1 0 -3.2 0 Z" fill="#171c22"/>
+</g>
+<text x="252" y="970" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Wifi</text>
+<g transform="translate(300,906) scale(2)">
+<rect x="0" y="0" width="24" height="24" fill="#eef2f8"/>
+<path d="M3.5 10 L12 2.5 L20.5 10 V17.5 Q20.5 21 17 21 H7 Q3.5 21 3.5 17.5 Z" fill="#171c22" fill-opacity="0.24"/>
+<path d="M3.5 10 L12 2.5 L20.5 10 V17.5 Q20.5 21 17 21 H7 Q3.5 21 3.5 17.5 Z M10 20.5 V14.5 H14 V20.5" fill="none" stroke="#171c22" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="324" y="970" font-family="DejaVu Sans" font-size="10" text-anchor="middle" fill="#434a54">Home</text>
 </svg>

@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Тематический значок Android 13+: силуэт папки с листом и искрой одним цветом (его красит система). -->
+<!-- Силуэт для тематического значка. Выемки остаются прозрачными при системной окраске. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
-        android:pathData="M30,39.5a4.5,4.5 0,0 1,4.5 -4.5h9.6c2.6,0 3.4,5 6.2,5H73.5a4.5,4.5 0,0 1,4.5 4.5V69.5a4.5,4.5 0,0 1,-4.5 4.5H34.5a4.5,4.5 0,0 1,-4.5 -4.5ZM35,55.5a1,1 0,0 0,0 2h16a1,1 0,0 0,0 -2z" />
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M75.5,27q0.6,3.9 4.5,4.5q-3.9,0.6 -4.5,4.5q-0.6,-3.9 -4.5,-4.5q3.9,-0.6 4.5,-4.5z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M30 45 V41 Q30 34 37 34 H46 C51 34 51 39.5 56 39.5 H72 Q76 39.5 77 42 H61 C55 42 54 45 48 45 Z" />
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="M28.4 54 Q27.7 47.6 34.5 47.6 H48 C54 47.6 55 45 61 45 H73.8 Q80.3 45 79.6 51.3 L77.7 67.4 Q77 74 70.4 74 H37.6 Q31 74 30.3 67.4 Z M61.1 54.1 L58.4 56.6 A5.6 5.6 0 1 0 59.3 62.1 H53.9 V58.7 H63.1 C64.4 70.8 49.7 73.3 45.9 63.8 C42 54.5 53.8 46.1 61.1 54.1 Z" />
 </vector>

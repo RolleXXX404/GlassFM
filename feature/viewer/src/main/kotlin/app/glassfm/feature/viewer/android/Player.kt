@@ -36,6 +36,7 @@ internal class MediaController(context: Context) {
     val ui: StateFlow<PlayerUi> = _ui
 
     private var player: MediaPlayer? = null
+    private var startWhenReady = false
     private var surface: Surface? = null
     private var ticker: Job? = null
     private var meta: Job? = null
@@ -49,10 +50,9 @@ internal class MediaController(context: Context) {
 
     fun open(path: String, video: Boolean, autoplay: Boolean) {
         release()
-        _ui.value = PlayerUi()
-        _art.value = null
         val mp = MediaPlayer()
         player = mp
+        startWhenReady = autoplay
         mp.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -62,7 +62,8 @@ internal class MediaController(context: Context) {
         mp.setOnPreparedListener {
             if (player !== mp) return@setOnPreparedListener
             _ui.update { it.copy(ready = true, durationMs = mp.duration.toLong().coerceAtLeast(0), videoWidth = mp.videoWidth, videoHeight = mp.videoHeight) }
-            if (autoplay) play()
+            if (startWhenReady) play()
+            startWhenReady = false
         }
         mp.setOnVideoSizeChangedListener { _, w, h -> if (player === mp) _ui.update { it.copy(videoWidth = w, videoHeight = h) } }
         mp.setOnCompletionListener {
@@ -75,7 +76,8 @@ internal class MediaController(context: Context) {
         mp.setOnErrorListener { _, _, _ ->
             if (player === mp) {
                 stopTicker()
-                _ui.update { it.copy(playing = false, error = "Этот файл встроенный плеер не воспроизводит (кодек?) — откройте его в другом приложении") }
+                abandonFocus()
+                _ui.update { it.copy(ready = false, playing = false, error = "Не удалось воспроизвести файл. Попробуйте открыть его в другом приложении.") }
             }
             true
         }
@@ -148,15 +150,22 @@ internal class MediaController(context: Context) {
 
     fun pause() {
         val mp = player ?: return
+        // До onPrepared запрос позиции сам по себе способен перевести MediaPlayer в состояние ошибки.
+        startWhenReady = false
+        if (!_ui.value.ready) return
         if (_ui.value.playing) runCatching { mp.pause() }
         stopTicker()
+        abandonFocus()
         _ui.update { it.copy(playing = false, positionMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(it.positionMs)) }
     }
 
     fun seek(ms: Long) {
         val mp = player ?: return
-        runCatching { mp.seekTo(ms, MediaPlayer.SEEK_CLOSEST) }
-        _ui.update { it.copy(positionMs = ms) }
+        val current = _ui.value
+        if (!current.ready || current.durationMs <= 0) return
+        val target = ms.coerceIn(0L, current.durationMs)
+        runCatching { mp.seekTo(target, MediaPlayer.SEEK_CLOSEST) }
+            .onSuccess { _ui.update { it.copy(positionMs = target) } }
     }
 
     private fun startTicker() {
@@ -194,6 +203,8 @@ internal class MediaController(context: Context) {
     }
 
     fun release() {
+        startWhenReady = false
+        _art.value = null
         stopTicker()
         meta?.cancel()
         abandonFocus()

@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.CancellationException
 import kotlin.math.hypot
 import kotlin.math.max
 
@@ -51,9 +52,19 @@ internal fun ThemeReveal(dark: Boolean, content: @Composable (GlassPalette) -> U
     val wave = remember { Animatable(1f) }
     val origin = remember { floatArrayOf(Float.NaN, Float.NaN) }
 
+    var center by remember { mutableStateOf(Offset.Unspecified) }
+
     LaunchedEffect(target) {
         if (target === shown) return@LaunchedEffect
-        snapshot = runCatching { layer.toImageBitmap() }.getOrNull()
+        center = Offset(origin[0], origin[1])
+        snapshot = try {
+            layer.toImageBitmap()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Например, при пересоздании окна слой может быть уже освобождён.
+            null
+        }
         wave.snapTo(0f)
         shown = target
         if (snapshot != null) wave.animateTo(1f, tween(720, easing = CubicBezierEasing(0.3f, 0f, 0.15f, 1f)))
@@ -77,7 +88,7 @@ internal fun ThemeReveal(dark: Boolean, content: @Composable (GlassPalette) -> U
                 val old = snapshot ?: return@drawWithContent
                 val w = size.width
                 val h = size.height
-                val o = if (origin[0].isNaN()) Offset(w / 2f, h / 2f) else Offset(origin[0], origin[1])
+                val o = if (center == Offset.Unspecified) Offset(w / 2f, h / 2f) else center
                 val far = hypot(max(o.x, w - o.x), max(o.y, h - o.y))
                 val r = far * wave.value
                 val hole = Path().apply {

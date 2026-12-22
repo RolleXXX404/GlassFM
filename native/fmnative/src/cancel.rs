@@ -1,52 +1,50 @@
-//! Отмена долгих обходов: Kotlin зовёт nativeCancel(token), обход проверяет флаг
-//! каждые несколько сотен записей. Токен 0 — «без отмены».
+//! У каждого обхода свой флаг. Мьютекс нужен только при регистрации, отмене и
+//! завершении. Токен 0 отключает отмену. Сигнал может прийти до начала обхода.
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
-static CANCELLED: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+static FLAGS: LazyLock<Mutex<HashMap<i64, Arc<AtomicBool>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn flag(token: i64) -> Arc<AtomicBool> {
+    let mut flags = FLAGS.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(flags.entry(token).or_default())
+}
 
 pub fn cancel(token: i64) {
-    if token == 0 {
-        return;
-    }
-    if let Ok(mut v) = CANCELLED.lock() {
-        if !v.contains(&token) {
-            v.push(token);
-        }
+    if token != 0 {
+        flag(token).store(true, Ordering::Relaxed);
     }
 }
 
 pub fn forget(token: i64) {
-    if let Ok(mut v) = CANCELLED.lock() {
-        v.retain(|t| *t != token);
+    if token != 0 {
+        FLAGS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&token);
     }
-}
-
-fn is_cancelled(token: i64) -> bool {
-    token != 0 && CANCELLED.lock().map(|v| v.contains(&token)).unwrap_or(false)
 }
 
 pub struct Checker {
     token: i64,
-    counter: u32,
-    stopped: bool,
+    flag: Option<Arc<AtomicBool>>,
 }
 
 impl Checker {
     pub fn new(token: i64) -> Self {
-        Checker { token, counter: 0, stopped: false }
+        Self {
+            token,
+            flag: (token != 0).then(|| flag(token)),
+        }
     }
 
-    /// true — обход пора прекращать.
-    pub fn stop(&mut self) -> bool {
-        if self.stopped {
-            return true;
-        }
-        self.counter = self.counter.wrapping_add(1);
-        if self.counter.is_multiple_of(256) && is_cancelled(self.token) {
-            self.stopped = true;
-        }
-        self.stopped
+    pub fn stop(&self) -> bool {
+        self.flag
+            .as_ref()
+            .is_some_and(|f| f.load(Ordering::Relaxed))
     }
 }
 

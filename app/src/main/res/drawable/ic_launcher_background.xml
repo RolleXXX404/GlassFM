@@ -1,31 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Тот же «живой» фон, что в тёмной теме приложения: глубокая вода, бирюзовое, фиолетовое и янтарное пятна. -->
+<!-- Свет за стеклом. Маска системы обрезает края фона. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M0,0h108v108h-108z">
+    <path android:pathData="M0 0 H108 V108 H0 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="0" android:endY="108"
-                android:startColor="#FF0A1E28" android:endColor="#FF050F15" />
+            <gradient android:type="linear" android:startX="0" android:startY="8" android:endX="96" android:endY="90"
+                android:startColor="#0A1A3A" android:endColor="#101936" />
         </aapt:attr>
     </path>
-    <path android:pathData="M0,0h108v108h-108z">
+    <path android:pathData="M0 0 H108 V108 H0 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="radial" android:centerX="20" android:centerY="18"
-                android:gradientRadius="78" android:startColor="#BF3DD6C6" android:endColor="#003DD6C6" />
+            <gradient android:type="radial" android:centerX="19" android:centerY="15" android:gradientRadius="72"
+                android:startColor="#EF17A59F" android:endColor="#001790A5" />
         </aapt:attr>
     </path>
-    <path android:pathData="M0,0h108v108h-108z">
+    <path android:pathData="M0 0 H108 V108 H0 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="radial" android:centerX="98" android:centerY="70"
-                android:gradientRadius="70" android:startColor="#A67C6CFF" android:endColor="#007C6CFF" />
+            <gradient android:type="radial" android:centerX="91" android:centerY="86" android:gradientRadius="62"
+                android:startColor="#DD4158D8" android:endColor="#004158D8" />
         </aapt:attr>
     </path>
-    <path android:pathData="M0,0h108v108h-108z">
+    <path android:strokeColor="#254EECFF" android:strokeWidth="0.6" android:strokeLineCap="round"
+        android:pathData="M0 69 C30 49 75 67 108 15 V108 H0 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="radial" android:centerX="36" android:centerY="112"
-                android:gradientRadius="60" android:startColor="#73FFB454" android:endColor="#00FFB454" />
+            <gradient android:type="linear" android:startX="50" android:startY="46" android:endX="74" android:endY="97"
+                android:startColor="#277CEAFF" android:endColor="#000A1730" />
         </aapt:attr>
     </path>
 </vector>

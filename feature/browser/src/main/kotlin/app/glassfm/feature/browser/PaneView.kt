@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -27,19 +29,22 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +54,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,33 +70,69 @@ import app.glassfm.core.designsystem.GlassTextField
 import app.glassfm.core.designsystem.LocalRemoteNav
 import app.glassfm.core.designsystem.Radius
 import app.glassfm.core.designsystem.Spacing
+import app.glassfm.core.designsystem.ThinProgress
 import app.glassfm.core.designsystem.accentBorder
+import app.glassfm.core.designsystem.fadeSlideIn
 import app.glassfm.core.designsystem.floating
+import app.glassfm.core.designsystem.focusRing
 import app.glassfm.core.designsystem.glass
+import app.glassfm.core.designsystem.pulse
 import app.glassfm.core.designsystem.shimmer
 import app.glassfm.core.designsystem.twinkle
-import app.glassfm.core.designsystem.focusRing
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Location
 import app.glassfm.core.model.ViewMode
 import app.glassfm.core.model.formatBytes
 import app.glassfm.core.model.objectsLabel
 
+internal sealed class PaneScroll(val mode: ViewMode) {
+    abstract val index: Int
+    abstract val offset: Int
+
+    class Rows(mode: ViewMode, first: Int, pixels: Int) : PaneScroll(mode) {
+        val state = LazyListState(first, pixels)
+        override val index get() = state.firstVisibleItemIndex
+        override val offset get() = state.firstVisibleItemScrollOffset
+    }
+
+    class Tiles(first: Int, pixels: Int) : PaneScroll(ViewMode.GRID) {
+        val state = LazyGridState(first, pixels)
+        override val index get() = state.firstVisibleItemIndex
+        override val offset get() = state.firstVisibleItemScrollOffset
+    }
+}
+
 /**
- * Запомненная прокрутка мест панели: «назад» возвращает туда, где были (как в Dolphin).
- * Помнит последние [LIMIT] мест — за долгий сеанс иначе копились бы состояния всех посещённых папок.
+ * История одной панели. Ушли с экрана — храним только числа, без ссылок на разметку.
+ * При смене вида старая и новая разметки ненадолго существуют одновременно, поэтому
+ * передаём индекс первого видимого файла, а у каждой разметки остаётся свой список.
  */
 class ScrollMemory {
-    // Обычные карты: наблюдать за ними незачем, а запись из композиции не должна её перезапускать.
-    val lists: MutableMap<String, LazyListState> = recent()
-    val grids: MutableMap<String, LazyGridState> = recent()
+    private data class Position(val mode: ViewMode, val index: Int, val offset: Int)
 
-    private companion object {
-        const val LIMIT = 64
+    private val places = object : LinkedHashMap<String, Position>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Position>) = size > 64
+    }
+    private var currentKey = ""
+    private var current: PaneScroll? = null
 
-        fun <T> recent(): MutableMap<String, T> = object : LinkedHashMap<String, T>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, T>) = size > LIMIT
-        }
+    internal fun forView(key: String, mode: ViewMode): PaneScroll {
+        // При переходе в две панели новое дерево появляется до удаления старого.
+        // Даже для того же вида ему нужен собственный объект прокрутки.
+        current?.let(::release)
+        val previous = places[key]
+        val first = previous?.index ?: 0
+        val offset = if (previous?.mode == mode) previous.offset else 0
+        val next = if (mode == ViewMode.GRID) PaneScroll.Tiles(first, offset) else PaneScroll.Rows(mode, first, offset)
+        currentKey = key
+        current = next
+        return next
+    }
+
+    internal fun release(scroll: PaneScroll) {
+        if (current !== scroll) return
+        places[currentKey] = Snapshot.withoutReadObservation { Position(scroll.mode, scroll.index, scroll.offset) }
+        current = null
     }
 }
 
@@ -112,7 +154,7 @@ fun PaneView(
     onAction: (WsAction) -> Unit,
     memory: ScrollMemory,
     modifier: Modifier = Modifier,
-    bottomPadding: Int = 120,
+    bottomPadding: Int = 4,
 ) {
     val location = pane.location
     val cb = remember(pane.id, location, onAction) {
@@ -131,20 +173,20 @@ fun PaneView(
         if (showHeader) PaneHeader(pane, look.roots, active) { onAction(WsAction.FocusPane(pane.id)) }
         if (pane.filter != null) FilterField(pane, onAction)
         if (pane.loading && pane.items != null) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = GlassColors.Aqua, trackColor = Color.Transparent)
+            ThinProgress(null, Modifier.fillMaxWidth().padding(horizontal = Spacing.l).height(2.dp))
         } else {
             Spacer(Modifier.height(2.dp))
         }
         Box(Modifier.weight(1f)) {
             val items = pane.items
             when {
-                items == null -> Skeleton(look.mode)
                 pane.error != null -> ErrorBox(pane.error, pane.location, onAction)
+                items == null -> Skeleton(look.mode)
                 items.isEmpty() -> EmptyBox(pane)
-                else -> Items(pane, items, look.mode, look.thumbnails, look.folderCounts, cb, memory, bottomPadding)
+                else -> Items(pane, items, look.mode, look.thumbnails, look.folderCounts, cb, memory, bottomPadding, active)
             }
         }
-        StatusLine(pane)
+        if (showHeader) StatusLine(pane)
     }
 }
 
@@ -158,52 +200,58 @@ private fun Items(
     cb: ItemCallbacks,
     memory: ScrollMemory,
     bottomPadding: Int,
+    active: Boolean,
 ) {
     val key = pane.location.key
     // Момент появления: по нему элементы въезжают каскадом сразу после входа в место.
-    val appear = remember(pane.appear) { Appear(pane.appear) }
+    val appear = remember(pane.id, pane.appear) { Appear(pane.appear) }
     AppearWindow(appear)
     // Смена вида — мягкий наплыв: новое проявляется с лёгким приближением.
+    val scroll = remember(memory, key, mode) { memory.forView(key, mode) }
+    DisposableEffect(scroll) { onDispose { memory.release(scroll) } }
     AnimatedContent(
-        mode,
-        transitionSpec = { (fadeIn(tween(260, delayMillis = 60)) + scaleIn(tween(320), initialScale = 0.94f)) togetherWith fadeOut(tween(160)) },
+        scroll,
+        contentKey = { it.mode },
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+        transitionSpec = { (fadeIn(tween(180, delayMillis = 45)) + scaleIn(tween(240), initialScale = 0.975f)) togetherWith fadeOut(tween(105)) },
         label = "mode",
     ) { shown ->
         when (shown) {
-            ViewMode.GRID -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                // Сколько колонок даст Adaptive(108): волна каскада идёт по диагонали — строка + столбец.
-                val columns = (((maxWidth - Spacing.m * 2 + 10.dp) / (108.dp + 10.dp)).toInt()).coerceAtLeast(1)
-                val state = memory.grids.getOrPut(key) { LazyGridState() }
-                val entry = entryFocus(pane.location, ViewMode.GRID) { state.firstVisibleItemIndex }
+            is PaneScroll.Tiles -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                val columns = gridColumns(maxWidth)
+                val state = shown.state
+                val entry = entryFocus(pane.location, shown, active && shown === scroll && pane.filter == null)
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(108.dp),
+                    columns = GridCells.Fixed(columns),
                     state = state,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = Spacing.m, end = Spacing.m, top = Spacing.xs, bottom = bottomPadding.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.s),
                 ) {
                     itemsIndexed(items, key = { _, it -> it.path }) { index, item ->
                         val wave = index / columns + index % columns
-                        FileTile(item, item.path in pane.selected, pane.selectionMode, thumbnails, cb, Modifier.animateItem().then(entry(index)), folderCounts, appear, wave)
+                        FileTile(item, item.path in pane.selected, pane.selectionMode, thumbnails, cb, Modifier.animateItem(fadeInSpec = null).then(entry(index)), folderCounts, appear, wave)
                     }
                 }
             }
-            ViewMode.LIST, ViewMode.COMPACT -> {
-                val state = memory.lists.getOrPut(key) { LazyListState() }
-                val entry = entryFocus(pane.location, shown) { state.firstVisibleItemIndex }
+            is PaneScroll.Rows -> {
+                val state = shown.state
+                val entry = entryFocus(pane.location, shown, active && shown === scroll && pane.filter == null)
                 LazyColumn(
                     state = state,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = Spacing.m, end = Spacing.m, top = Spacing.xs, bottom = bottomPadding.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (shown == ViewMode.LIST) Spacing.s else 0.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.xs)
+                        .wrapContentHeight(Alignment.Top)
+                        .glass(RoundedCornerShape(Radius.xl), fill = 0.072f, scrim = 0.28f),
+                    contentPadding = PaddingValues(top = Spacing.xs, bottom = bottomPadding.dp),
                 ) {
                     itemsIndexed(items, key = { _, it -> it.path }) { index, item ->
                         val selected = item.path in pane.selected
-                        if (shown == ViewMode.LIST) {
-                            FileRow(item, pane.location, selected, pane.selectionMode, thumbnails, folderCounts, cb, Modifier.animateItem().then(entry(index)), appear, index)
+                        if (shown.mode == ViewMode.LIST) {
+                            FileRow(item, pane.location, selected, pane.selectionMode, thumbnails, folderCounts, cb, Modifier.animateItem(fadeInSpec = null).then(entry(index)), appear, index)
                         } else {
-                            CompactRow(item, pane.location, selected, pane.selectionMode, thumbnails, folderCounts, cb, Modifier.animateItem().then(entry(index)), appear, index)
+                            CompactRow(item, pane.location, selected, pane.selectionMode, thumbnails, folderCounts, cb, Modifier.animateItem(fadeInSpec = null).then(entry(index)), appear, index)
                         }
                     }
                 }
@@ -218,13 +266,14 @@ private fun Items(
  * Поиск не трогаем: его ключ меняется с каждой буквой, а фокус нужен полю ввода.
  */
 @Composable
-private fun entryFocus(location: Location, mode: ViewMode, firstVisible: () -> Int): (Int) -> Modifier {
-    if (!LocalRemoteNav.current || location is Location.Search) return { Modifier }
+private fun entryFocus(location: Location, scroll: PaneScroll, active: Boolean): (Int) -> Modifier {
+    if (!LocalRemoteNav.current || location is Location.Search || !active) return { Modifier }
+    val mode = scroll.mode
     val requester = remember(location.key, mode) { FocusRequester() }
     var target by remember(location.key, mode) { mutableIntStateOf(-1) }
     // При смене вида список элементов новый — фокус опять на первый видимый, иначе с пульта он теряется.
     LaunchedEffect(location.key, mode) {
-        target = firstVisible()
+        target = scroll.index
         // Два кадра: перекомпоновка вешает focusRequester на элемент, затем он уже на экране.
         repeat(2) { withFrameNanos { } }
         runCatching { requester.requestFocus() }
@@ -232,38 +281,57 @@ private fun entryFocus(location: Location, mode: ViewMode, firstVisible: () -> I
     return { index -> if (index == target) Modifier.focusRequester(requester) else Modifier }
 }
 
-/** Пока содержимое грузится — заглушки той же формы, что и элементы, с бегущим светом. */
+/** Сетка и её скелет всегда используют одно и то же число колонок. */
+@Composable
+private fun gridColumns(width: androidx.compose.ui.unit.Dp): Int {
+    val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.75f)
+    val min = 100.dp * fontScale
+    return ((width - Spacing.m * 2 + Spacing.s) / (min + Spacing.s)).toInt().coerceAtLeast(1)
+}
+
 @Composable
 private fun Skeleton(mode: ViewMode) {
-    val block = GlassColors.Tint.copy(alpha = 0.08f)
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = Spacing.m, vertical = Spacing.xs).shimmer(),
-        verticalArrangement = Arrangement.spacedBy(if (mode == ViewMode.GRID) 10.dp else Spacing.s),
-    ) {
-        if (mode == ViewMode.GRID) {
-            repeat(3) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    repeat(3) {
-                        Column(Modifier.weight(1f).glass(RoundedCornerShape(22.dp), fill = 0.05f).padding(7.dp)) {
-                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)).background(block))
-                            Spacer(Modifier.height(8.dp))
-                            Box(Modifier.fillMaxWidth(0.8f).height(10.dp).clip(CircleShape).background(block).align(Alignment.CenterHorizontally))
-                            Spacer(Modifier.height(10.dp))
-                        }
+    val block = GlassColors.Tint.copy(alpha = 0.095f)
+    if (mode == ViewMode.GRID) {
+        BoxWithConstraints(Modifier.fillMaxSize().shimmer()) {
+            val count = gridColumns(maxWidth)
+            LazyVerticalGrid(
+                GridCells.Fixed(count), contentPadding = PaddingValues(horizontal = Spacing.m, vertical = Spacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.s),
+            ) {
+                items(count * 4) {
+                    Column(
+                        Modifier.fillMaxWidth().glass(RoundedCornerShape(Radius.l), fill = 0.07f).padding(Spacing.s),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(1.18f).clip(RoundedCornerShape(Radius.m)).background(block))
+                        Spacer(Modifier.height(Spacing.m))
+                        Box(Modifier.fillMaxWidth(0.72f).height(12.dp).clip(CircleShape).background(block))
+                        Spacer(Modifier.height(Spacing.s))
+                        Box(Modifier.fillMaxWidth(0.45f).height(9.dp).clip(CircleShape).background(block))
+                        Spacer(Modifier.height(Spacing.m))
                     }
                 }
             }
-        } else {
-            repeat(8) { i ->
+        }
+    } else {
+        val compact = mode == ViewMode.COMPACT
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = Spacing.m, vertical = Spacing.xs)
+                .glass(RoundedCornerShape(Radius.xl), fill = 0.072f, scrim = 0.28f).shimmer(),
+        ) {
+            items(24) { i ->
                 Row(
-                    Modifier.fillMaxWidth().glass(RoundedCornerShape(Radius.l), fill = 0.05f).padding(horizontal = Spacing.m, vertical = 11.dp),
+                    Modifier.fillMaxWidth().height(if (compact) 44.dp else 68.dp).padding(horizontal = Spacing.l),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(block))
+                    Box(Modifier.size(if (compact) 28.dp else 42.dp).clip(RoundedCornerShape(Radius.s)).background(block))
                     Column(Modifier.padding(start = Spacing.m)) {
-                        Box(Modifier.fillMaxWidth(0.55f - (i % 3) * 0.08f).height(11.dp).clip(CircleShape).background(block))
-                        Spacer(Modifier.height(7.dp))
-                        Box(Modifier.fillMaxWidth(0.3f).height(9.dp).clip(CircleShape).background(block))
+                        Box(Modifier.fillMaxWidth(0.55f - (i % 3) * 0.08f).height(12.dp).clip(CircleShape).background(block))
+                        if (!compact) {
+                            Spacer(Modifier.height(Spacing.s))
+                            Box(Modifier.fillMaxWidth(0.3f).height(9.dp).clip(CircleShape).background(block))
+                        }
                     }
                 }
             }
@@ -277,10 +345,17 @@ private fun PaneHeader(pane: PaneUi, roots: Map<String, String>, active: Boolean
         Modifier
             .fillMaxWidth()
             .itemGestures(false, onFocus, onFocus, onFocus, onFocus)
-            .padding(horizontal = Spacing.m, vertical = 6.dp),
+            .heightIn(min = 40.dp).padding(horizontal = Spacing.m, vertical = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val icon = if (pane.location is Location.Folder) GlassIcons.Folder else GlassIcons.Search
+        val icon = when (val loc = pane.location) {
+            is Location.Folder -> GlassIcons.Folder
+            is Location.Archive -> GlassIcons.Archive
+            is Location.Category -> categoryIcon(loc.category) ?: GlassIcons.File
+            Location.Recent -> GlassIcons.Clock
+            Location.Trash -> GlassIcons.Trash
+            is Location.Search -> GlassIcons.Search
+        }
         Icon(icon, null, Modifier.size(16.dp), tint = if (active) GlassColors.Aqua else GlassColors.TextLow)
         Text(
             pane.location.title(roots),
@@ -321,7 +396,6 @@ private fun StatusLine(pane: PaneUi) {
             if (pane.filter != null && pane.total > items.size) add("из ${pane.total}")
             if (pane.truncated) add("показаны первые ${items.size}")
         }
-        pane.space?.let { (free, total) -> if (total > 0) add("свободно ${formatBytes(free)} из ${formatBytes(total)}") }
     }.joinToString(" · ")
     Text(
         text,
@@ -343,13 +417,16 @@ private fun EmptyBox(pane: PaneUi) {
         else -> null
     }
     val (title, hint) = when (val loc = pane.location) {
-        is Location.Search -> "Ничего не найдено" to "Попробуйте другое слово, маску «*.pdf» или искать во всём хранилище"
-        Location.Trash -> "Корзина пуста" to "Удалённое лежит здесь, пока его не очистят"
+        is Location.Search -> "Ничего не найдено" to "Измените запрос или расширьте область поиска"
+        Location.Trash -> "Корзина пуста" to "Здесь можно восстановить удалённые файлы"
         Location.Recent -> "Недавних файлов нет" to null
         is Location.Category -> "Нет файлов: ${loc.category.label.lowercase()}" to null
-        else -> if (pane.filter != null && pane.total > 0) "Ничего не подходит под фильтр" to null
-        else if (pane.hidden > 0) "Здесь только скрытые объекты" to "Покажите их: меню ⋮ → «Показывать скрытые»"
-        else "Папка пуста" to "Создайте папку или файл кнопкой «+»"
+        else -> when {
+            !pane.filter.isNullOrEmpty() && pane.total > 0 -> "Нет совпадений" to "Измените фильтр по имени"
+            pane.hidden > 0 -> "Здесь только скрытые объекты" to "Откройте меню и выберите «Показывать скрытые»"
+            loc is Location.Archive -> "В архиве нет объектов" to null
+            else -> "Папка пуста" to "Создайте папку или файл кнопкой «+»"
+        }
     }
     CenterMessage(title, hint, icon)
 }
@@ -364,7 +441,7 @@ private fun ErrorBox(error: PaneError, location: Location, onAction: (WsAction) 
             runCatching { actions.requestFocus() }
         }
     }
-    Column(Modifier.fillMaxSize().padding(Spacing.xl), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.l).fadeSlideIn(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Icon(if (error.kind == ErrorKind.PASSWORD) GlassIcons.Lock else GlassIcons.Warning, null, Modifier.size(40.dp), tint = GlassColors.Amber)
         Spacer(Modifier.height(Spacing.m))
         Text(error.message, textAlign = TextAlign.Center, color = GlassColors.TextHigh)
@@ -390,10 +467,10 @@ private fun ErrorBox(error: PaneError, location: Location, onAction: (WsAction) 
  */
 @Composable
 fun CenterMessage(title: String, hint: String? = null, icon: ImageVector? = null) {
-    Column(Modifier.fillMaxSize().padding(Spacing.xl), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.l).fadeSlideIn(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(Modifier.size(156.dp), contentAlignment = Alignment.Center) {
             val glow = if (icon == null) GlassColors.palette.folderBottom else GlassColors.Aqua
-            Box(Modifier.size(150.dp).clip(CircleShape).background(Brush.radialGradient(listOf(glow.copy(alpha = 0.30f), glow.copy(alpha = 0.08f), Color.Transparent))))
+            Box(Modifier.size(150.dp).pulse(intensity = 0.06f, durationMs = 3800).clip(CircleShape).background(Brush.radialGradient(listOf(glow.copy(alpha = 0.30f), glow.copy(alpha = 0.08f), Color.Transparent))))
             Box(Modifier.floating(), contentAlignment = Alignment.Center) {
                 if (icon == null) {
                     FolderArt(100.dp, papers = false)

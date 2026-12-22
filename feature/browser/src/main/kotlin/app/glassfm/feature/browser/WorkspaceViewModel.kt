@@ -3,9 +3,12 @@ package app.glassfm.feature.browser
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.glassfm.core.archive.ArchiveFormat
+import app.glassfm.core.fs.Answer
+import app.glassfm.core.fs.Choice
 import app.glassfm.core.fs.OpControl
 import app.glassfm.core.fs.OpKind
 import app.glassfm.core.fs.OpSummary
+import app.glassfm.core.fs.Prompt
 import app.glassfm.core.fs.Transfer
 import app.glassfm.core.fs.humanMessage
 import app.glassfm.core.model.ArchivePaths
@@ -253,9 +256,10 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         when {
             dialog.value != null -> closeDialog()
             pathEdit.value != null -> pathEdit.value = null
+            ui.selected.isNotEmpty() -> pane.clearSelection()
+            search.value?.showFilters == true -> search.update { it?.copy(showFilters = false) }
             search.value != null -> closeSearch()
             ui.filter != null -> pane.setFilter(null)
-            ui.selected.isNotEmpty() -> pane.clearSelection()
             pane.back() -> Unit
             pane.up() -> Unit
             tabs.value.size > 1 -> closeTab(tab.id)
@@ -844,6 +848,36 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
                 message = { s -> "Скопировано: ${count(s.transfers.size)}" },
             ) { env.ops.copy(paths, target, it) }
         }
+    }
+
+    /**
+     * Просмотрщик предлагает только перемещение в корзину. Диалоги обозревателя под ним
+     * не видны, поэтому при недоступности корзины пропускаем файл без удаления.
+     * Службу запускает видимый экран, отмена остаётся доступной после возврата.
+     */
+    fun trashFromViewer(path: String, onResult: (Boolean) -> Unit): Boolean {
+        if (!env.settings.value.useTrash || Paths.isRemote(path) || ArchivePaths.split(path) != null ||
+            pane.location == Location.Trash || pane.location is Location.Archive
+        ) {
+            onResult(false)
+            return false
+        }
+        val op = env.queue.start(OpKind.TRASH, "В корзину · ${Paths.name(path)}") { control ->
+            env.ops.moveToTrash(listOf(path), object : OpControl by control {
+                override suspend fun ask(prompt: Prompt) = Answer(Choice.SKIP)
+            })
+        }
+        viewModelScope.launch {
+            val entry = op.result.await()?.trashed?.singleOrNull { it.original == path }
+            if (entry != null) {
+                if (paneUi.selected == setOf(path)) pane.clearSelection()
+                pushUndo(UndoAction.RestoreTrashed("Вернуть из корзины", listOf(entry.trashedPath)))
+                snack("«${Paths.name(path)}» в корзине", undo = true)
+            }
+            refreshAfterOp()
+            onResult(entry != null)
+        }
+        return true
     }
 
     private fun trash(paths: List<String>) {

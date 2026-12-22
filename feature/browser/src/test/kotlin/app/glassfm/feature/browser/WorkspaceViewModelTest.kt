@@ -22,6 +22,7 @@ import app.glassfm.core.model.SavedTabs
 import app.glassfm.core.model.SearchQuery
 import app.glassfm.core.model.StorageAnalysis
 import app.glassfm.core.model.StorageVolume
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,9 +30,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -190,6 +191,34 @@ class WorkspaceViewModelTest {
         assertTrue(File(root, "b.txt").exists())
     }
 
+    private fun viewerTrash(path: String) = runBlocking(main) {
+        val result = CompletableDeferred<Boolean>()
+        vm.trashFromViewer(path) { result.complete(it) }
+        withTimeout(5000) { result.await() }
+    }
+
+    @Test
+    fun `viewer reports success only after moving to trash and supports undo`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        assertTrue(viewerTrash(p("A.txt")))
+        assertFalse(File(p("A.txt")).exists())
+        await("удалено") { ready(it) && it.undoLabel != null && "A.txt" !in names(it) }
+        act(WsAction.Undo)
+        await("возврат из корзины") { ready(it) && "A.txt" in names(it) }
+        assertEquals("a", File(p("A.txt")).readText())
+    }
+
+    @Test
+    fun `unavailable or disabled trash cannot delete a file from viewer`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        val outside = tmp.newFile("outside.jpg").apply { writeText("photo") }
+        assertFalse(viewerTrash(outside.path))
+        assertEquals("photo", outside.readText())
+        env.updateSettings { it.copy(useTrash = false, confirmPermanentDelete = false) }
+        assertFalse(viewerTrash(p("A.txt")))
+        assertEquals("a", File(p("A.txt")).readText())
+    }
+
     @Test
     fun `trash shows the item in the trash and undo restores it`() {
         await("листинг") { ready(it) && names(it).isNotEmpty() }
@@ -212,6 +241,23 @@ class WorkspaceViewModelTest {
         assertEquals(listOf("report.txt"), names(found))
         act(WsAction.CloseSearch)
         await("назад к папке") { (it.activePane.location as? Location.Folder)?.path == root.path && it.search == null }
+    }
+
+    @Test
+    fun `back clears selection and closes filters before leaving search`() {
+        await("листинг") { ready(it) && names(it).isNotEmpty() }
+        act(WsAction.OpenSearch)
+        act(WsAction.ToggleSearchFilters)
+        act(WsAction.UpdateSearch(SearchQuery("report"), SearchScope.HERE))
+        val found = await("найдено") { it.activePane.location is Location.Search && ready(it) && names(it).isNotEmpty() }
+        act(WsAction.Tap(found.activePane.id, item("report.txt")))
+        await("выделение") { it.activePane.selected.isNotEmpty() }
+        assertTrue(runBlocking(main) { vm.handleBack() })
+        await("фильтры остаются") { it.activePane.selected.isEmpty() && it.search?.showFilters == true }
+        assertTrue(runBlocking(main) { vm.handleBack() })
+        await("результаты остаются") { it.search?.showFilters == false && names(it) == listOf("report.txt") }
+        assertTrue(runBlocking(main) { vm.handleBack() })
+        await("исходная папка") { (it.activePane.location as? Location.Folder)?.path == root.path && it.search == null }
     }
 
     @Test

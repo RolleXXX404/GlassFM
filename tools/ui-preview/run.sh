@@ -2,11 +2,13 @@
 # Стенд интерфейса Glass FM: экраны под Compose Desktop → PNG, без телефона и без Gradle.
 #
 # Экраны — настоящие (компилируются из исходников модулей), данные — образцы из src/harness.
-# Подменены только миниатюры (рисуются градиентом) — на хосте нет ThumbnailUtils.
+# На хосте нет ThumbnailUtils и датчиков, миниатюры и повороты для ролика задаёт стенд.
 #
 #   tools/ui-preview/run.sh                         # все сценарии → .cache/png/*.png
 #   tools/ui-preview/run.sh list grid               # выбранные
 #   tools/ui-preview/run.sh --no-compile list       # без перекомпиляции
+#   tools/ui-preview/run.sh --check                 # нажатия и блики
+#   tools/ui-preview/run.sh --no-compile --motion   # последовательность PNG для ролика
 #
 # Сводный лист: python3 tools/ui-preview/montage.py лист.png 0.4 a.png b.png
 set -e
@@ -85,13 +87,16 @@ if [ "$1" != "--no-compile" ]; then
     find "$H/src" -name '*.kt'
   } > "$C/sources.txt"
   rm -rf "$C/classes"
-  JAVA_OPTS=${KC_JAVA_OPTS:--Xmx2g} kotlinc -jvm-target 17 -Xplugin="$KL/compose-compiler-plugin.jar" \
-    -cp "$CP" -d "$C/classes" @"$C/sources.txt" 2>&1 | grep -E "error:" -A3 || true
-  [ -d "$C/classes/harness" ] || { echo "компиляция не удалась"; exit 1; }
+  if ! JAVA_OPTS=${KC_JAVA_OPTS:--Xmx2g} kotlinc -jvm-target 17 -Xplugin="$KL/compose-compiler-plugin.jar" \
+    -cp "$CP" -d "$C/classes" @"$C/sources.txt" >"$C/compile.log" 2>&1; then
+    cat "$C/compile.log" >&2
+    exit 1
+  fi
 else
   shift
 fi
 
-# 4. Рендер.
+# 4. Рендер. Сохраняем ненулевой код Java при упавшей проверке или исключении Compose.
+set -o pipefail
 FONTCONFIG_FILE=$C/fonts/fonts.conf java -Xmx1g -Djava.awt.headless=true -Dfile.encoding=UTF-8 \
   -Dout="$C/png" -Dproject="$P" -cp "$C/classes:$CP:$KL/kotlin-stdlib.jar" harness.MainKt "$@" 2>&1 | grep -v " DEBUG "

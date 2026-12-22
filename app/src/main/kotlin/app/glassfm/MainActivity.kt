@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,14 +19,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -36,13 +32,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
@@ -59,14 +50,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.glassfm.core.designsystem.GlassBackground
-import app.glassfm.core.designsystem.GlassColors
+import app.glassfm.core.designsystem.GlassPalette
 import app.glassfm.core.designsystem.GlassTheme
 import app.glassfm.core.designsystem.LocalKeyRepeat
 import app.glassfm.core.designsystem.LocalRemoteNav
 import app.glassfm.core.designsystem.LocalThumbnails
-import app.glassfm.core.designsystem.glass
-import app.glassfm.core.designsystem.focusRing
+import app.glassfm.core.designsystem.StorageAccessScreen
 import app.glassfm.core.fs.OpKind
+import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.Location
 import app.glassfm.core.model.Paths
 import app.glassfm.core.model.ThemeMode
@@ -79,6 +70,7 @@ import app.glassfm.feature.analytics.AnalyticsViewModel
 import app.glassfm.feature.browser.IncomingShare
 import app.glassfm.feature.browser.PickRequest
 import app.glassfm.feature.browser.WorkspaceRoute
+import app.glassfm.feature.browser.WorkspaceScrollState
 import app.glassfm.feature.browser.WorkspaceStart
 import app.glassfm.feature.browser.WorkspaceViewModel
 import app.glassfm.feature.browser.WsAction
@@ -99,6 +91,7 @@ import kotlinx.coroutines.launch
 /** Хранилища моделей для экранов поверх обозревателя: закрыли экран — модель ушла. */
 class EntryStores : ViewModel() {
     private val stores = HashMap<String, ViewModelStore>()
+    val browserScroll = WorkspaceScrollState()
 
     /** Что листает просмотр (список и с какого начать): в строку стека экранов не помещается. */
     val viewerArgs = HashMap<String, Pair<List<String>, Int>>()
@@ -118,6 +111,7 @@ class EntryStores : ViewModel() {
 }
 
 class MainActivity : ComponentActivity() {
+    private val gyro by lazy { GyroLight(getSystemService(SensorManager::class.java)) }
     private val graph get() = (application as GlassFmApp).graph
     private val newIntents = MutableSharedFlow<Intent>(extraBufferCapacity = 4)
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -148,20 +142,13 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false
             }
-            // Значки строки состояния и навигации — под тему: светлые на тёмной, тёмные на светлой.
-            LaunchedEffect(dark) {
-                val bars = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
-                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if (dark) 0xFF071820.toInt() else 0xFFEEF3F8.toInt()))
-            }
             GlassTheme(dark) {
                 CompositionLocalProvider(
                     LocalThumbnails provides graph.thumbnails,
                     LocalRemoteNav provides remote,
                     LocalKeyRepeat provides { it.nativeKeyEvent.repeatCount },
                 ) {
-                    GlassBackground { AppRoot(start) }
+                    AppRoot(start, theme, dark)
                 }
             }
         }
@@ -206,7 +193,18 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun AppRoot(start: WorkspaceStart) {
+    private fun WindowBars(dark: Boolean) {
+        // Значки строки состояния и навигации — под тему: светлые на тёмной, тёмные на светлой.
+        LaunchedEffect(dark) {
+            val bars = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable((if (dark) GlassPalette.Dark else GlassPalette.Light).ink.toArgb()))
+        }
+    }
+
+    @Composable
+    private fun AppRoot(start: WorkspaceStart, settings: AppSettings, dark: Boolean) {
         var granted by remember { mutableStateOf(Environment.isExternalStorageManager()) }
         val owner = LocalLifecycleOwner.current
         DisposableEffect(owner) {
@@ -215,16 +213,19 @@ class MainActivity : ComponentActivity() {
             onDispose { owner.lifecycle.removeObserver(obs) }
         }
         if (!granted) {
-            Box(Modifier.fillMaxSize().systemBarsPadding()) {
-                PermissionScreen(onRecheck = { granted = Environment.isExternalStorageManager() })
+            WindowBars(dark)
+            GlassBackground(animated = settings.liveBackground) {
+                Box(Modifier.fillMaxSize().systemBarsPadding()) {
+                    PermissionScreen(onRecheck = { granted = Environment.isExternalStorageManager() })
+                }
             }
         } else {
-            Screens(start)
+            Screens(start, settings, dark)
         }
     }
 
     @Composable
-    private fun Screens(start: WorkspaceStart) {
+    private fun Screens(start: WorkspaceStart, settings: AppSettings, dark: Boolean) {
         val workspace: WorkspaceViewModel = viewModel(factory = viewModelFactory { initializer { WorkspaceViewModel(graph.browserEnv, start) } })
         val stores: EntryStores = viewModel()
         var stack by rememberSaveable { mutableStateOf(listOf("browser")) }
@@ -263,28 +264,36 @@ class MainActivity : ComponentActivity() {
         val top = stack.last()
         val kind = top.substringBefore(':').substringBefore('#')
         val arg = top.substringAfter(':', "").substringBeforeLast('#')
+        WindowBars(dark || kind == "viewer")
         if (kind == "viewer") {
             // Просмотр — во весь экран, под системными полосами: отступы он делает себе сам.
             CompositionLocalProvider(LocalViewModelStoreOwner provides stores.owner(top)) {
                 ViewerEntry(arg, stores.viewerArgs[top], ::pop, onShowInFolder = { path ->
                     toBrowser()
                     workspace.onAction(WsAction.ShowInFolder(path))
-                }) { path -> workspace.onAction(WsAction.Trash(listOf(path))) }
-            }
-        } else if (kind == "browser") {
-            Box(Modifier.fillMaxSize().systemBarsPadding()) {
-                WorkspaceRoute(workspace) { e -> handle(e, workspace, ::push, ::openViewer) }
+                }) { path, onResult ->
+                    if (workspace.trashFromViewer(path, onResult)) onOperationStarted()
+                }
             }
         } else {
-            CompositionLocalProvider(LocalViewModelStoreOwner provides stores.owner(top)) {
-                Box(Modifier.fillMaxSize().systemBarsPadding()) {
-                    when (kind) {
-                        "analytics" -> AnalyticsEntry(arg, ::pop, { path -> toBrowser(); workspace.onAction(WsAction.Open(Location.Folder(path))) }) { path ->
-                            toBrowser()
-                            workspace.onAction(WsAction.ShowInFolder(path))
+            // При просмотре медиа фон полностью закрыт. В этой ветке его анимация не работает.
+            gyro.Provide(enabled = settings.gyroHighlights) {
+                GlassBackground(animated = settings.liveBackground) {
+                    Box(Modifier.fillMaxSize().systemBarsPadding()) {
+                        if (kind == "browser") {
+                            WorkspaceRoute(workspace, stores.browserScroll) { e -> handle(e, workspace, ::push, ::openViewer) }
+                        } else {
+                            CompositionLocalProvider(LocalViewModelStoreOwner provides stores.owner(top)) {
+                                when (kind) {
+                                    "analytics" -> AnalyticsEntry(arg, ::pop, { path -> toBrowser(); workspace.onAction(WsAction.Open(Location.Folder(path))) }) { path ->
+                                        toBrowser()
+                                        workspace.onAction(WsAction.ShowInFolder(path))
+                                    }
+                                    "editor" -> EditorEntry(arg, ::pop)
+                                    "settings" -> SettingsEntry(::pop)
+                                }
+                            }
                         }
-                        "editor" -> EditorEntry(arg, ::pop)
-                        "settings" -> SettingsEntry(::pop)
                     }
                 }
             }
@@ -292,7 +301,13 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ViewerEntry(start: String, args: Pair<List<String>, Int>?, onClose: () -> Unit, onShowInFolder: (String) -> Unit, onTrash: (String) -> Unit) {
+    private fun ViewerEntry(
+        start: String,
+        args: Pair<List<String>, Int>?,
+        onClose: () -> Unit,
+        onShowInFolder: (String) -> Unit,
+        onTrash: (String, (Boolean) -> Unit) -> Unit,
+    ) {
         val vm: ViewerViewModel = viewModel(
             factory = viewModelFactory {
                 initializer {
@@ -310,7 +325,7 @@ class MainActivity : ComponentActivity() {
                 is ViewerEvent.Share -> lifecycleScope.launch { graph.opener.share(listOf(e.path)) }
                 is ViewerEvent.OpenWith -> lifecycleScope.launch { graph.opener.open(e.path, chooser = true) }
                 is ViewerEvent.ShowInFolder -> onShowInFolder(e.path)
-                is ViewerEvent.Trash -> onTrash(e.path)
+                is ViewerEvent.Trash -> onTrash(e.path) { moved -> vm.onTrashResult(e.path, moved) }
                 is ViewerEvent.Message -> Unit
             }
         }
@@ -433,6 +448,7 @@ class MainActivity : ComponentActivity() {
         EditorScreen(state, vm.text, { a ->
             when (a) {
                 EditorAction.Back -> vm.requestClose()
+                EditorAction.Retry -> vm.retry()
                 EditorAction.Save -> vm.save()
                 EditorAction.SaveAndClose -> vm.save(thenClose = true)
                 EditorAction.Discard -> vm.discardAndClose()
@@ -463,6 +479,7 @@ class MainActivity : ComponentActivity() {
                     ShizukuInteractor.Status.Unavailable -> "Не запущен"
                 },
                 shizukuActionable = shizuku != ShizukuInteractor.Status.Ready,
+                gyroAvailable = gyro.available,
             ),
             onChange = graph.settings::update,
             onShizuku = ::requestShizuku,
@@ -474,36 +491,11 @@ class MainActivity : ComponentActivity() {
     private fun PermissionScreen(onRecheck: () -> Unit) {
         // На Android TV экрана «Доступ ко всем файлам» нет — тогда объясняем, как выдать доступ через adb.
         var noSettings by rememberSaveable { mutableStateOf(false) }
-        // Пульт ТВ: фокус сразу на кнопке, иначе её не нажать.
-        val button = remember { FocusRequester() }
-        if (LocalRemoteNav.current) LaunchedEffect(noSettings) { runCatching { button.requestFocus() } }
-        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Column(
-                Modifier.glass(RoundedCornerShape(28.dp), fill = 0.12f).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("Нужен доступ ко всем файлам", fontWeight = FontWeight.Bold)
-                Text(
-                    if (noSettings) {
-                        "На этом устройстве нет экрана выдачи доступа (так бывает на Android TV). Выдайте его с компьютера командой:"
-                    } else {
-                        "Без него проводник не сможет показать память устройства, SD-карту и флешки."
-                    },
-                    Modifier.padding(vertical = 12.dp),
-                    color = GlassColors.TextMid,
-                )
-                if (noSettings) {
-                    Text(
-                        "adb shell appops set --uid $packageName MANAGE_EXTERNAL_STORAGE allow",
-                        Modifier.padding(bottom = 12.dp),
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    Button(onRecheck, Modifier.focusRequester(button).focusRing(RoundedCornerShape(50))) { Text("Проверить снова") }
-                } else {
-                    Button({ noSettings = !openAllFilesSettings() }, Modifier.focusRequester(button).focusRing(RoundedCornerShape(50))) { Text("Открыть настройки") }
-                }
-            }
-        }
+        StorageAccessScreen(
+            packageName, noSettings,
+            onOpenSettings = { noSettings = !openAllFilesSettings() },
+            onRecheck = onRecheck,
+        )
     }
 
     /** Экран доступа ко всем файлам: сначала для приложения, затем общий список. false — такого экрана нет. */

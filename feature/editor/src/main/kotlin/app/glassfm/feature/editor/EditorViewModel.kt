@@ -14,6 +14,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -33,13 +38,16 @@ data class EditorState(
     val wrap: Boolean = true,
     val findOpen: Boolean = false,
     val find: String = "",
-    val matches: Int = 0,
+    val matches: EditorMatches? = null,
     /** Строки для просмотра больших файлов (вместо поля ввода). */
     val lines: List<String>? = null,
     val askSave: Boolean = false,
     /** Файл изменили снаружи после открытия: сохранение ждёт решения «перезаписать?». */
     val changedOnDisk: Boolean = false,
 )
+
+internal fun EditorState.afterSave(current: CharSequence, saved: String) =
+    copy(saving = false, modified = !current.contentEquals(saved))
 
 sealed interface EditorEvent {
     data class Message(val text: String) : EditorEvent
@@ -62,13 +70,27 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
     init {
         load()
         viewModelScope.launch {
-            snapshotFlow { text.text }.collect { current ->
-                if (_state.value.loading) return@collect
-                // Почти всегда длина уже отличается — полное сравнение только при равной длине.
-                val modified = current.length != original.length || !current.contentEquals(original)
-                _state.update { it.copy(modified = modified, matches = if (it.findOpen) count(current, it.find) else 0) }
+            val content = snapshotFlow { text.text.toString() }.onEach { current ->
+                val s = _state.value
+                if (!s.loading && !s.readOnly) {
+                    _state.update { it.copy(modified = current != original, matches = null) }
+                }
+            }
+            val query = state.map { if (it.findOpen) it.find else "" }.distinctUntilChanged()
+            content.combine(query) { document, term -> document to term }.collectLatest { (document, term) ->
+                if (term.isEmpty()) return@collectLatest
+                val matches = withContext(Dispatchers.Default) { EditorMatches.find(document, term) }
+                if (text.text.contentEquals(document)) {
+                    _state.update { if (it.findOpen && it.find == term) it.copy(matches = matches) else it }
+                }
             }
         }
+    }
+
+    fun retry() {
+        if (state.value.loading || state.value.error == null) return
+        _state.update { it.copy(loading = true, error = null) }
+        load()
     }
 
     private fun load() {
@@ -115,9 +137,11 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
                 }
                 stamp = saved
                 original = content
-                _state.update { it.copy(saving = false, modified = text.text.toString() != content) }
+                // Пока шла запись, пользователь мог продолжить правку.
+                val updated = _state.value.afterSave(text.text, content)
+                _state.value = updated
                 _events.send(EditorEvent.Message("Сохранено"))
-                if (thenClose) _events.send(EditorEvent.Close)
+                if (thenClose && !updated.modified) _events.send(EditorEvent.Close)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -132,7 +156,13 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
 
     /** «Назад»: с несохранёнными правками — вопрос. */
     fun requestClose() {
-        if (_state.value.modified) _state.update { it.copy(askSave = true) } else _events.trySend(EditorEvent.Close)
+        val s = _state.value
+        when {
+            s.findOpen -> toggleFind()
+            s.saving -> return
+            !s.readOnly && !s.loading && !text.text.contentEquals(original) -> _state.update { it.copy(askSave = true) }
+            else -> _events.trySend(EditorEvent.Close)
+        }
     }
 
     fun discardAndClose() {
@@ -144,34 +174,17 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
 
     fun toggleWrap() = _state.update { it.copy(wrap = !it.wrap) }
 
-    fun toggleFind() = _state.update { it.copy(findOpen = !it.findOpen) }
+    fun toggleFind() = _state.update { it.copy(findOpen = !it.findOpen, matches = null) }
 
-    fun setFind(query: String) = _state.update { it.copy(find = query, matches = count(text.text, query)) }
+    fun setFind(query: String) = _state.update { if (it.find == query) it else it.copy(find = query, matches = null) }
 
-    /** Следующее совпадение после курсора (по кругу). */
     fun findNext(backward: Boolean = false) {
-        val q = _state.value.find
-        if (q.isEmpty()) return
-        val content = text.text.toString()
-        val from = text.selection.max
-        val i = if (backward) {
-            content.lastIndexOf(q, (text.selection.min - 1).coerceAtLeast(0), ignoreCase = true).takeIf { it >= 0 }
-                ?: content.lastIndexOf(q, ignoreCase = true)
-        } else {
-            content.indexOf(q, from, ignoreCase = true).takeIf { it >= 0 } ?: content.indexOf(q, ignoreCase = true)
+        val s = state.value
+        val index = s.matches?.next(text.selection.min, text.selection.max, backward) ?: return
+        // Между вводом и следующим кадром индекс ещё может относиться к предыдущей редакции.
+        if (text.text.regionMatches(index, s.find, 0, s.find.length, ignoreCase = true)) {
+            text.edit { selection = TextRange(index, index + s.find.length) }
         }
-        if (i >= 0) text.edit { selection = TextRange(i, i + q.length) }
-    }
-
-    private fun count(content: CharSequence, q: String): Int {
-        if (q.isEmpty()) return 0
-        var n = 0
-        var i = content.indexOf(q, ignoreCase = true)
-        while (i >= 0 && n < 9999) {
-            n++
-            i = content.indexOf(q, i + q.length, ignoreCase = true)
-        }
-        return n
     }
 
     companion object {

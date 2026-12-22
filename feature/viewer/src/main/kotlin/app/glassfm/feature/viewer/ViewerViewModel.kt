@@ -78,7 +78,12 @@ class ViewerViewModel(private val env: ViewerEnv, items: List<ViewerItem>, start
     /** Что можно с текущим: в корзину — только локальный при включённой корзине; «в папке» — не для записи архива. */
     private fun caps(s: ViewerUi): ViewerUi {
         val path = s.current?.path ?: return s.copy(canTrash = false, canLocate = false)
-        return s.copy(canTrash = env.canTrash(path), canLocate = ArchivePaths.split(path) == null)
+        return s.copy(
+            canTrash = env.canTrash(path),
+            canLocate = ArchivePaths.split(path) == null,
+            // У аудио нет полноэкранного жеста, который вернул бы спрятанные на фото кнопки.
+            chrome = s.chrome || s.current?.kind == ViewKind.AUDIO || s.pages[path] is PageState.Failed,
+        )
     }
 
     /** Готовим текущую и соседние; дальние недокачанные копии отменяем — сеть нужна текущей. */
@@ -111,22 +116,45 @@ class ViewerViewModel(private val env: ViewerEnv, items: List<ViewerItem>, start
         }
     }
 
-    private fun setPage(path: String, page: PageState) = _state.update { it.copy(pages = it.pages + (path to page)) }
+    private fun setPage(path: String, page: PageState) = _state.update {
+        it.copy(
+            pages = it.pages + (path to page),
+            chrome = it.chrome || (page is PageState.Failed && it.current?.path == path),
+        )
+    }
 
     private fun trash() {
         val s = _state.value
         val item = s.current ?: return
-        if (!s.canTrash) return
+        if (!s.canTrash || s.pendingTrash != null) return
+        _state.update { it.copy(pendingTrash = item.path) }
         emit(ViewerEvent.Trash(item.path))
+    }
+
+    /** Пока работала очередь, пользователь мог перейти на другой снимок. */
+    fun onTrashResult(path: String, moved: Boolean) {
+        val s = _state.value
+        if (s.pendingTrash != path) return
+        _state.update { it.copy(pendingTrash = null) }
+        val item = s.items.firstOrNull { it.path == path } ?: return
+        if (!moved) {
+            _state.update { it.copy(chrome = true) }
+            emit(ViewerEvent.Message("Не удалось переместить «${item.name}» в корзину. Повторите из папки."))
+            return
+        }
         val rest = s.items - item
         if (rest.isEmpty()) {
             emit(ViewerEvent.Close)
             return
         }
-        jobs.remove(item.path)?.cancel()
-        closeInfo()
-        _state.update { caps(it.copy(items = rest, index = it.index.coerceAtMost(rest.size - 1), pages = it.pages - item.path)) }
-        emit(ViewerEvent.Message("«${item.name}» — в корзине"))
+        jobs.remove(path)?.cancel()
+        val current = s.current
+        val index = if (current == item || current == null) {
+            closeInfo()
+            s.index.coerceAtMost(rest.lastIndex)
+        } else rest.indexOf(current).coerceAtLeast(0)
+        _state.update { caps(it.copy(items = rest, index = index, pages = it.pages - path)) }
+        emit(ViewerEvent.Message("«${item.name}» в корзине"))
         prepareAround()
     }
 

@@ -35,7 +35,10 @@ object NativeBridge {
     /** Остановить обход с этим токеном (поиск или анализ). */
     @JvmStatic external fun nativeCancel(token: Long)
 
-    // RAR (UnRAR в ядре). Дескриптор — указатель в Rust: закрывать ровно один раз (NativeRarReader).
+    /** Забыть отмену, если корутина не успела войти в JNI или уже вышла из него. */
+    @JvmStatic external fun nativeForget(token: Long)
+
+    // RarSession открывает, читает и закрывает архив в одном потоке. Дескриптор — номер в таблице Rust.
 
     /** 0 — ошибка, её код — [nativeRarLastError]. */
     @JvmStatic external fun nativeRarOpen(path: String, password: String?): Long

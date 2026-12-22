@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 
 /** Связка модели с экраном на Android: системное «назад», события, снекбар с «Отменить». */
 @Composable
-fun WorkspaceRoute(vm: WorkspaceViewModel, onEvent: (WsEvent) -> Unit) {
+fun WorkspaceRoute(vm: WorkspaceViewModel, scrollState: WorkspaceScrollState, onEvent: (WsEvent) -> Unit) {
     val ui by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val handle by rememberUpdatedState(onEvent)
@@ -44,7 +44,7 @@ fun WorkspaceRoute(vm: WorkspaceViewModel, onEvent: (WsEvent) -> Unit) {
             }
         }
     }
-    WorkspaceScreen(ui, vm::onAction, snackbar)
+    WorkspaceScreen(ui, vm::onAction, snackbar, scrollState = scrollState)
 }
 
 val WorkspaceUi.canHandleBack: Boolean

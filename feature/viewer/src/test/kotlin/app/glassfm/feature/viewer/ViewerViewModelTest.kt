@@ -92,17 +92,43 @@ class ViewerViewModelTest {
     }
 
     @Test
+    fun `trash rejection keeps the item and a later success preserves a new current page`() = runTest(main) {
+        val items = List(3) { item("/sdcard/$it.jpg", ViewKind.IMAGE) }
+        val vm = ViewerViewModel(FakeEnv(), items, 0)
+        vm.onAction(ViewerAction.Trash)
+        assertEquals(ViewerEvent.Trash(items.first().path), vm.events.first())
+        vm.onTrashResult(items.first().path, false)
+        assertTrue((vm.events.first() as ViewerEvent.Message).text.contains("Не удалось"))
+        assertEquals(items, vm.state.value.items)
+        assertNull(vm.state.value.pendingTrash)
+        vm.onAction(ViewerAction.Trash)
+        assertEquals(ViewerEvent.Trash(items.first().path), vm.events.first())
+        vm.onAction(ViewerAction.Page(2))
+        vm.onTrashResult(items[1].path, true)
+        assertEquals(items, vm.state.value.items)
+        vm.onTrashResult(items.first().path, true)
+        assertEquals(items.drop(1), vm.state.value.items)
+        assertEquals(items.last(), vm.state.value.current)
+    }
+
+    @Test
     fun `trash moves on and closes when nothing is left`() = runTest(main) {
         val env = FakeEnv()
         val vm = ViewerViewModel(env, listOf(item("/sdcard/a.jpg", ViewKind.IMAGE), item("/sdcard/b.jpg", ViewKind.IMAGE)), 1)
         assertTrue(vm.state.value.canTrash)
         vm.onAction(ViewerAction.Trash)
         assertEquals(ViewerEvent.Trash("/sdcard/b.jpg"), vm.events.first())
+        assertEquals(2, vm.state.value.items.size)
+        assertEquals("/sdcard/b.jpg", vm.state.value.pendingTrash)
+        vm.onAction(ViewerAction.Trash) // повтор до ответа не добавляет вторую операцию
+        vm.onTrashResult("/sdcard/b.jpg", true)
+        assertNull(vm.state.value.pendingTrash)
         assertEquals(listOf("/sdcard/a.jpg"), vm.state.value.items.map { it.path })
         assertEquals(0, vm.state.value.index)
         assertTrue(vm.events.first() is ViewerEvent.Message)
         vm.onAction(ViewerAction.Trash)
         assertEquals(ViewerEvent.Trash("/sdcard/a.jpg"), vm.events.first())
+        vm.onTrashResult("/sdcard/a.jpg", true)
         assertEquals(ViewerEvent.Close, vm.events.first())
 
         // Корзина выключена — кнопки нет, и действие ничего не делает.
@@ -126,6 +152,21 @@ class ViewerViewModelTest {
         val photos = ViewerViewModel(env, listOf(item("/p/1.jpg", ViewKind.IMAGE), item("/p/2.jpg", ViewKind.IMAGE)), 0)
         photos.onAction(ViewerAction.Ended)
         assertEquals(0, photos.state.value.index)
+    }
+
+    @Test
+    fun `leaving fullscreen for audio or a failed page restores file actions`() = runTest(main) {
+        val env = FakeEnv().apply { failures["/bad.jpg"] = "Ошибка" }
+        val items = listOf(item("/track.mp3", ViewKind.AUDIO), item("/photo.jpg", ViewKind.IMAGE), item("/bad.jpg", ViewKind.IMAGE))
+        val vm = ViewerViewModel(env, items, 1)
+        vm.onAction(ViewerAction.ToggleChrome)
+        assertFalse(vm.state.value.chrome)
+        vm.onAction(ViewerAction.Page(0))
+        assertTrue(vm.state.value.chrome)
+        vm.onAction(ViewerAction.Page(1))
+        vm.onAction(ViewerAction.ToggleChrome)
+        vm.onAction(ViewerAction.Page(2))
+        assertTrue(vm.state.value.chrome)
     }
 
     @Test

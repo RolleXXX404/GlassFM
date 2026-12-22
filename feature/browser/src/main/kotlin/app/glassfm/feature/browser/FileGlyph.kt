@@ -12,6 +12,7 @@ import app.glassfm.core.designsystem.GlassColors
 import app.glassfm.core.designsystem.GlassIcons
 import app.glassfm.core.designsystem.PageArt
 import app.glassfm.core.designsystem.ThumbArt
+import app.glassfm.core.designsystem.icon
 import app.glassfm.core.designsystem.rememberThumbnail
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.FileItem
@@ -33,17 +34,16 @@ fun FileGlyph(item: FileItem, size: Dp, thumbnails: Boolean, modifier: Modifier 
         ThumbArt(thumb, modifier.size(size), corner = size * 0.24f, video = item.category == FileCategory.VIDEO, badge = if (size >= 40.dp) size * 0.36f else 0.dp)
         return
     }
-    PageArt(size, GlassColors.category(item.category), categoryIcon(item.category), item.extension, modifier)
+    PageArt(size, GlassColors.category(item.category), fileEmblem(item), item.extension, modifier)
 }
 
-fun categoryIcon(category: FileCategory): ImageVector? = when (category) {
-    FileCategory.IMAGES -> GlassIcons.Image
-    FileCategory.VIDEO -> GlassIcons.Video
-    FileCategory.AUDIO -> GlassIcons.Music
-    FileCategory.DOCUMENTS -> GlassIcons.Document
-    FileCategory.ARCHIVES -> GlassIcons.Archive
-    FileCategory.APPS -> GlassIcons.Package
-    FileCategory.OTHER -> null
+fun categoryIcon(category: FileCategory): ImageVector? = category.icon.takeUnless { category == FileCategory.OTHER }
+
+internal fun fileEmblem(item: FileItem): ImageVector? = when (item.extension) {
+    "csv", "xlsx", "xls", "ods" -> GlassIcons.Table
+    "txt", "md", "log", "rtf", "ini" -> GlassIcons.TextFile
+    "json", "xml", "html", "css", "kt", "java", "rs", "py", "js", "ts", "cpp", "c", "sh" -> GlassIcons.Code
+    else -> categoryIcon(item.category) ?: GlassIcons.File.takeIf { item.extension.isEmpty() }
 }
 
 /** Тиснение на папке по имени — как у macOS: сразу видно «Загрузки», «Камеру», «Музыку». */

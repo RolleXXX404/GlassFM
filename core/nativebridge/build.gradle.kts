@@ -55,7 +55,7 @@ androidComponents.onVariants { variant: LibraryVariant ->
         description = "Собирает libfmnative.so для ${abis.joinToString()}"
         workingDir(rustDir.asFile)
         inputs.dir(rustDir.dir("src")).withPropertyName("src").withPathSensitivity(PathSensitivity.RELATIVE)
-        inputs.files(rustDir.file("Cargo.toml"), rustDir.file("Cargo.lock"))
+        inputs.files(rustDir.file("Cargo.toml"), rustDir.file("Cargo.lock"), rustDir.file("build.rs"))
             .withPropertyName("manifests").withPathSensitivity(PathSensitivity.RELATIVE)
         inputs.property("abis", abis)
         environment("ANDROID_NDK_HOME", ndkDir.get().asFile.absolutePath)

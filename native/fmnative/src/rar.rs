@@ -33,6 +33,8 @@ pub enum RarError {
     LargeDictionary,
     /// Получатель отказался от данных (отмена или ошибка записи).
     Aborted,
+    Closed,
+    Busy,
     Other(c_int),
 }
 
@@ -59,6 +61,8 @@ impl RarError {
             RarError::MissingVolume => "VOLUME".into(),
             RarError::LargeDictionary => "DICT".into(),
             RarError::Aborted => "ABORTED".into(),
+            RarError::Closed => "ERROR:архив закрыт".into(),
+            RarError::Busy => "ERROR:архив уже читается".into(),
             RarError::Other(c) => format!("ERROR:{}", describe(*c)),
         }
     }
@@ -92,7 +96,12 @@ struct Ctx {
     aborted: bool,
 }
 
-extern "C" fn callback(msg: sys::UINT, user: sys::LPARAM, p1: sys::LPARAM, p2: sys::LPARAM) -> c_int {
+extern "C" fn callback(
+    msg: sys::UINT,
+    user: sys::LPARAM,
+    p1: sys::LPARAM,
+    p2: sys::LPARAM,
+) -> c_int {
     // SAFETY: user — адрес Box<Ctx>, который живёт дольше дескриптора архива.
     let ctx = unsafe { &mut *(user as *mut Ctx) };
     match msg {
@@ -163,21 +172,40 @@ pub struct Reader {
     handle: *const sys::Handle,
     ctx: Box<Ctx>,
     _path: Vec<sys::WCHAR>,
+    header: Box<sys::HeaderDataEx>,
+    file_name: Vec<sys::WCHAR>,
 }
 
 fn wide(s: &str) -> Vec<sys::WCHAR> {
-    s.chars().map(|c| c as u32 as sys::WCHAR).chain(std::iter::once(0)).collect()
+    s.chars()
+        .map(|c| c as u32 as sys::WCHAR)
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+// На x86/x86_64 WCHAR знаковый, на ARM беззнаковый. Отрицательные
+// значения и недопустимые кодовые точки не должны прерывать чтение архива.
+fn filename_char(c: impl TryInto<u32>) -> char {
+    match c.try_into().ok().and_then(char::from_u32) {
+        Some('\\') => '/',
+        Some(ch) => ch,
+        None => char::REPLACEMENT_CHARACTER,
+    }
 }
 
 fn from_wide(buf: &[sys::WCHAR]) -> String {
     buf.iter()
-        .take_while(|&&c| c != 0)
-        .map(|&c| char::from_u32(c).unwrap_or('\u{FFFD}'))
+        .copied()
+        .take_while(|&c| c != 0)
+        .map(filename_char)
         .collect()
 }
 
 impl Reader {
     pub fn open(path: &str, password: Option<&str>) -> Result<Reader, RarError> {
+        if path.contains('\0') {
+            return Err(RarError::Other(sys::ERAR_EOPEN));
+        }
         let path_w = wide(path);
         let mut ctx = Box::new(Ctx {
             password_utf8: password.and_then(|p| CString::new(p).ok()),
@@ -194,45 +222,53 @@ impl Reader {
         data.open_mode = sys::RAR_OM_EXTRACT;
         data.callback = Some(callback);
         data.user_data = (&mut *ctx as *mut Ctx) as sys::LPARAM;
-        // SAFETY: data и путь живы на время вызова.
-        let handle = unsafe { sys::RAROpenArchiveEx(&data) };
-        if handle.is_null() {
-            let code = data.open_result as c_int;
+        // В sys аргумент объявлен *const, но UnRAR записывает open_result и flags.
+        // SAFETY: на время вызова у C есть исключительный доступ к data.
+        let handle = unsafe { sys::RAROpenArchiveEx(&raw mut data) };
+        let code = data.open_result as c_int;
+        if handle.is_null() || code != sys::ERAR_SUCCESS {
+            if !handle.is_null() {
+                // SAFETY: UnRAR может вернуть открытый дескриптор даже для чужого формата.
+                unsafe { sys::RARCloseArchive(handle) };
+            }
             return Err(RarError::from_code(code, &ctx));
         }
         if let Some(p) = &ctx.password_utf8 {
             // SAFETY: handle открыт, строка жива.
             unsafe { sys::RARSetPassword(handle, p.as_ptr()) };
         }
-        Ok(Reader { handle, ctx, _path: path_w })
+        // FileNameW в базовом заголовке вмещает лишь 1023 символа. Для длинного
+        // пути UnRAR ждёт буфер вызывающей стороны на MAXPATHSIZE символов и NUL.
+        const MAX_PATH: usize = 0x10000;
+        Ok(Reader {
+            handle,
+            ctx,
+            _path: path_w,
+            header: Box::default(),
+            file_name: vec![0; MAX_PATH + 1],
+        })
     }
 
     /// Следующая запись; None — архив кончился.
     pub fn next(&mut self) -> Result<Option<Entry>, RarError> {
-        // SAFETY: обнулённая структура для заполнения UnRAR; ~10 КБ — держим в куче.
-        let header: Box<sys::HeaderDataEx> = Box::new(unsafe { std::mem::zeroed() });
-        let code = unsafe { sys::RARReadHeaderEx(self.handle, &*header) };
+        let h = &mut *self.header;
+        h.file_name_ex = self.file_name.as_mut_ptr();
+        h.file_name_ex_size = self.file_name.len() as c_uint;
+        // SAFETY: оба буфера принадлежат Reader. На время вызова ими владеет UnRAR.
+        let code = unsafe { sys::RARReadHeaderEx(self.handle, &raw mut *h) };
         if code == sys::ERAR_END_ARCHIVE {
             return Ok(None);
         }
         if code != sys::ERAR_SUCCESS {
             return Err(RarError::from_code(code, &self.ctx));
         }
-        let h = &*header;
-        let long_name = if !h.file_name_ex.is_null() && h.file_name_ex_size > 0 {
-            // SAFETY: UnRAR выделил буфер на file_name_ex_size символов.
-            let slice = unsafe { std::slice::from_raw_parts(h.file_name_ex, h.file_name_ex_size as usize) };
-            Some(from_wide(slice))
-        } else {
-            None
-        };
-        let name_w = h.filename_w;
-        let name = long_name.filter(|n| !n.is_empty()).unwrap_or_else(|| from_wide(&name_w));
+        let name = from_wide(&self.file_name);
         let flags = h.flags;
         let size = (h.unp_size as u64) | ((h.unp_size_high as u64) << 32);
-        let mtime = filetime_ms(h.mtime_low, h.mtime_high).unwrap_or_else(|| dos_time_ms(h.file_time));
+        let mtime =
+            filetime_ms(h.mtime_low, h.mtime_high).unwrap_or_else(|| dos_time_ms(h.file_time));
         Ok(Some(Entry {
-            name: name.replace('\\', "/"),
+            name,
             is_dir: flags & sys::RHDF_DIRECTORY != 0,
             encrypted: flags & sys::RHDF_ENCRYPTED != 0,
             redirect: h.redir_type != 0,
@@ -251,7 +287,12 @@ impl Reader {
         // SAFETY: время жизни растягивается только на этот вызов: sink снимается ниже,
         // до возврата из функции, и callback после этого его не трогает.
         let raw: *mut (dyn FnMut(&[u8]) -> bool + '_) = sink;
-        self.ctx.sink = Some(unsafe { std::mem::transmute::<*mut (dyn FnMut(&[u8]) -> bool + '_), *mut (dyn FnMut(&[u8]) -> bool + 'static)>(raw) });
+        self.ctx.sink = Some(unsafe {
+            std::mem::transmute::<
+                *mut (dyn FnMut(&[u8]) -> bool + '_),
+                *mut (dyn FnMut(&[u8]) -> bool + 'static),
+            >(raw)
+        });
         let result = self.process(sys::RAR_TEST);
         self.ctx.sink = None;
         result
@@ -259,7 +300,8 @@ impl Reader {
 
     fn process(&mut self, op: c_int) -> Result<(), RarError> {
         // SAFETY: handle открыт; пустые пути — для RAR_SKIP/RAR_TEST они не нужны.
-        let code = unsafe { sys::RARProcessFileW(self.handle, op, std::ptr::null(), std::ptr::null()) };
+        let code =
+            unsafe { sys::RARProcessFileW(self.handle, op, std::ptr::null(), std::ptr::null()) };
         if code == sys::ERAR_SUCCESS {
             Ok(())
         } else {
@@ -309,7 +351,11 @@ mod tests {
     use std::path::PathBuf;
 
     fn data(name: &str) -> String {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/rar").join(name).to_string_lossy().into_owned()
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("testdata/rar")
+            .join(name)
+            .to_string_lossy()
+            .into_owned()
     }
 
     fn read_all(path: &str, password: Option<&str>) -> Result<Vec<(String, Vec<u8>)>, RarError> {
@@ -331,11 +377,36 @@ mod tests {
     }
 
     #[test]
+    fn rejects_non_rar_even_if_unrar_returned_a_handle() {
+        let err = Reader::open(&data("README.md"), None).err();
+        assert_eq!(err, Some(RarError::Other(sys::ERAR_BAD_ARCHIVE)));
+    }
+
+    #[test]
+    fn rejects_nul_in_archive_path() {
+        let path = format!("{}\0other", data("version.rar"));
+        assert!(Reader::open(&path, None).is_err());
+    }
+
+    #[test]
     fn lists_and_streams_a_plain_archive() {
         let files = read_all(&data("version.rar"), None).unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].0, "VERSION");
         assert_eq!(files[0].1, b"unrar-0.4.0");
+    }
+
+    #[test]
+    fn extended_names_use_the_callers_buffer() {
+        let path = format!("{}\\файл🌅.txt", "папка/".repeat(220));
+        let mut reader = Reader::open(&data("version.rar"), None).unwrap();
+        let data = wide(&path);
+        reader.file_name[..data.len()].copy_from_slice(&data);
+        assert_eq!(from_wide(&reader.file_name), path.replace('\\', "/"));
+        assert_eq!(filename_char(-1i32), char::REPLACEMENT_CHARACTER);
+        assert_eq!(filename_char(0xd800u32), char::REPLACEMENT_CHARACTER);
+        // Новый заголовок перезаписывает старое длинное имя.
+        assert_eq!(reader.next().unwrap().unwrap().name, "VERSION");
     }
 
     #[test]
@@ -366,8 +437,14 @@ mod tests {
     #[test]
     fn encrypted_headers_need_a_password_to_list() {
         // Зашифрованы заголовки — пароль нужен уже при открытии, чтобы прочесть список.
-        assert_eq!(Reader::open(&data("comment-hpw-password.rar"), None).err(), Some(RarError::MissingPassword));
-        assert_eq!(Reader::open(&data("comment-hpw-password.rar"), Some("nope")).err(), Some(RarError::BadPassword));
+        assert_eq!(
+            Reader::open(&data("comment-hpw-password.rar"), None).err(),
+            Some(RarError::MissingPassword)
+        );
+        assert_eq!(
+            Reader::open(&data("comment-hpw-password.rar"), Some("nope")).err(),
+            Some(RarError::BadPassword)
+        );
         let files = read_all(&data("comment-hpw-password.rar"), Some("password")).unwrap();
         assert_eq!(files[0].1, b"target\nCargo.lock\n");
     }
@@ -376,6 +453,27 @@ mod tests {
     fn missing_volume_is_reported() {
         let err = read_all(&data("archive.part1.rar"), None).unwrap_err();
         assert_eq!(err, RarError::MissingVolume);
+    }
+
+    #[test]
+    fn closing_in_callback_defers_release_until_stream_finishes() {
+        use crate::rar_handles::{close, register, with_reader};
+        let id = register(Reader::open(&data("version.rar"), None).unwrap());
+        assert!(with_reader(id, Reader::next).unwrap().is_some());
+        let mut called = false;
+        with_reader(id, |reader| {
+            reader.stream(&mut |chunk| {
+                called = true;
+                assert_eq!(with_reader(id, Reader::skip), Err(RarError::Busy));
+                close(id);
+                assert_eq!(chunk, b"unrar-0.4.0");
+                true
+            })
+        })
+        .unwrap();
+        assert!(called);
+        close(id);
+        assert_eq!(with_reader(id, Reader::skip), Err(RarError::Closed));
     }
 
     #[test]

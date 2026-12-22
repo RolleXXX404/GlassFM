@@ -15,11 +15,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,10 +38,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import app.glassfm.core.designsystem.Appear
 import app.glassfm.core.designsystem.FolderArt
 import app.glassfm.core.designsystem.GlassColors
+import app.glassfm.core.designsystem.GlassIconButton
 import app.glassfm.core.designsystem.GlassIcons
 import app.glassfm.core.designsystem.GlassMotion
 import app.glassfm.core.designsystem.PageArt
@@ -58,8 +62,9 @@ import app.glassfm.core.designsystem.Radius
 import app.glassfm.core.designsystem.Spacing
 import app.glassfm.core.designsystem.ThumbArt
 import app.glassfm.core.designsystem.cascadeIn
-import app.glassfm.core.designsystem.glass
+import app.glassfm.core.designsystem.fileCard
 import app.glassfm.core.designsystem.glint
+import app.glassfm.core.designsystem.mutedCard
 import app.glassfm.core.designsystem.pressScale
 import app.glassfm.core.designsystem.rememberThumbnail
 import app.glassfm.core.model.FileCategory
@@ -80,12 +85,21 @@ class ItemCallbacks(
     val onSwipeDelete: ((FileItem) -> Unit)?,
 )
 
-private val CardShape = RoundedCornerShape(Radius.l)
-private val TileShape = RoundedCornerShape(22.dp)
-private val PreviewShape = RoundedCornerShape(16.dp)
+private val CardShape = RoundedCornerShape(Radius.m)
+private val TileShape = RoundedCornerShape(Radius.l)
+private val PreviewShape = RoundedCornerShape(Radius.m)
+
+private fun Modifier.rowDivider(index: Int, compact: Boolean = false): Modifier {
+    if (index == 0) return this
+    val line = GlassColors.Line
+    return drawBehind {
+        val inset = if (compact) 52.dp else 72.dp
+        drawLine(line, Offset(inset.toPx(), 0f), Offset(size.width - Spacing.l.toPx(), 0f), 1.dp.toPx())
+    }
+}
 
 /**
- * Список: стеклянная карточка, значок 42 dp, две строки; свайпы — копировать и удалить.
+ * Список на общей стеклянной панели. Свайпы — копировать и удалить.
  * Под пальцем карточка проседает, папка приоткрывается; выделение — блик и акцентная кромка.
  */
 @Composable
@@ -105,12 +119,19 @@ fun FileRow(
     val scope = rememberCoroutineScope()
     var pressed by remember { mutableStateOf(false) }
     val open by animateFloatAsState(if (pressed && item.isDirectory) 1f else 0f, GlassMotion.spring(), label = "open")
-    val tint by animateColorAsState(if (selected) GlassColors.Aqua.copy(alpha = 0.20f) else Color.Transparent, GlassMotion.spring(), label = "tint")
+    val tint by animateColorAsState(
+        when {
+            selected -> GlassColors.Aqua.copy(alpha = 0.14f)
+            pressed -> GlassColors.Tint.copy(alpha = 0.07f)
+            else -> Color.Transparent
+        },
+        GlassMotion.soft(), label = "tint",
+    )
     val swipes = !selectionMode && cb.onSwipeCopy != null
 
     SwipeToDismissBox(
         state = swipe,
-        modifier = modifier.cascadeIn(appear, index),
+        modifier = modifier.cascadeIn(appear, index).rowDivider(index),
         enableDismissFromStartToEnd = swipes,
         enableDismissFromEndToStart = swipes && cb.onSwipeDelete != null,
         // Элемент не исчезает: действие выполняется, а карточка пружинит на место.
@@ -127,30 +148,46 @@ fun FileRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .pressScale(pressed, depth = 0.03f)
-                .glass(CardShape, fill = if (selected) 0.16f else 0.09f, border = if (selected) 0.6f else 0.24f)
+                .padding(horizontal = Spacing.xs)
+                .pressScale(pressed, depth = 0.018f)
+                .clip(CardShape)
                 .background(tint)
-                .then(if (selected) Modifier.border(1.5.dp, GlassColors.Aqua.copy(alpha = 0.75f), CardShape) else Modifier)
+                .then(if (selected) Modifier.border(1.dp, GlassColors.Aqua.copy(alpha = 0.5f), CardShape) else Modifier)
                 .glint(selected)
+                .semantics { this.selected = selected }
                 .itemGestures(
                     doubleTapEnabled = !selectionMode,
+                    fileActions = true,
                     onTap = { cb.onTap(item) },
                     onDoubleTap = { cb.onDoubleTap(item) },
                     onLongPress = { cb.onLongPress(item) },
                     onSecondary = { cb.onSecondary(item) },
                     onPress = { pressed = it },
                 )
-                .padding(horizontal = Spacing.m, vertical = 9.dp)
-                .graphicsLayer { alpha = if (item.isHidden) 0.62f else 1f },
+                .heightIn(min = 66.dp)
+                .padding(start = Spacing.m, top = Spacing.s, bottom = Spacing.s, end = Spacing.xs)
+                .graphicsLayer { alpha = if (item.isHidden) 0.74f else 1f },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AnimatedVisibility(selectionMode, enter = expandHorizontally() + fadeIn() + scaleIn(GlassMotion.pop()), exit = shrinkHorizontally() + fadeOut()) {
                 SelectionDot(selected, Modifier.padding(end = Spacing.m))
             }
-            FileGlyph(item, 42.dp, thumbnails, open = open)
-            Column(Modifier.weight(1f).padding(start = Spacing.m)) {
-                Text(item.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, fontWeight = FontWeight.Medium, color = GlassColors.TextHigh)
-                Text(subtitleOf(item, location, folderCounts, LocalRoots.current), fontSize = 12.sp, color = GlassColors.TextMid, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            FileGlyph(item, 44.dp, thumbnails, open = open)
+            Column(Modifier.weight(1f).padding(start = Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                Text(item.name, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, fontWeight = FontWeight.Medium, color = GlassColors.TextHigh)
+                Text(
+                    subtitleOf(item, location, folderCounts, LocalRoots.current),
+                    fontSize = 12.sp, color = GlassColors.TextMid,
+                    maxLines = if (LocalDensity.current.fontScale > 1.15f || location !is Location.Folder) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!selectionMode) {
+                if (item.isDirectory && item.trash == null) {
+                    GlassIconButton(GlassIcons.Chevron, "Открыть папку «${item.name}»", { cb.onDoubleTap(item) }, tint = GlassColors.TextLow)
+                } else {
+                    GlassIconButton(GlassIcons.More, "Действия с «${item.name}»", { cb.onSecondary(item) }, tint = GlassColors.TextLow)
+                }
             }
         }
     }
@@ -181,8 +218,8 @@ fun CompactRow(
         GlassMotion.soft(),
         label = "tint",
     )
-    BoxWithConstraints(modifier.fillMaxWidth().cascadeIn(appear, index, stepMs = 14, limit = 48)) {
-        val wide = maxWidth > 420.dp
+    BoxWithConstraints(modifier.fillMaxWidth().cascadeIn(appear, index, stepMs = 10, limit = 32).rowDivider(index, compact = true)) {
+        val wide = maxWidth > 420.dp * LocalDensity.current.fontScale
         Row(
             Modifier
                 .fillMaxWidth()
@@ -190,15 +227,17 @@ fun CompactRow(
                 .clip(RoundedCornerShape(Radius.s))
                 .background(tint)
                 .glint(selected)
+                .semantics { this.selected = selected }
                 .itemGestures(
                     doubleTapEnabled = !selectionMode,
+                    fileActions = true,
                     onTap = { cb.onTap(item) },
                     onDoubleTap = { cb.onDoubleTap(item) },
                     onLongPress = { cb.onLongPress(item) },
                     onSecondary = { cb.onSecondary(item) },
                     onPress = { pressed = it },
                 )
-                .padding(horizontal = Spacing.s, vertical = 6.dp)
+                .heightIn(min = 44.dp).padding(horizontal = Spacing.m, vertical = Spacing.xs)
                 .graphicsLayer { alpha = if (item.isHidden) 0.62f else 1f },
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -221,7 +260,7 @@ fun CompactRow(
             if (wide || item.trash != null) {
                 Text(
                     if (item.trash != null) subtitleOf(item, location, roots = LocalRoots.current) else formatDate(item.modifiedMs),
-                    Modifier.padding(start = Spacing.m).width(if (item.trash != null) 170.dp else 96.dp),
+                    Modifier.padding(start = Spacing.m).width(if (item.trash != null) minOf(this@BoxWithConstraints.maxWidth * 0.4f, 170.dp) else 104.dp),
                     fontSize = 12.sp,
                     color = GlassColors.TextMid,
                     textAlign = TextAlign.End,
@@ -256,33 +295,35 @@ fun FileTile(
     val pick by animateFloatAsState(if (selected) 1f else 0f, GlassMotion.spring(), label = "pick")
     val badge by animateFloatAsState(if (selectionMode) 1f else 0f, GlassMotion.pop(), label = "badge")
     // [index] здесь — номер диагонали сетки: плитки въезжают волной из левого верхнего угла.
-    Box(modifier.cascadeIn(appear, index, stepMs = 46, limit = 14).pressScale(pressed, depth = 0.06f)) {
+    Box(modifier.cascadeIn(appear, index, stepMs = 25, limit = 12).pressScale(pressed, depth = 0.045f)) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .glass(TileShape, fill = if (selected) 0.17f else 0.07f, border = if (selected) 0.5f else 0.2f)
-                .then(if (pick > 0.01f) Modifier.border((2 * pick).dp, GlassColors.Aqua.copy(alpha = 0.85f * pick), TileShape) else Modifier)
+                .then(if (item.isHidden && !selected) Modifier.mutedCard(TileShape) else Modifier.fileCard(TileShape, selected))
                 .glint(selected)
+                .semantics { this.selected = selected }
                 .itemGestures(
                     doubleTapEnabled = !selectionMode,
+                    fileActions = true,
                     onTap = { cb.onTap(item) },
                     onDoubleTap = { cb.onDoubleTap(item) },
                     onLongPress = { cb.onLongPress(item) },
                     onSecondary = { cb.onSecondary(item) },
                     onPress = { pressed = it },
                 )
-                .padding(7.dp)
+                .padding(Spacing.s)
                 .graphicsLayer { alpha = if (item.isHidden) 0.62f else 1f },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             TilePreview(item, thumbnails, open, pick)
             // Подпись — в блоке постоянной высоты (плитки ровные), имя и размер прижаты друг к другу.
-            Box(Modifier.fillMaxWidth().height(50.dp), contentAlignment = Alignment.Center) {
+            val caption = with(LocalDensity.current) { 50.sp.toDp() }
+            Box(Modifier.fillMaxWidth().heightIn(min = caption).padding(top = Spacing.xs), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         item.name,
-                        fontSize = 12.5.sp,
-                        lineHeight = 15.5.sp,
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -294,9 +335,9 @@ fun FileTile(
                             item.isDirectory -> if (folderCounts && item.childCount >= 0) objectsLabel(item.childCount.toLong()) else "папка"
                             else -> formatBytes(item.sizeBytes)
                         },
-                        fontSize = 10.5.sp,
-                        lineHeight = 13.sp,
-                        color = GlassColors.TextLow,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = GlassColors.TextMid,
                         maxLines = 1,
                     )
                 }
@@ -323,7 +364,7 @@ private fun TilePreview(item: FileItem, thumbnails: Boolean, open: Float, pick: 
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .aspectRatio(1f)
+            .aspectRatio(1.18f)
             .graphicsLayer {
                 val s = 1f - 0.1f * pick
                 scaleX = s
@@ -332,21 +373,19 @@ private fun TilePreview(item: FileItem, thumbnails: Boolean, open: Float, pick: 
             .clip(PreviewShape),
         contentAlignment = Alignment.Center,
     ) {
-        val side = maxWidth
-        val px = with(LocalDensity.current) { side.roundToPx() }
+        val side = minOf(maxHeight, maxWidth)
+        val px = with(LocalDensity.current) { maxWidth.roundToPx() }
         val thumb = if (item.isDirectory) null else rememberThumbnail(item, px, thumbnails)
         val glow = if (item.isDirectory) GlassColors.palette.folderBottom else GlassColors.category(item.category)
         Box(
             Modifier.matchParentSize().background(
-                Brush.radialGradient(
-                    listOf(glow.copy(alpha = if (GlassColors.isDark) 0.26f else 0.20f), glow.copy(alpha = 0.05f), Color.Transparent),
-                ),
-            ).background(GlassColors.Tint.copy(alpha = 0.035f)),
+                Brush.radialGradient(listOf(glow.copy(alpha = 0.18f), glow.copy(alpha = 0f))),
+            ),
         )
         when {
             thumb != null -> ThumbArt(thumb, Modifier.matchParentSize(), corner = 16.dp, video = item.category == FileCategory.VIDEO, badge = 38.dp)
-            item.isDirectory -> FolderArt(side * 0.76f, open = open, emblem = folderEmblem(item.name), papers = item.childCount != 0, link = item.isSymlink)
-            else -> PageArt(side * 0.7f, GlassColors.category(item.category), categoryIcon(item.category), item.extension)
+            item.isDirectory -> FolderArt(side * 0.92f, open = open, emblem = folderEmblem(item.name), papers = item.childCount != 0, link = item.isSymlink)
+            else -> PageArt(side * 0.8f, GlassColors.category(item.category), fileEmblem(item), item.extension)
         }
     }
 }
@@ -371,8 +410,8 @@ private fun SwipeBackground(direction: SwipeToDismissBoxValue) {
 @Composable
 fun SelectionDot(selected: Boolean, modifier: Modifier = Modifier, size: Int = 22, halo: Boolean = false) {
     // Над снимками кружку нужна подложка: тёмная в тёмной теме, молочная в светлой.
-    val haloFill = if (GlassColors.isDark) Color.Black.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.75f)
-    val haloEdge = if (GlassColors.isDark) Color.White.copy(alpha = 0.85f) else GlassColors.TextLow
+    val haloFill = GlassColors.Panel.copy(alpha = 0.75f)
+    val haloEdge = GlassColors.TextHigh
     val fill by animateColorAsState(if (selected) GlassColors.Aqua else if (halo) haloFill else Color.Transparent, GlassMotion.spring(), label = "dot")
     val check by animateFloatAsState(if (selected) 1f else 0f, GlassMotion.pop(), label = "check")
     Box(

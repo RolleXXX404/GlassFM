@@ -1,33 +1,30 @@
 package app.glassfm.feature.browser
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,9 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,14 +54,22 @@ import app.glassfm.core.designsystem.GlassDialog
 import app.glassfm.core.designsystem.GlassIconButton
 import app.glassfm.core.designsystem.GlassIcons
 import app.glassfm.core.designsystem.GlassPasswordField
+import app.glassfm.core.designsystem.GlassSheet
 import app.glassfm.core.designsystem.GlassTextField
 import app.glassfm.core.designsystem.InfoRow
+import app.glassfm.core.designsystem.MenuDivider
+import app.glassfm.core.designsystem.ModePicker
 import app.glassfm.core.designsystem.RadioRow
 import app.glassfm.core.designsystem.Radius
+import app.glassfm.core.designsystem.SectionDivider
 import app.glassfm.core.designsystem.SectionLabel
+import app.glassfm.core.designsystem.SheetAction
 import app.glassfm.core.designsystem.Spacing
 import app.glassfm.core.designsystem.SwitchRow
 import app.glassfm.core.designsystem.ThinProgress
+import app.glassfm.core.designsystem.focusRing
+import app.glassfm.core.designsystem.icon
+import app.glassfm.core.designsystem.mutedCard
 import app.glassfm.core.fs.Answer
 import app.glassfm.core.fs.Choice
 import app.glassfm.core.fs.OpPhase
@@ -71,7 +80,6 @@ import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Names
 import app.glassfm.core.model.Paths
 import app.glassfm.core.model.SortKey
-import app.glassfm.core.model.ViewMode
 import app.glassfm.core.model.formatBytes
 import app.glassfm.core.model.formatDate
 import app.glassfm.core.model.formatEta
@@ -91,6 +99,7 @@ fun WorkspaceDialogs(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
             initial = d.suggested,
             confirm = "Создать",
             isFolder = d.folder,
+            creating = true,
             taken = ui.activePane.items.orEmpty().map { it.name.lowercase() }.toSet(),
             onDismiss = dismiss,
         ) { onAction(WsAction.Create(d.folder, it)) }
@@ -147,6 +156,7 @@ fun NameDialog(
     confirm: String,
     isFolder: Boolean,
     taken: Set<String>,
+    creating: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -156,7 +166,8 @@ fun NameDialog(
     // поле оставит введённое ранее имя (слот composable не сбрасывается).
     var value by remember(initial) { mutableStateOf(TextFieldValue(initial, TextRange(0, baseEnd))) }
     val name = value.text.trim()
-    val error = Names.validate(name) ?: if (name.lowercase() in taken && name != initial) "«$name» уже есть" else null
+    val error = Names.validate(name) ?: if (name.lowercase() in taken) "«$name» уже есть" else null
+    val canConfirm = error == null && (creating || name != initial)
     val focus = remember { FocusRequester() }
     // Диалог живёт в своём окне: поле привязывается к FocusRequester через кадр-другой.
     LaunchedEffect(Unit) {
@@ -166,24 +177,18 @@ fun NameDialog(
     GlassDialog(
         title = title,
         onDismiss = onDismiss,
-        confirm = { DialogButton(confirm, { onConfirm(name) }, enabled = error == null && name != initial, accent = true) },
+        confirm = { DialogButton(confirm, { onConfirm(name) }, enabled = canConfirm, accent = true) },
         dismiss = { DialogButton("Отмена", onDismiss) },
     ) {
         Column {
-            androidx.compose.material3.TextField(
+            GlassTextField(
                 value = value,
                 onValueChange = { value = it },
-                singleLine = true,
                 isError = error != null && name.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                colors = androidx.compose.material3.TextFieldDefaults.colors(
-                    focusedContainerColor = GlassColors.Tint.copy(alpha = 0.07f),
-                    unfocusedContainerColor = GlassColors.Tint.copy(alpha = 0.05f),
-                    cursorColor = GlassColors.Aqua,
-                    focusedIndicatorColor = GlassColors.Aqua,
-                ),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (error == null && name != initial) onConfirm(name) }),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                leading = { Icon(if (isFolder) GlassIcons.Folder else GlassIcons.File, null, tint = GlassColors.Aqua) },
+                keyboardActions = KeyboardActions(onDone = { if (canConfirm) onConfirm(name) }),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             )
             if (error != null && name.isNotEmpty()) Text(error, Modifier.padding(top = Spacing.xs), color = GlassColors.Danger, fontSize = 12.sp)
         }
@@ -210,25 +215,29 @@ private fun BatchRenameDialog(items: List<FileItem>, folderNames: Set<String>, o
         },
         dismiss = { DialogButton("Отмена", onDismiss) },
     ) {
-        Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        Column {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 GlassChip("По шаблону", template, { template = true })
                 GlassChip("Замена текста", !template, { template = false })
             }
             Spacer(Modifier.height(Spacing.s))
             if (template) {
-                GlassTextField(pattern, { pattern = it }, Modifier.fillMaxWidth(), placeholder = "Отпуск #")
+                GlassTextField(pattern, { pattern = it }, Modifier.fillMaxWidth(), label = "Шаблон имени", placeholder = "Отпуск #")
                 Text("# — номер, ### — номер с нулями (001). Расширения сохраняются.", Modifier.padding(vertical = Spacing.xs), fontSize = 12.sp, color = GlassColors.TextMid)
-                GlassTextField(start, { start = it.filter(Char::isDigit).take(6) }, Modifier.width(140.dp), placeholder = "Начать с")
+                GlassTextField(
+                    start, { start = it.filter(Char::isDigit).take(6) }, Modifier.width(160.dp),
+                    label = "Начать с", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
             } else {
-                GlassTextField(find, { find = it }, Modifier.fillMaxWidth(), placeholder = "Найти")
+                GlassTextField(find, { find = it }, Modifier.fillMaxWidth(), label = "Найти")
                 Spacer(Modifier.height(Spacing.xs))
-                GlassTextField(replace, { replace = it }, Modifier.fillMaxWidth(), placeholder = "Заменить на")
+                GlassTextField(replace, { replace = it }, Modifier.fillMaxWidth(), label = "Заменить на")
             }
-            SectionLabel("Будет")
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                items.zip(names).zip(problems).take(200).forEach { (pair, problem) ->
-                    val (item, name) = pair
+            SectionLabel("Изменится $changed из ${items.size}")
+            Column {
+                items.take(200).forEachIndexed { index, item ->
+                    val name = names[index]
+                    val problem = problems[index]
                     Text(item.name, fontSize = 12.sp, color = GlassColors.TextLow, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     Text(
                         "→ $name" + (problem?.let { " — $it" } ?: ""),
@@ -237,8 +246,9 @@ private fun BatchRenameDialog(items: List<FileItem>, folderNames: Set<String>, o
                         maxLines = 1,
                         overflow = TextOverflow.MiddleEllipsis,
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(Spacing.s))
                 }
+                if (items.size > 200) Text("И ещё ${items.size - 200}", color = GlassColors.TextMid)
             }
         }
     }
@@ -282,7 +292,7 @@ private fun PromptDialog(op: OpSnapshot, onAction: (WsAction) -> Unit) {
                     // Как в Проводнике: три крупных варианта с пояснением, а не три тесные кнопки.
                     ChoiceCard(
                         if (folders) "Объединить" else "Заменить",
-                        if (folders) "Содержимое сложится в одну папку; про совпадающие файлы спросим отдельно" else "Записать новый поверх имеющегося",
+                        if (folders) "Обе папки объединятся. Для совпадающих файлов можно выбрать действие отдельно." else "Записать новый поверх имеющегося",
                         accent = true,
                     ) { answer(Choice.REPLACE) }
                     ChoiceCard("Пропустить", "Оставить как есть, этот объект не трогать") { answer(Choice.SKIP) }
@@ -298,10 +308,8 @@ private fun PromptDialog(op: OpSnapshot, onAction: (WsAction) -> Unit) {
             title = "Корзина недоступна",
             onDismiss = { answer(Choice.SKIP) },
             confirm = {
-                Row {
-                    DialogButton("Пропустить", { answer(Choice.SKIP) })
-                    DialogButton("Удалить", { answer(Choice.DELETE) }, danger = true)
-                }
+                DialogButton("Пропустить", { answer(Choice.SKIP) })
+                DialogButton("Удалить", { answer(Choice.DELETE) }, danger = true)
             },
             dismiss = { DialogButton("Отменить всё", { answer(Choice.CANCEL) }) },
         ) {
@@ -354,7 +362,7 @@ private fun CompressDialog(d: WsDialog.Compress, onAction: (WsAction) -> Unit) {
         dismiss = { DialogButton("Отмена", { onAction(WsAction.DismissDialog) }) },
     ) {
         Column {
-            GlassTextField(name, { name = it }, Modifier.fillMaxWidth(), trailing = { Text(format.extension, color = GlassColors.TextMid, modifier = Modifier.padding(end = Spacing.s)) })
+            GlassTextField(name, { name = it }, Modifier.fillMaxWidth(), label = "Имя архива", trailing = { Text(format.extension, color = GlassColors.TextMid, modifier = Modifier.padding(end = Spacing.s)) })
             if (error != null) Text(error, color = GlassColors.Danger, fontSize = 12.sp)
             SectionLabel("Формат")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -417,58 +425,53 @@ private fun OpenAsDialog(item: FileItem, onAction: (WsAction) -> Unit) {
         onDismiss = { onAction(WsAction.DismissDialog) },
         confirm = { DialogButton("Закрыть", { onAction(WsAction.DismissDialog) }) },
     ) {
-        Column {
-            options.forEach { (label, mime) ->
-                Text(
-                    label,
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(Radius.s))
-                        .itemGestures(false, { onAction(WsAction.OpenWith(item.path, mime)) }, {}, {}, {})
-                        .padding(vertical = Spacing.m, horizontal = Spacing.s),
-                    fontSize = 15.sp,
-                )
+        options.forEach { (label, mime) ->
+            val icon = when (mime) {
+                "text/plain" -> GlassIcons.TextFile
+                "image/*" -> GlassIcons.Image
+                "audio/*" -> GlassIcons.Music
+                "video/*" -> GlassIcons.Video
+                "application/zip" -> GlassIcons.Archive
+                "*/*" -> GlassIcons.Grid
+                else -> GlassIcons.OpenWith
             }
-            Text(
-                "Встроенный редактор",
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.s))
-                    .itemGestures(false, { onAction(WsAction.DismissDialog); onAction(WsAction.Edit(item.path)) }, {}, {}, {})
-                    .padding(vertical = Spacing.m, horizontal = Spacing.s),
-                fontSize = 15.sp,
-                color = GlassColors.Aqua,
-            )
+            SheetAction(label, { onAction(WsAction.OpenWith(item.path, mime)) }, icon)
         }
+        MenuDivider()
+        SheetAction("Встроенный редактор", {
+            onAction(WsAction.DismissDialog)
+            onAction(WsAction.Edit(item.path))
+        }, GlassIcons.Edit)
     }
 }
 
 // ------------------------------------------------------------------ вид и сортировка
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ViewOptionsSheet(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
     val prefs = ui.prefs
-    ModalBottomSheet(
-        onDismissRequest = { onAction(WsAction.DismissDialog) },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = GlassColors.Panel,
+    GlassSheet(
+        title = "Вид и сортировка",
+        onDismiss = { onAction(WsAction.DismissDialog) },
+        leading = { Icon(GlassIcons.Sort, null, tint = GlassColors.Aqua) },
     ) {
-        Column(Modifier.padding(horizontal = Spacing.l).padding(bottom = Spacing.xl).navigationBarsPadding()) {
-            SectionLabel("Вид")
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                ViewMode.entries.forEach { m -> GlassChip(m.label, prefs.mode == m, { onAction(WsAction.SetViewMode(m)) }) }
+        ModePicker(prefs.mode) { onAction(WsAction.SetViewMode(it)) }
+        SectionLabel("Порядок файлов")
+        BoxWithConstraints {
+            val cols = if (maxWidth >= 348.dp * LocalDensity.current.fontScale) 2 else 1
+            FlowRow(Modifier.fillMaxWidth().selectableGroup(), maxItemsInEachRow = cols) {
+                SortKey.entries.forEach { key ->
+                    Box(Modifier.weight(1f)) {
+                        RadioRow(key.label, prefs.sort.key == key, { onAction(WsAction.SetSort(prefs.sort.copy(key = key))) })
+                    }
+                }
             }
-            SectionLabel("Сортировка")
-            SortKey.entries.forEach { k ->
-                RadioRow(k.label, prefs.sort.key == k, { onAction(WsAction.SetSort(prefs.sort.copy(key = k))) })
-            }
-            SwitchRow("По убыванию", prefs.sort.descending, { onAction(WsAction.SetSort(prefs.sort.copy(descending = it))) })
-            SwitchRow("Папки сначала", prefs.sort.foldersFirst, { onAction(WsAction.SetSort(prefs.sort.copy(foldersFirst = it))) })
-            SectionLabel("Показывать")
-            SwitchRow("Скрытые файлы", prefs.showHidden, { onAction(WsAction.ToggleHidden) }, subtitle = "имена с точкой: .nomedia, .thumbnails")
-            SwitchRow("Миниатюры", prefs.thumbnails, { onAction(WsAction.ToggleThumbnails) }, subtitle = "снимки, видео, обложки, APK, PDF")
         }
+        MenuDivider()
+        SwitchRow("По убыванию", prefs.sort.descending, { onAction(WsAction.SetSort(prefs.sort.copy(descending = it))) })
+        SwitchRow("Сначала папки", prefs.sort.foldersFirst, { onAction(WsAction.SetSort(prefs.sort.copy(foldersFirst = it))) })
+        SwitchRow("Скрытые файлы", prefs.showHidden, { onAction(WsAction.ToggleHidden) }, subtitle = "Имена, начинающиеся с точки")
+        SwitchRow("Миниатюры", prefs.thumbnails, { onAction(WsAction.ToggleThumbnails) }, subtitle = "Фото, видео, обложки, значки APK и PDF")
     }
 }
 
@@ -485,7 +488,7 @@ private fun PropertiesDialog(p: PropertiesUi, onAction: (WsAction) -> Unit) {
         dismiss = { DialogButton("Копировать путь", { onAction(WsAction.CopyPath(p.items.map { it.path })) }) },
     ) {
         SelectionContainer {
-            Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
+            Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (single != null) FileGlyph(single, 56.dp, thumbnails = true) else app.glassfm.core.designsystem.FolderArt(56.dp)
                     Column(Modifier.padding(start = Spacing.m)) {
@@ -493,7 +496,8 @@ private fun PropertiesDialog(p: PropertiesUi, onAction: (WsAction) -> Unit) {
                         Text(p.type, color = GlassColors.TextMid, fontSize = 13.sp)
                     }
                 }
-                Spacer(Modifier.height(Spacing.m))
+                if (p.computing) ThinProgress(null, Modifier.padding(top = Spacing.m))
+                SectionDivider("Основное", Modifier.padding(vertical = Spacing.m))
                 p.location?.let { InfoRow("Расположение", it) }
                 val size = p.sizeBytes
                 when {
@@ -515,23 +519,25 @@ private fun PropertiesDialog(p: PropertiesUi, onAction: (WsAction) -> Unit) {
                     InfoRow("Удалён", formatFullDate(it.deletedMs))
                 }
                 if (p.media.isNotEmpty()) {
-                    SectionLabel("Подробно")
+                    SectionDivider("Подробно", Modifier.padding(vertical = Spacing.m))
                     p.media.forEach { (k, v) -> InfoRow(k, v) }
                 }
                 if (p.breakdown.isNotEmpty()) {
-                    SectionLabel("Состав")
+                    SectionDivider("Состав", Modifier.padding(vertical = Spacing.m))
                     val total = p.breakdown.values.sum().coerceAtLeast(1)
                     p.breakdown.entries.sortedByDescending { it.value }.forEach { (c, b) ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(GlassColors.category(c)))
-                            Text(c.label, Modifier.padding(start = Spacing.s).width(96.dp), fontSize = 13.sp)
-                            ThinProgress(b.toFloat() / total, Modifier.weight(1f), color = GlassColors.category(c))
-                            Text(formatBytes(b), Modifier.padding(start = Spacing.s).width(72.dp), fontSize = 12.sp, color = GlassColors.TextMid)
+                        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(c.icon, null, Modifier.size(18.dp), tint = GlassColors.category(c))
+                            Column(Modifier.padding(horizontal = Spacing.s).weight(1f)) {
+                                Text(c.label, fontSize = 13.sp)
+                                ThinProgress(b.toFloat() / total, Modifier.padding(top = Spacing.xs), color = GlassColors.category(c))
+                            }
+                            Text(formatBytes(b), fontSize = 13.sp, color = GlassColors.TextMid)
                         }
                     }
                 }
                 if (single != null && !single.isDirectory && single.trash == null && !single.path.contains("!/")) {
-                    SectionLabel("Контрольные суммы")
+                    SectionDivider("Контрольные суммы", Modifier.padding(vertical = Spacing.m))
                     when {
                         p.checksums.isNotEmpty() -> p.checksums.forEach { (name, sum) ->
                             Text(name, fontSize = 12.sp, color = GlassColors.TextMid)
@@ -548,17 +554,16 @@ private fun PropertiesDialog(p: PropertiesUi, onAction: (WsAction) -> Unit) {
 
 // ------------------------------------------------------------------ операции
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OperationsSheet(ops: List<OpSnapshot>, onAction: (WsAction) -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = { onAction(WsAction.DismissDialog) },
-        containerColor = GlassColors.Panel,
+    GlassSheet(
+        title = "Операции",
+        onDismiss = { onAction(WsAction.DismissDialog) },
+        leading = { Icon(GlassIcons.Transfer, null, tint = GlassColors.Aqua) },
     ) {
-        Column(Modifier.padding(horizontal = Spacing.l).padding(bottom = Spacing.xl).navigationBarsPadding().verticalScroll(rememberScrollState())) {
-            Text("Операции", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            if (ops.isEmpty()) Text("Сейчас ничего не выполняется", Modifier.padding(vertical = Spacing.l), color = GlassColors.TextMid)
-            ops.sortedByDescending { it.startedMs }.forEach { OperationCard(it, onAction) }
+        if (ops.isEmpty()) Text("Сейчас ничего не выполняется", Modifier.padding(vertical = Spacing.l), color = GlassColors.TextMid)
+        ops.sortedByDescending { it.startedMs }.forEach { op ->
+            key(op.id) { OperationCard(op, onAction) }
         }
     }
 }
@@ -566,10 +571,10 @@ private fun OperationsSheet(ops: List<OpSnapshot>, onAction: (WsAction) -> Unit)
 @Composable
 fun OperationCard(op: OpSnapshot, onAction: (WsAction) -> Unit) {
     val p = op.progress
-    Column(Modifier.fillMaxWidth().padding(vertical = Spacing.s)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = Spacing.xs).mutedCard().padding(Spacing.m)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(op.title, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(op.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val status = when (p.phase) {
                     OpPhase.QUEUED -> if (p.paused) "В очереди · на паузе" else "В очереди — начнётся после текущей"
                     OpPhase.PREPARING -> "Подсчёт: ${objectsLabel(p.totalItems)}"
@@ -613,13 +618,13 @@ fun OperationCard(op: OpSnapshot, onAction: (WsAction) -> Unit) {
                         tint = if (p.paused) GlassColors.Aqua else GlassColors.TextHigh,
                     )
                 }
-                DialogButton("Отменить", { onAction(WsAction.CancelOp(op.id)) }, danger = true)
+                GlassIconButton(GlassIcons.Close, "Отменить операцию", { onAction(WsAction.CancelOp(op.id)) }, tint = GlassColors.Danger)
             }
         }
         if (!p.isFinished) {
             Spacer(Modifier.height(Spacing.xs))
             ThinProgress(p.fraction, color = if (p.paused) GlassColors.Violet else GlassColors.Aqua)
-            p.current?.let { Text(it, fontSize = 11.sp, color = GlassColors.TextLow, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
+            p.current?.let { Text(it, Modifier.padding(top = Spacing.xs), fontSize = 12.sp, color = GlassColors.TextLow, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
         }
         op.summary?.errors?.takeIf { it.isNotEmpty() }?.let { errors ->
             errors.take(5).forEach { Text("• $it", fontSize = 12.sp, color = GlassColors.Amber, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -630,21 +635,24 @@ fun OperationCard(op: OpSnapshot, onAction: (WsAction) -> Unit) {
 
 // ------------------------------------------------------------------ меню объекта и справка
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ItemMenuSheet(ui: WorkspaceUi, items: List<FileItem>, onAction: (WsAction) -> Unit) {
     val close = { onAction(WsAction.DismissDialog) }
-    ModalBottomSheet(onDismissRequest = close, containerColor = GlassColors.Panel) {
-        Column(Modifier.padding(bottom = Spacing.l).navigationBarsPadding().verticalScroll(rememberScrollState())) {
-            Text(
-                items.singleOrNull()?.name ?: objectsLabel(items.size.toLong()),
-                Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s),
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-            )
-            ItemMenuContent(ui, items, onAction, close)
-        }
+    val item = items.singleOrNull()
+    val total = items.filterNot { it.isDirectory }.takeIf { it.isNotEmpty() }?.sumOf { it.sizeBytes }
+    GlassSheet(
+        title = item?.name ?: objectsLabel(items.size.toLong()),
+        subtitle = listOfNotNull(
+            item?.let { if (it.isDirectory) "Папка" else it.category.label },
+            total?.let { formatBytes(it) },
+        ).joinToString(" · ").ifBlank { null },
+        onDismiss = close,
+        leading = {
+            if (item != null) FileGlyph(item, 44.dp, thumbnails = ui.prefs.thumbnails)
+            else Icon(GlassIcons.SelectAll, null, Modifier.size(28.dp), tint = GlassColors.Aqua)
+        },
+    ) {
+        ItemMenuContent(ui, items, onAction, close)
     }
 }
 
@@ -674,7 +682,7 @@ private fun ShortcutsDialog(onDismiss: () -> Unit) {
         "F5 (без выделения)" to "обновить",
     )
     GlassDialog(title = "Клавиши", onDismiss = onDismiss, wide = true, confirm = { DialogButton("Закрыть", onDismiss, accent = true) }) {
-        Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+        Column {
             keys.forEach { (k, v) -> InfoRow(k, v) }
         }
     }
@@ -686,12 +694,13 @@ private fun ChoiceCard(title: String, subtitle: String, accent: Boolean = false,
         Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
+            .focusRing(RoundedCornerShape(Radius.m))
             .clip(RoundedCornerShape(Radius.m))
             .background(if (accent) GlassColors.Aqua.copy(alpha = 0.14f) else GlassColors.Tint.copy(alpha = 0.06f))
-            .itemGestures(false, onClick, onClick, onClick, onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = Spacing.m, vertical = Spacing.s),
     ) {
         Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (accent) GlassColors.Aqua else GlassColors.TextHigh)
-        Text(subtitle, fontSize = 12.sp, color = GlassColors.TextMid, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+        Text(subtitle, fontSize = 13.sp, color = GlassColors.TextMid)
     }
 }

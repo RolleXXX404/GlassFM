@@ -1,6 +1,7 @@
 package app.glassfm.core.designsystem
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -8,19 +9,21 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 
@@ -40,7 +43,8 @@ class Appear(val key: Long) {
         internal set
 }
 
-private const val CASCADE_WINDOW_MS = 450L
+private const val CASCADE_WINDOW_MS = 240L
+private val Decelerate = CubicBezierEasing(0.2f, 0.78f, 0.2f, 1f)
 
 /** Держит окно каскада открытым первые [CASCADE_WINDOW_MS] — по часам кадров, а не по стене. */
 @Composable
@@ -55,7 +59,9 @@ fun AppearWindow(appear: Appear) {
 suspend fun awaitFrameTime(ms: Long) {
     if (ms <= 0) return
     val start = withFrameNanos { it }
-    while (withFrameNanos { it } - start < ms * 1_000_000L) Unit
+    while (withFrameNanos { it } - start < ms * 1_000_000L) {
+        // Ждём следующего кадра.
+    }
 }
 
 /**
@@ -64,23 +70,23 @@ suspend fun awaitFrameTime(ms: Long) {
  * позже ничего не анимируется.
  */
 @Composable
-fun Modifier.cascadeIn(appear: Appear?, index: Int, stepMs: Long = 24, limit: Int = 36): Modifier {
+fun Modifier.cascadeIn(appear: Appear?, index: Int, stepMs: Long = 15, limit: Int = 22): Modifier {
     if (appear == null) return this
     val fresh = remember(appear) { index < limit && appear.open }
-    val p = remember(appear) { Animatable(if (fresh) 0f else 1f) }
+    if (!fresh) return this
+    // Даже на планшете весь первый экран доступен за треть секунды. Встроенная
+    // задержка tween учитывает системный масштаб времени (включая 0).
+    val progress = remember(appear) { Animatable(0f) }
     LaunchedEffect(appear) {
-        if (fresh && p.value < 1f) {
-            awaitFrameTime(index.coerceAtMost(limit) * stepMs)
-            p.animateTo(1f, spring(dampingRatio = 0.74f, stiffness = 340f))
-        }
+        val delay = (index * stepMs).coerceIn(0L, 112L).toInt()
+        progress.animateTo(1f, tween(235, delayMillis = delay, easing = Decelerate))
     }
     return graphicsLayer {
-        val v = p.value
-        alpha = v.coerceIn(0f, 1f)
-        translationY = (1f - v) * 26.dp.toPx()
-        val s = 0.9f + 0.1f * v
-        scaleX = s
-        scaleY = s
+        val v = progress.value
+        alpha = v
+        translationY = (1f - v) * 12.dp.toPx()
+        scaleX = 0.98f + 0.02f * v
+        scaleY = scaleX
     }
 }
 
@@ -108,8 +114,9 @@ fun Modifier.glint(trigger: Boolean): Modifier {
         was[0] = trigger
         if (rising) {
             sweep.snapTo(-0.4f)
-            sweep.animateTo(1.4f, tween(650, easing = FastOutSlowInEasing))
+            sweep.animateTo(1.4f, tween(420, easing = FastOutSlowInEasing))
         }
+        sweep.snapTo(2f)
     }
     return drawWithContent {
         drawContent()
@@ -118,7 +125,7 @@ fun Modifier.glint(trigger: Boolean): Modifier {
         val w = size.width
         val h = size.height
         val x = (w + h) * v - h
-        val light = Color.White.copy(alpha = if (GlassColors.isDark) 0.28f else 0.6f)
+        val light = GlassColors.palette.edgeHi.copy(alpha = if (GlassColors.isDark) 0.18f else 0.38f)
         drawRect(
             Brush.linearGradient(
                 0f to Color.Transparent,
@@ -141,7 +148,7 @@ fun Modifier.shimmer(): Modifier {
     return drawWithContent {
         drawContent()
         val w = size.width
-        val band = Color.White.copy(alpha = if (GlassColors.isDark) 0.10f else 0.55f)
+        val band = GlassColors.palette.edgeHi.copy(alpha = if (GlassColors.isDark) 0.10f else 0.55f)
         drawRect(
             Brush.linearGradient(
                 listOf(Color.Transparent, band, Color.Transparent),
@@ -178,4 +185,109 @@ fun Modifier.twinkle(phaseMs: Int, periodMs: Int = 1800): Modifier {
         scaleY = s
         rotationZ = v * 90f
     }
+}
+
+/**
+ * Мягкое появление элемента с лёгким смещением вверх — для новых карточек, строк, плиток.
+ * [delayMs] — задержка перед стартом, полезно для каскадного появления группы.
+ */
+@Composable
+fun Modifier.fadeSlideIn(
+    delayMs: Long = 0,
+    durationMs: Long = 240,
+    slideDp: Float = 10f,
+): Modifier {
+    val t = remember { Animatable(0f) }
+    LaunchedEffect(delayMs, durationMs) {
+        t.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = durationMs.toInt(),
+                delayMillis = delayMs.toInt(),
+                easing = Decelerate,
+            ),
+        )
+    }
+    return graphicsLayer {
+        val v = t.value.coerceIn(0f, 1f)
+        alpha = v
+        translationY = (1f - v) * slideDp.dp.toPx()
+        val s = 0.985f + 0.015f * v
+        scaleX = s
+        scaleY = s
+    }
+}
+
+/**
+ * Пульсация для индикаторов и значков: размер и прозрачность ритмично меняются.
+ * [intensity] — сила пульсации (0..1), [durationMs] — период одного цикла.
+ */
+@Composable
+fun Modifier.pulse(
+    intensity: Float = 0.15f,
+    durationMs: Long = 2200,
+    minAlpha: Float = 0.7f,
+): Modifier {
+    val t = rememberInfiniteTransition(label = "pulse")
+    val v by t.animateFloat(
+        0f, 1f,
+        infiniteRepeatable(tween((durationMs / 2).toInt(), easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "intensity",
+    )
+    return graphicsLayer {
+        scaleX = 1f + intensity * v
+        scaleY = scaleX
+        alpha = minAlpha + (1f - minAlpha) * v
+    }
+}
+
+/**
+ * Вращающийся спиннер для загрузки.
+ * [stroke] — толщина линии, [color] — цвет, [durationMs] — период одного оборота.
+ */
+@Composable
+fun Modifier.loadingSpinner(
+    stroke: Float = 3f,
+    color: Color = GlassColors.Aqua,
+    durationMs: Long = 1100,
+): Modifier {
+    val t = rememberInfiniteTransition(label = "spinner")
+    val angle by t.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = durationMs.toInt(), easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "spinner-angle",
+    )
+    return graphicsLayer { rotationZ = angle }
+        .drawWithContent {
+            drawContent()
+            val width = stroke.dp.toPx().coerceAtMost(size.minDimension)
+            val side = size.minDimension - width
+            if (side <= 0f) return@drawWithContent
+            val at = center - Offset(side / 2f, side / 2f)
+            val style = Stroke(width, cap = StrokeCap.Round)
+            drawCircle(color.copy(alpha = 0.17f), side / 2f, style = style)
+            drawArc(color, -90f, 104f, false, at, Size(side, side), style = style)
+        }
+}
+
+/**
+ * Мягкое масштабирование при наведении/фокусе — для кнопок и карточек.
+ * [scale] — конечный масштаб (например 1.04f), [durationMs] — скорость.
+ */
+@Composable
+fun Modifier.hoverScale(
+    isActive: Boolean,
+    scale: Float = 1.04f,
+    durationMs: Long = 150,
+): Modifier {
+    val s by animateFloatAsState(
+        targetValue = if (isActive) scale else 1f,
+        animationSpec = tween(durationMillis = durationMs.toInt(), easing = FastOutSlowInEasing),
+        label = "hover-scale",
+    )
+    return graphicsLayer { scaleX = s; scaleY = s }
 }

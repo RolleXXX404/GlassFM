@@ -1,0 +1,263 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+
+package harness
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import app.glassfm.core.designsystem.FolderArt
+import app.glassfm.core.designsystem.GlassBackground
+import app.glassfm.core.designsystem.GlassSnackbarHost
+import app.glassfm.core.designsystem.GlassTheme
+import app.glassfm.core.designsystem.LocalGlassTilt
+import app.glassfm.core.designsystem.glass
+import app.glassfm.core.model.AppSettings
+import app.glassfm.core.model.FileCategory
+import app.glassfm.core.model.SearchQuery
+import app.glassfm.core.model.ViewMode
+import app.glassfm.feature.browser.SearchScope
+import app.glassfm.feature.browser.SearchUi
+import app.glassfm.feature.browser.WorkspaceScreen
+import app.glassfm.feature.browser.WorkspaceScrollState
+import app.glassfm.feature.browser.WsAction
+import app.glassfm.feature.browser.WsDialog
+import app.glassfm.feature.settings.SettingsInfo
+import app.glassfm.feature.settings.SettingsScreen
+import org.jetbrains.skia.EncodedImageFormat
+
+/** Ищем по семантике и нажимаем в реальных координатах экрана, включая дочерние кнопки строки. */
+private class Screen(
+    width: Int = 360,
+    height: Int = 760,
+    content: @Composable () -> Unit,
+) : AutoCloseable {
+    private val scene = ImageComposeScene(width = width, height = height, density = Density(1f)) {
+        GlassTheme { GlassBackground(animated = false) { content() } }
+    }
+    private var time = 0L
+
+    fun settle() {
+        repeat(6) {
+            scene.render(time * 1_000_000L).close()
+            time += 250
+        }
+    }
+
+    fun frame(): ByteArray = scene.render(time * 1_000_000L).use { image ->
+        image.encodeToData(EncodedImageFormat.PNG)!!.use { it.bytes }
+    }
+
+    private fun SemanticsNode.walk(): List<SemanticsNode> = listOf(this) + children.flatMap { it.walk() }
+    private fun SemanticsNode.labels(): List<String> =
+        config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() +
+            config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+
+    private fun button(label: String): SemanticsNode {
+        val nodes = scene.semanticsOwners.flatMap { it.rootSemanticsNode.walk() }
+        val buttons = nodes.filter { it.config.getOrNull(SemanticsActions.OnClick) != null }
+        return buttons.lastOrNull { label in it.labels() && !it.boundsInWindow.isEmpty }
+            ?: error("Нет кнопки «$label». Доступны ${buttons.map { it.labels() }}")
+    }
+
+    fun jumpTo(index: Int) {
+        val lists = scene.semanticsOwners.flatMap { it.rootSemanticsNode.walk() }
+            .filter { it.config.getOrNull(SemanticsActions.ScrollToIndex) != null && !it.boundsInWindow.isEmpty }
+        val target = lists.maxBy { it.boundsInWindow.width * it.boundsInWindow.height }
+        check(target.config[SemanticsActions.ScrollToIndex].action?.invoke(index) == true)
+        settle()
+    }
+
+    fun visible(label: String) = !button(label).boundsInWindow.isEmpty
+
+    fun disabled(label: String) = SemanticsProperties.Disabled in button(label).config
+
+    fun tap(label: String) {
+        val button = button(label)
+        check(SemanticsProperties.Disabled !in button.config) { "Кнопка «$label» отключена" }
+        tap(button.boundsInWindow.center)
+    }
+
+    fun tap(position: Offset) {
+        scene.sendPointerEvent(PointerEventType.Press, position)
+        time += 32
+        scene.render(time * 1_000_000L).close()
+        scene.sendPointerEvent(PointerEventType.Release, position)
+        time += 32
+        settle()
+    }
+
+    override fun close() = scene.close()
+}
+
+private fun browserChecks() {
+    val folder = homeItems.first()
+    val pdf = homeItems.first { it.name.endsWith(".pdf") }
+    val home = ui(pane(1, items = listOf(folder, pdf)))
+    var state by mutableStateOf(home)
+    val events = mutableListOf<WsAction>()
+    fun expect(expected: WsAction) {
+        check(events == listOf(expected)) { "Ожидалось $expected, получено $events" }
+        events.clear()
+    }
+    Screen {
+        WorkspaceScreen(state, { events += it }, snack())
+    }.use { screen ->
+        screen.settle()
+        screen.tap(folder.name)
+        expect(WsAction.Tap(1, folder))
+        screen.tap("Открыть папку «${folder.name}»")
+        expect(WsAction.DoubleTap(1, folder))
+        screen.tap("Действия с «${pdf.name}»")
+        expect(WsAction.SecondaryClick(1, pdf))
+
+        for (mode in listOf(ViewMode.GRID, ViewMode.COMPACT, ViewMode.LIST)) {
+            screen.tap("Переключить вид на «${mode.label}»")
+            expect(WsAction.SetViewMode(mode))
+            state = state.copy(settings = state.settings.copy(view = state.prefs.copy(mode = mode)))
+            screen.settle()
+        }
+        screen.tap("Сортировка и вид")
+        expect(WsAction.ShowDialog(WsDialog.ViewOptions))
+        screen.tap("Поиск")
+        expect(WsAction.OpenSearch)
+        val query = SearchQuery("Отпуск", category = FileCategory.IMAGES, includeHidden = true)
+        state = home.copy(search = SearchUi(1, query, SearchScope.VOLUME, HOME, showFilters = true))
+        screen.settle()
+        screen.tap("Сбросить фильтры")
+        expect(WsAction.UpdateSearch(SearchQuery(query.text), SearchScope.HERE))
+        state = home.copy(dialog = WsDialog.NewItem(true, "Новая папка"))
+        screen.settle()
+        screen.tap("Создать")
+        expect(WsAction.Create(true, "Новая папка"))
+        state = home.copy(dialog = WsDialog.Rename(pdf))
+        screen.settle()
+        check(screen.disabled("Готово"))
+    }
+    println("OK • файлы, вложенные кнопки, три вида, поиск, создание и переименование")
+}
+
+private fun scrollChecks() {
+    val browser = ui(pane(1, items = List(80) { dir("Папка $it", it) }, sorted = false))
+    val memory = WorkspaceScrollState()
+    var visible by mutableStateOf(true)
+    var mode by mutableStateOf(ViewMode.LIST)
+    Screen {
+        if (visible) {
+            val state = browser.copy(settings = AppSettings(view = browser.prefs.copy(mode = mode)))
+            WorkspaceScreen(state, {}, snack(), scrollState = memory)
+        }
+    }.use { screen ->
+        screen.settle()
+        screen.jumpTo(45)
+        check(screen.visible("Папка 45"))
+        visible = false
+        screen.settle()
+        visible = true
+        screen.settle()
+        check(screen.visible("Папка 45"))
+        mode = ViewMode.GRID
+        screen.settle()
+        check(screen.visible("Папка 45"))
+    }
+    println("OK • позиция после возврата в обозреватель и переключения в сетку")
+}
+
+private fun settingsChecks() {
+    var settings by mutableStateOf(AppSettings())
+    var hasSensor by mutableStateOf(true)
+    val label = "Блики от гироскопа"
+    Screen(width = 320) {
+        SettingsScreen(settings, SettingsInfo("1", "Rust", "—", false, hasSensor), { settings = it(settings) }, {}, {})
+    }.use { screen ->
+        screen.settle()
+        screen.tap(label)
+        check(!settings.gyroHighlights && settings.liveBackground)
+        screen.tap("Живой фон")
+        screen.tap(label)
+        check(settings.gyroHighlights && !settings.liveBackground)
+        hasSensor = false
+        screen.settle()
+        check(screen.disabled(label))
+    }
+    println("OK • независимые настройки света и фона, отсутствие датчика")
+}
+
+private fun reflectionChecks() {
+    val light = mutableStateOf(Offset.Zero)
+    var enabled by mutableStateOf(true)
+    var compositions = 0
+    Screen(180, 180) {
+        CompositionLocalProvider(LocalGlassTilt provides if (enabled) light else null) {
+            Box(Modifier.padding(12.dp).glass(glow = true).padding(18.dp)) {
+                FolderArt(100.dp)
+            }
+            SideEffect { compositions++ }
+        }
+    }.use { screen ->
+        screen.settle()
+        val initial = screen.frame()
+        val baseline = compositions
+        light.value = Offset(0.78f, -0.21f)
+        screen.settle()
+        check(!initial.contentEquals(screen.frame())) { "Наклон не повлиял на рисунок" }
+        check(compositions == baseline) { "Наклон запустил перекомпоновку" }
+        enabled = false
+        screen.settle()
+        val disabled = screen.frame()
+        light.value = Offset(-0.44f, 0.68f)
+        screen.settle()
+        check(disabled.contentEquals(screen.frame())) { "Выключенный блик реагирует на датчик" }
+    }
+    println("OK • отражения перемещаются без перекомпоновки и останавливаются при отключении")
+}
+
+private fun undoChecks() {
+    var answer: SnackbarResult? = null
+    var underlying = 0
+    Screen(320, 240) {
+        Box(Modifier.fillMaxSize().clickable { underlying++ })
+        val host = snack()
+        LaunchedEffect(host) {
+            answer = host.showSnackbar("Файл в корзине", "Отменить", duration = SnackbarDuration.Indefinite)
+        }
+        GlassSnackbarHost(host)
+    }.use { screen ->
+        screen.settle()
+        val position = Offset(45f, 30f)
+        screen.tap(position)
+        check(underlying == 0) { "Касание сообщения попало на файл под ним" }
+        screen.tap("Отменить")
+        check(answer == SnackbarResult.ActionPerformed)
+        screen.tap(position)
+        check(underlying == 1) { "После закрытия сообщения список остался недоступен" }
+    }
+    println("OK • кнопка отмены в сообщении о результате операции")
+}
+
+internal fun checkInteractions() {
+    reflectionChecks()
+    settingsChecks()
+    browserChecks()
+    scrollChecks()
+    undoChecks()
+}

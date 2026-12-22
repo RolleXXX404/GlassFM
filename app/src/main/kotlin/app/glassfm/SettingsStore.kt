@@ -50,7 +50,8 @@ class SettingsStore(context: Context, private val scope: CoroutineScope) {
         val next = transform(_settings.value)
         if (next == _settings.value) return
         _settings.value = next
-        scope.launch { store.edit { write(it, next) } }
+        // Быстрые переключения могут поставить несколько записей в очередь. Берём актуальный снимок.
+        scope.launch { store.edit { write(it, _settings.value) } }
     }
 
     fun savedTabs(): SavedTabs? = tabs
@@ -85,6 +86,8 @@ class SettingsStore(context: Context, private val scope: CoroutineScope) {
                 thumbnails = p[THUMBNAILS] ?: d.view.thumbnails,
             ),
             theme = p[THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.theme,
+            liveBackground = p[LIVE_BACKGROUND] ?: d.liveBackground,
+            gyroHighlights = p[GYRO_HIGHLIGHTS] ?: d.gyroHighlights,
             singleTapOpen = p[SINGLE_TAP] ?: d.singleTapOpen,
             useTrash = p[USE_TRASH] ?: d.useTrash,
             confirmPermanentDelete = p[CONFIRM_DELETE] ?: d.confirmPermanentDelete,
@@ -110,6 +113,8 @@ class SettingsStore(context: Context, private val scope: CoroutineScope) {
         p[SHOW_HIDDEN] = s.view.showHidden
         p[THUMBNAILS] = s.view.thumbnails
         p[THEME] = s.theme.name
+        p[LIVE_BACKGROUND] = s.liveBackground
+        p[GYRO_HIGHLIGHTS] = s.gyroHighlights
         p[SINGLE_TAP] = s.singleTapOpen
         p[USE_TRASH] = s.useTrash
         p[CONFIRM_DELETE] = s.confirmPermanentDelete
@@ -137,6 +142,8 @@ class SettingsStore(context: Context, private val scope: CoroutineScope) {
         val THUMBNAILS = booleanPreferencesKey("thumbnails")
         val SINGLE_TAP = booleanPreferencesKey("single_tap")
         val THEME = stringPreferencesKey("theme")
+        val LIVE_BACKGROUND = booleanPreferencesKey("live_background")
+        val GYRO_HIGHLIGHTS = booleanPreferencesKey("gyro_highlights")
         val USE_TRASH = booleanPreferencesKey("use_trash")
         val CONFIRM_DELETE = booleanPreferencesKey("confirm_delete")
         val TRASH_DAYS = intPreferencesKey("trash_days")

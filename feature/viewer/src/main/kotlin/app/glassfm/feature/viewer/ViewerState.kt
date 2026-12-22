@@ -38,6 +38,7 @@ data class ViewerUi(
     /** Можно ли текущий в корзину (локальный файл, корзина включена) и показать в папке (не запись архива). */
     val canTrash: Boolean = false,
     val canLocate: Boolean = true,
+    val pendingTrash: String? = null,
 ) {
     val current: ViewerItem? get() = items.getOrNull(index)
 }

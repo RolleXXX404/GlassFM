@@ -33,6 +33,10 @@ data class AppSettings(
     /** Копирование, перенос, архивы — друг за другом, а не одновременно (диску не приходится разрываться). */
     val sequentialOps: Boolean = false,
     val bookmarks: List<Bookmark> = emptyList(),
+    /** Медленное движение света за стеклом. */
+    val liveBackground: Boolean = true,
+    /** Блики на поверхности стекла следуют за движением устройства. */
+    val gyroHighlights: Boolean = true,
 )
 
 /** Состояние вкладок между запусками: только папки, без поиска и подборок. */

@@ -1,27 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Значок ярлыка папки: папка Glass FM (янтарная стенка, лист, стеклянная передняя) на тёмном круге. -->
+<!-- Ярлык папки со стрелкой быстрого перехода. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="48dp" android:height="48dp"
     android:viewportWidth="48" android:viewportHeight="48">
-    <path android:pathData="M24,0a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z">
+    <path android:pathData="M24 0 A24 24 0 1 1 24 48 A24 24 0 1 1 24 0 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="radial" android:centerX="12" android:centerY="10" android:gradientRadius="44"
-                android:startColor="#FF1A4A52" android:endColor="#FF071820" />
+            <gradient android:type="linear" android:startX="12" android:startY="6" android:endX="33" android:endY="41"
+                android:startColor="#106F84" android:endColor="#12214C" />
         </aapt:attr>
     </path>
-    <path android:pathData="M10.5,16a2.5,2.5 0,0 1,2.5 -2.5h5.2c1.5,0 1.9,2.8 3.5,2.8H35a2.5,2.5 0,0 1,2.5 2.5V32.5a2.5,2.5 0,0 1,-2.5 2.5H13a2.5,2.5 0,0 1,-2.5 -2.5Z">
+    <path android:pathData="M9 17 Q9 12 14 12 H19 Q21 12 24 15 H34 Q39 15 39 20 V32 H9 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="0" android:startY="13.5" android:endX="0" android:endY="35"
-                android:startColor="#FFFFC453" android:endColor="#FFDD820A" />
+            <gradient android:type="linear" android:startX="9" android:startY="11" android:endX="32" android:endY="29"
+                android:startColor="#8CE9FF" android:endColor="#1852CB" />
         </aapt:attr>
     </path>
-    <path android:fillColor="#FFFFFFFF" android:pathData="M15,19.5a1.2,1.2 0,0 1,1.2 -1.2h15.6a1.2,1.2 0,0 1,1.2 1.2v9h-18z" />
-    <path android:pathData="M10,25a2,2 0,0 1,2 -2h24a2,2 0,0 1,2 2V32.5a2.5,2.5 0,0 1,-2.5 2.5H12.5a2.5,2.5 0,0 1,-2.5 -2.5Z"
-        android:strokeColor="#E6FFFFFF" android:strokeWidth="1">
+    <path android:fillColor="#EEFFFFFF" android:pathData="M11 23 V20 Q11 17 14 17 H34 Q37 17 37 20 V26 Z" />
+    <path android:strokeColor="#ACD5F9FF" android:strokeWidth="0.7" android:strokeLineCap="round"
+        android:pathData="M8 24 Q7.5 20 12 20 H21 C25 20 25 18.5 29 18.5 H36 Q40.5 18.5 40 23 L38.5 33 Q38 37 34 37 H14 Q10 37 9.5 33 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="0" android:startY="23" android:endX="0" android:endY="35"
-                android:startColor="#B3FFE7B8" android:endColor="#66FFB454" />
+            <gradient android:type="linear" android:startX="22" android:startY="19" android:endX="27" android:endY="37"
+                android:startColor="#74EBFD" android:endColor="#1865ED" />
         </aapt:attr>
     </path>
+    <path android:fillColor="#FFFFFF" android:pathData="M18.5 32 Q18.5 25.5 24 25.5 H26.5 V22 L32 27.3 L26.5 32.7 V29 H24 Q20 29 18.5 32 Z" />
 </vector>

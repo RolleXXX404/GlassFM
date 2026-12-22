@@ -54,6 +54,50 @@ class RarTest {
     }
 
     @Test
+    fun `non archive is rejected on open and success clears the error`() {
+        val bad = tmp.newFile("bad.rar").apply { writeText("обычный текст") }
+        assertEquals(0L, NativeBridge.nativeRarOpen(bad.path, null))
+        assertTrue(NativeBridge.nativeRarLastError().startsWith("ERROR:"))
+        NativeRarBackend().open(File(copyOf("version.rar")), null).use {
+            assertEquals("", NativeBridge.nativeRarLastError())
+            assertEquals("VERSION", it.next()?.name)
+        }
+    }
+
+    @Test
+    fun `receiver can close the archive while streaming`() {
+        val handle = NativeBridge.nativeRarOpen(copyOf("version.rar"), null)
+        assertTrue(handle != 0L)
+        try {
+            assertTrue(NativeBridge.nativeRarNext(handle)!!.endsWith("/VERSION"))
+            val output = java.io.ByteArrayOutputStream()
+            val result = NativeBridge.nativeRarStream(handle, object : RarSink {
+                override fun write(buffer: ByteArray, length: Int): Boolean {
+                    assertTrue(buffer.size <= 11)
+                    output.write(buffer, 0, length)
+                    NativeBridge.nativeRarClose(handle)
+                    return true
+                }
+            })
+            assertEquals(null, result)
+            assertEquals("unrar-0.4.0", output.toString("UTF-8"))
+            assertTrue(NativeBridge.nativeRarNext(handle)!!.startsWith("!ERROR:"))
+        } finally {
+            NativeBridge.nativeRarClose(handle)
+        }
+    }
+
+    @Test
+    fun `receiver reports original write failure`() {
+        val error = IOException("Ошибка записи файла")
+        NativeRarBackend().open(File(copyOf("version.rar")), null).use { reader ->
+            reader.next()
+            val result = runCatching { reader.stream { _, _ -> throw error } }
+            assertTrue(result.exceptionOrNull() === error)
+        }
+    }
+
+    @Test
     fun `rar is detected and browsed like a folder`() = runBlocking {
         assertEquals(ArchiveFormat.RAR, ArchiveFormat.detect("Фото.part1.RAR"))
         val archive = copyOf("version.rar")

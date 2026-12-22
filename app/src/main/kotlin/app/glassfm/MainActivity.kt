@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
@@ -14,6 +15,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +30,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,6 +63,8 @@ import app.glassfm.core.fs.OpKind
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.Location
 import app.glassfm.core.model.Paths
+import app.glassfm.core.model.StorageAccess
+import app.glassfm.core.model.StoragePage
 import app.glassfm.core.model.ThemeMode
 import app.glassfm.core.model.objectsLabel
 import app.glassfm.core.nativebridge.NativeBridge
@@ -134,7 +139,8 @@ class MainActivity : ComponentActivity() {
         )
         val start = startFrom(intent)
         // ТВ (leanback): управляют пультом — фокус сам встаёт на список, «Места» — панелью.
-        val remote = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val remote = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
         setContent {
             val theme by graph.settings.settings.collectAsState()
             val dark = when (theme.theme) {
@@ -205,28 +211,68 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun AppRoot(start: WorkspaceStart, settings: AppSettings, dark: Boolean) {
-        var granted by remember { mutableStateOf(Environment.isExternalStorageManager()) }
+        val tv = LocalRemoteNav.current
+        var access by remember(tv) { mutableStateOf(storageAccess(tv)) }
+        var limited by rememberSaveable { mutableStateOf(tv && graph.settings.limitedTv) }
+        fun recheck() {
+            access = storageAccess(tv)
+            if (access.allFiles) {
+                limited = false
+                graph.settings.rememberLimitedTv(false)
+            }
+        }
+        fun continueLimited() {
+            limited = tv && !access.allFiles
+            graph.settings.rememberLimitedTv(limited)
+        }
+        val mediaRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            recheck()
+            continueLimited()
+            if (!access.canReadMedia) toast("Медиа недоступны. Можно работать с папкой Glass FM и сетью")
+        }
         val owner = LocalLifecycleOwner.current
-        DisposableEffect(owner) {
-            val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) granted = Environment.isExternalStorageManager() }
+        DisposableEffect(owner, tv) {
+            val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) recheck() }
             owner.lifecycle.addObserver(obs)
             onDispose { owner.lifecycle.removeObserver(obs) }
         }
-        if (!granted) {
+        if (!access.allFiles && !(tv && limited)) {
+            BackHandler(enabled = tv && graph.settings.limitedTv) { limited = true }
             WindowBars(dark)
             GlassBackground(animated = settings.liveBackground) {
                 Box(Modifier.fillMaxSize().systemBarsPadding()) {
-                    PermissionScreen(onRecheck = { granted = Environment.isExternalStorageManager() })
+                    PermissionScreen(access, onRecheck = {
+                        recheck()
+                        if (!access.allFiles) toast("Полный доступ пока не разрешён")
+                    }, onLimited = {
+                        recheck()
+                        if (access.requestMedia) {
+                            try {
+                                mediaRequest.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+                            } catch (_: RuntimeException) {
+                                continueLimited()
+                                toast("Доступны папка Glass FM и сеть")
+                            }
+                        } else {
+                            continueLimited()
+                        }
+                    })
                 }
             }
         } else {
-            Screens(start, settings, dark)
+            val session = if (access.allFiles) start else start.limited(graph.appFolder, access.canReadMedia)
+            key(session.limitedHome) {
+                Screens(session, settings, dark, onStorageAccess = { limited = false })
+            }
         }
     }
 
     @Composable
-    private fun Screens(start: WorkspaceStart, settings: AppSettings, dark: Boolean) {
-        val workspace: WorkspaceViewModel = viewModel(factory = viewModelFactory { initializer { WorkspaceViewModel(graph.browserEnv, start) } })
+    private fun Screens(start: WorkspaceStart, settings: AppSettings, dark: Boolean, onStorageAccess: () -> Unit) {
+        val workspace: WorkspaceViewModel = viewModel(
+            key = if (start.limitedHome == null) "browser" else "limited",
+            factory = viewModelFactory { initializer { WorkspaceViewModel(graph.browserEnv, start) } },
+        )
         val stores: EntryStores = viewModel()
         var stack by rememberSaveable { mutableStateOf(listOf("browser")) }
         var counter by rememberSaveable { mutableStateOf(0) }
@@ -281,7 +327,7 @@ class MainActivity : ComponentActivity() {
                 GlassBackground(animated = settings.liveBackground) {
                     Box(Modifier.fillMaxSize().systemBarsPadding()) {
                         if (kind == "browser") {
-                            WorkspaceRoute(workspace, stores.browserScroll) { e -> handle(e, workspace, ::push, ::openViewer) }
+                            WorkspaceRoute(workspace, stores.browserScroll) { e -> handle(e, workspace, ::push, ::openViewer, onStorageAccess) }
                         } else {
                             CompositionLocalProvider(LocalViewModelStoreOwner provides stores.owner(top)) {
                                 when (kind) {
@@ -331,7 +377,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun handle(e: WsEvent, workspace: WorkspaceViewModel, push: (String) -> Unit, openViewer: (List<String>, Int) -> Unit) {
+    private fun handle(
+        e: WsEvent, workspace: WorkspaceViewModel, push: (String) -> Unit,
+        openViewer: (List<String>, Int) -> Unit, onStorageAccess: () -> Unit,
+    ) {
         val opener = graph.opener
         when (e) {
             is WsEvent.OpenFile -> lifecycleScope.launch { opener.open(e.path, e.mime, e.chooser) }
@@ -344,6 +393,7 @@ class MainActivity : ComponentActivity() {
             is WsEvent.OpenAnalytics -> push("analytics:${e.path}")
             WsEvent.OpenSettings -> push("settings")
             WsEvent.RequestShizuku -> requestShizuku()
+            WsEvent.RequestStorageAccess -> onStorageAccess()
             is WsEvent.Picked -> lifecycleScope.launch {
                 try {
                     val uris = e.paths.map { opener.uriFor(it) }
@@ -487,22 +537,57 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun storageAccess(tv: Boolean) = StorageAccess(
+        television = tv,
+        sdk = Build.VERSION.SDK_INT,
+        allFiles = Environment.isExternalStorageManager(),
+        media = tv && Build.VERSION.SDK_INT <= 32 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED,
+    )
+
     @Composable
-    private fun PermissionScreen(onRecheck: () -> Unit) {
-        // На Android TV экрана «Доступ ко всем файлам» нет — тогда объясняем, как выдать доступ через adb.
-        var noSettings by rememberSaveable { mutableStateOf(false) }
+    private fun PermissionScreen(access: StorageAccess, onRecheck: () -> Unit, onLimited: () -> Unit) {
+        var page by rememberSaveable { mutableStateOf<StoragePage?>(null) }
+        var unavailable by rememberSaveable { mutableStateOf(false) }
+        val groupLabel = remember(access.legacyTv) {
+            if (access.legacyTv) runCatching {
+                packageManager.getPermissionGroupInfo(Manifest.permission_group.STORAGE, 0)
+                    .loadLabel(packageManager).toString().takeIf { it.isNotBlank() && it != Manifest.permission_group.STORAGE }
+            }.getOrNull() else null
+        }
         StorageAccessScreen(
-            packageName, noSettings,
-            onOpenSettings = { noSettings = !openAllFilesSettings() },
+            access, getString(R.string.app_name), page, unavailable,
+            onOpen = { first ->
+                page = access.open(first, ::openStoragePage)
+                unavailable = page == null
+            },
             onRecheck = onRecheck,
+            onLimited = onLimited,
+            storageLabel = groupLabel,
         )
     }
 
-    /** Экран доступа ко всем файлам: сначала для приложения, затем общий список. false — такого экрана нет. */
-    private fun openAllFilesSettings(): Boolean = listOf(
-        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, "package:$packageName".toUri()),
-        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-    ).any { runCatching { startActivity(it) }.isSuccess }
+    private fun openStoragePage(page: StoragePage): Boolean {
+        val app = Uri.fromParts("package", packageName, null)
+        val intent = when (page) {
+            StoragePage.APP_FILES -> Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, app)
+            StoragePage.ALL_FILES -> Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            StoragePage.APP_DETAILS -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app)
+            StoragePage.APPLICATIONS -> Intent(Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS)
+            StoragePage.SETTINGS -> Intent(Settings.ACTION_SETTINGS)
+        }
+        if (trySettings(intent)) return true
+        // Одни прошивки показывают все приложения отдельным экраном, другие — только общий раздел.
+        return page == StoragePage.APPLICATIONS && trySettings(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS))
+    }
+
+    private fun trySettings(intent: Intent): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (_: RuntimeException) {
+        // На некоторых ТВ обработчик отсутствует или доступен только системным приложениям.
+        false
+    }
 
     companion object {
         const val EXTRA_PATH = "app.glassfm.extra.PATH"

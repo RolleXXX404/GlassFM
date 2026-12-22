@@ -20,6 +20,7 @@ class RoutingResolver(
     private val shizuku: ShizukuInteractor,
     private val network: NetworkFileSystems,
     private val cacheRoot: String,
+    private val appFolder: String,
 ) : VfsResolver {
     override fun vfsFor(path: String): Vfs = when {
         Paths.isRemote(path) -> network.vfsFor(path)
@@ -28,7 +29,7 @@ class RoutingResolver(
     }
 
     fun needsPrivileges(path: String): Boolean =
-        !Paths.isRemote(path) &&
+        !Paths.isRemote(path) && !Paths.isSameOrInside(path, appFolder) &&
             (RESTRICTED.containsMatchIn(path) || !(path.startsWith("/storage/") || path.startsWith("/sdcard") || path.startsWith(cacheRoot)))
 
     private companion object {

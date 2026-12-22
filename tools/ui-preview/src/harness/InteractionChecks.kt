@@ -18,6 +18,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -30,10 +33,14 @@ import app.glassfm.core.designsystem.GlassBackground
 import app.glassfm.core.designsystem.GlassSnackbarHost
 import app.glassfm.core.designsystem.GlassTheme
 import app.glassfm.core.designsystem.LocalGlassTilt
+import app.glassfm.core.designsystem.LocalRemoteNav
+import app.glassfm.core.designsystem.StorageAccessScreen
 import app.glassfm.core.designsystem.glass
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.SearchQuery
+import app.glassfm.core.model.StorageAccess
+import app.glassfm.core.model.StoragePage
 import app.glassfm.core.model.ViewMode
 import app.glassfm.feature.browser.SearchScope
 import app.glassfm.feature.browser.SearchUi
@@ -90,6 +97,12 @@ private class Screen(
     fun visible(label: String) = !button(label).boundsInWindow.isEmpty
 
     fun disabled(label: String) = SemanticsProperties.Disabled in button(label).config
+
+    fun press(key: Key) {
+        scene.sendKeyEvent(KeyEvent(key = key, type = KeyEventType.KeyDown))
+        scene.sendKeyEvent(KeyEvent(key = key, type = KeyEventType.KeyUp))
+        settle()
+    }
 
     fun tap(label: String) {
         val button = button(label)
@@ -254,7 +267,39 @@ private fun undoChecks() {
     println("OK • кнопка отмены в сообщении о результате операции")
 }
 
+private fun storageChecks() {
+    for (unavailable in listOf(false, true)) {
+        val actions = mutableListOf<String>()
+        Screen(960, 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) {
+                StorageAccessScreen(
+                    StorageAccess(true, 30, false, false), "Glass FM", null, unavailable,
+                    onOpen = { actions += it.name },
+                    onRecheck = { actions += "check" },
+                    onLimited = { actions += "limited" },
+                )
+            }
+        }.use { screen ->
+            screen.settle()
+            screen.press(Key.Enter)
+            repeat(3) {
+                screen.press(Key.DirectionDown)
+                screen.press(Key.Enter)
+            }
+            repeat(3) {
+                screen.press(Key.DirectionUp)
+                screen.press(Key.Enter)
+            }
+            val down = listOf(StoragePage.APP_DETAILS.name, StoragePage.APPLICATIONS.name, "check", "limited")
+            val expected = down + down.dropLast(1).reversed()
+            check(actions == expected) { "Действия с пульта: $actions, ожидалось $expected" }
+        }
+    }
+    println("OK • начальный фокус и все действия с пульта на экране доступа к файлам")
+}
+
 internal fun checkInteractions() {
+    storageChecks()
     reflectionChecks()
     settingsChecks()
     browserChecks()

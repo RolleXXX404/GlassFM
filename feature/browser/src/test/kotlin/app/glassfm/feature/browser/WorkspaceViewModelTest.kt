@@ -139,6 +139,40 @@ class WorkspaceViewModelTest {
     private fun item(name: String) = vm.state.value.activePane.items.orEmpty().first { it.name == name }
 
     @Test
+    fun `limited TV sessions have a usable root and can return to access settings`() {
+        val own = p("Docs")
+        val limited = WorkspaceStart().limited(own, media = false)
+        assertFalse(limited.persistTabs)
+        vm = runBlocking(main) { WorkspaceViewModel(env, limited) }
+        val ui = await("собственная папка приложения") { ready(it) && it.roots.containsKey(own) }
+        assertEquals(own, ui.limitedHome)
+        assertEquals(Location.Folder(own), ui.activePane.location)
+        assertFalse(ui.activePane.canUp)
+        assertEquals(listOf("report.txt"), names(ui))
+        act(WsAction.RequestStorageAccess)
+        assertEquals(WsEvent.RequestStorageAccess, runBlocking { withTimeout(5_000) { vm.events.first() } })
+    }
+
+    @Test
+    fun `media grants and incoming shares preserve their own TV entry mode`() {
+        val own = p("Docs")
+        val pick = PickRequest(multiple = true, mime = "image/*")
+        val incoming = IncomingShare(listOf("a.txt"))
+        val network = Location.Folder("smb://nas/share/")
+        for (media in listOf(false, true)) {
+            val chosen = WorkspaceStart(pick = pick).limited(own, media)
+            assertEquals(pick, chosen.pick)
+            assertEquals(if (media) Location.Recent else Location.Folder(own), chosen.location)
+            val share = WorkspaceStart(incoming = incoming).limited(own, media)
+            assertEquals(incoming, share.incoming)
+            assertEquals(Location.Folder(own), share.location)
+            assertEquals(network, WorkspaceStart(location = network).limited(own, media).location)
+            assertFalse(share.persistTabs)
+        }
+        assertTrue(WorkspaceStart().persistTabs)
+    }
+
+    @Test
     fun `home lists folders first and hides dotfiles`() {
         val ui = await("листинг") { ready(it) && names(it).isNotEmpty() }
         assertEquals(listOf("Docs", "Music", "A.txt", "b.txt"), names(ui))

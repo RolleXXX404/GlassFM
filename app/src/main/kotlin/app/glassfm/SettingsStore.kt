@@ -35,6 +35,8 @@ class SettingsStore(context: Context, private val scope: CoroutineScope) {
     @Volatile private var tabs: SavedTabs?
     @Volatile var askedNotifications: Boolean
         private set
+    @Volatile var limitedTv: Boolean
+        private set
 
     init {
         // debugcli:allow CODE-006 — первое чтение синхронно: окно сразу открывается с сохранёнными
@@ -44,6 +46,7 @@ class SettingsStore(context: Context, private val scope: CoroutineScope) {
         settings = _settings.asStateFlow()
         tabs = readTabs(first)
         askedNotifications = first[ASKED_NOTIFICATIONS] ?: false
+        limitedTv = first[LIMITED_TV] ?: false
     }
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -70,6 +73,13 @@ class SettingsStore(context: Context, private val scope: CoroutineScope) {
     fun markNotificationsAsked() {
         askedNotifications = true
         scope.launch { store.edit { it[ASKED_NOTIFICATIONS] = true } }
+    }
+
+    /** Запоминаем выбор режима. Сами системные разрешения всегда читаются у Android. */
+    fun rememberLimitedTv(enabled: Boolean) {
+        if (limitedTv == enabled) return
+        limitedTv = enabled
+        scope.launch { store.edit { it[LIMITED_TV] = limitedTv } }
     }
 
     private fun read(p: Preferences): AppSettings {
@@ -157,5 +167,6 @@ class SettingsStore(context: Context, private val scope: CoroutineScope) {
         val TABS = stringPreferencesKey("tabs")
         val ACTIVE_TAB = intPreferencesKey("active_tab")
         val ASKED_NOTIFICATIONS = booleanPreferencesKey("asked_notifications")
+        val LIMITED_TV = booleanPreferencesKey("limited_tv")
     }
 }

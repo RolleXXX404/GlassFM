@@ -63,7 +63,9 @@ class AppGraph(val context: Context) {
     val privileged = PrivilegedVfs(shizuku)
     val servers = ServerStore(context, appScope)
     val network = NetworkFileSystems({ servers.servers.value }, File(context.filesDir, "known_hosts"))
-    val resolver = RoutingResolver(local, privileged, shizuku, network, context.applicationInfo.dataDir)
+    // Сюда можно сохранять и без системного доступа ко всему тому, в том числе из сети.
+    val appFolder = (context.getExternalFilesDir(null) ?: context.getDir("workspace", Context.MODE_PRIVATE)).absolutePath
+    val resolver = RoutingResolver(local, privileged, shizuku, network, context.applicationInfo.dataDir, appFolder)
 
     val places: PlacesRepository by lazy { PlacesRepository(volumes, settings.settings, shizuku, servers.servers, { trash }, appScope) }
     val trash = TrashStore(resolver, roots = { places.current.map { it.path }.ifEmpty { listOf(homePath) } })

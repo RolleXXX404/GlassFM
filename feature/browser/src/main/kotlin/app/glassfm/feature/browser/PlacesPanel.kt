@@ -102,6 +102,17 @@ fun PlacesPanel(ui: WorkspaceUi, onAction: (WsAction) -> Unit, onNavigate: () ->
         HorizontalDivider(color = GlassColors.Line)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             SectionLabel("Хранилища")
+            ui.limitedHome?.let { home ->
+                PlaceRow(GlassIcons.Shield, "Доступ к файлам", false, detail = "Настроить полный доступ", tint = GlassColors.Aqua) {
+                    onAction(WsAction.RequestStorageAccess)
+                    onNavigate()
+                }
+                PlaceRow(GlassIcons.Folder, "Папка Glass FM", selected = (current as? Location.Folder)?.path == home) {
+                    go(Location.Folder(home))
+                }
+                NetworkPlaces(places, current, onAction, onNavigate)
+                SectionLabel("На устройстве")
+            }
             places.volumes.forEach { v ->
                 val icon = when (v.kind) {
                     VolumeKind.INTERNAL -> GlassIcons.Phone
@@ -121,10 +132,12 @@ fun PlacesPanel(ui: WorkspaceUi, onAction: (WsAction) -> Unit, onNavigate: () ->
 
             SectionLabel("Быстрый доступ")
             PlaceRow(GlassIcons.Clock, "Недавние", selected = current == Location.Recent, tint = GlassColors.Aqua) { go(Location.Recent) }
-            PlaceRow(
-                GlassIcons.Trash, "Корзина", selected = current == Location.Trash,
-                badge = places.trashCount, tint = GlassColors.Danger,
-            ) { go(Location.Trash) }
+            if (ui.limitedHome == null) {
+                PlaceRow(
+                    GlassIcons.Trash, "Корзина", selected = current == Location.Trash,
+                    badge = places.trashCount, tint = GlassColors.Danger,
+                ) { go(Location.Trash) }
+            }
 
             if (places.folders.isNotEmpty()) {
                 places.folders.forEach { p ->
@@ -181,29 +194,7 @@ fun PlacesPanel(ui: WorkspaceUi, onAction: (WsAction) -> Unit, onNavigate: () ->
                 }
             }
 
-            SectionLabel("Сеть")
-            places.servers.forEach { server ->
-                var menu by remember(server.id) { mutableStateOf(false) }
-                Box {
-                    PlaceRow(
-                        GlassIcons.Server,
-                        server.title,
-                        selected = (current as? Location.Folder)?.path?.let { Paths.isSameOrInside(it, server.authority) } == true,
-                        detail = "${server.protocol.label.substringBefore(' ')} · ${server.host}",
-                        onLong = { menu = true },
-                    ) {
-                        onAction(WsAction.OpenServer(server))
-                        onNavigate()
-                    }
-                    GlassMenu(menu, { menu = false }) {
-                        GlassMenuItem("Открыть в новой вкладке", { menu = false; onAction(WsAction.OpenServer(server, newTab = true)); onNavigate() }, GlassIcons.Tab)
-                        GlassMenuItem("Изменить", { menu = false; onAction(WsAction.EditServer(server.id)) }, GlassIcons.Edit)
-                        GlassMenuItem("Удалить", { menu = false; onAction(WsAction.DeleteServer(server.id)) }, GlassIcons.Trash, danger = true)
-                    }
-                }
-            }
-            PlaceRow(GlassIcons.Radar, "Найти в сети", selected = false, detail = "компьютеры, NAS, Termux") { onAction(WsAction.DiscoverServers) }
-            PlaceRow(GlassIcons.Plus, "Добавить сервер…", selected = false, detail = "SMB, SFTP, FTP, WebDAV, Яндекс.Диск") { onAction(WsAction.AddServer) }
+            if (ui.limitedHome == null) NetworkPlaces(places, current, onAction, onNavigate)
 
             SectionLabel("Категории")
             FileCategory.entries.filter { it != FileCategory.OTHER }.forEach { c ->
@@ -230,6 +221,33 @@ fun PlacesPanel(ui: WorkspaceUi, onAction: (WsAction) -> Unit, onNavigate: () ->
             Spacer(Modifier.height(Spacing.xl))
         }
     }
+}
+
+@Composable
+private fun NetworkPlaces(places: PlacesUi, current: Location, onAction: (WsAction) -> Unit, onNavigate: () -> Unit) {
+    SectionLabel("Сеть")
+    places.servers.forEach { server ->
+        var menu by remember(server.id) { mutableStateOf(false) }
+        Box {
+            PlaceRow(
+                GlassIcons.Server,
+                server.title,
+                selected = (current as? Location.Folder)?.path?.let { Paths.isSameOrInside(it, server.authority) } == true,
+                detail = "${server.protocol.label.substringBefore(' ')} · ${server.host}",
+                onLong = { menu = true },
+            ) {
+                onAction(WsAction.OpenServer(server))
+                onNavigate()
+            }
+            GlassMenu(menu, { menu = false }) {
+                GlassMenuItem("Открыть в новой вкладке", { menu = false; onAction(WsAction.OpenServer(server, newTab = true)); onNavigate() }, GlassIcons.Tab)
+                GlassMenuItem("Изменить", { menu = false; onAction(WsAction.EditServer(server.id)) }, GlassIcons.Edit)
+                GlassMenuItem("Удалить", { menu = false; onAction(WsAction.DeleteServer(server.id)) }, GlassIcons.Trash, danger = true)
+            }
+        }
+    }
+    PlaceRow(GlassIcons.Radar, "Найти в сети", selected = false, detail = "компьютеры, NAS, Termux") { onAction(WsAction.DiscoverServers) }
+    PlaceRow(GlassIcons.Plus, "Добавить сервер…", selected = false, detail = "SMB, SFTP, FTP, WebDAV, Яндекс.Диск") { onAction(WsAction.AddServer) }
 }
 
 @Composable

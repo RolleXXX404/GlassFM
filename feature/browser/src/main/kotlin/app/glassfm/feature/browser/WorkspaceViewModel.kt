@@ -51,9 +51,19 @@ data class WorkspaceStart(
     val location: Location? = null,
     val pick: PickRequest? = null,
     val incoming: IncomingShare? = null,
+    val limitedHome: String? = null,
 ) {
-    /** Выбор файла для другого приложения и приём файлов не трогают сохранённые вкладки. */
-    val persistTabs: Boolean get() = pick == null && incoming == null
+    /** Ограниченный сеанс, выбор файла и приём файлов не трогают сохранённые вкладки. */
+    val persistTabs: Boolean get() = pick == null && incoming == null && limitedHome == null
+
+    fun limited(home: String, media: Boolean): WorkspaceStart {
+        val initial = when {
+            location is Location.Folder && Paths.isRemote(location.path) -> location
+            media && incoming == null -> Location.Recent
+            else -> Location.Folder(home)
+        }
+        return copy(location = initial, limitedHome = home)
+    }
 }
 
 /**
@@ -62,6 +72,7 @@ data class WorkspaceStart(
  * и шлёт действия в [onAction]; всё Android-специфичное уходит событиями [events].
  */
 class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = WorkspaceStart()) : ViewModel() {
+    private val limitedHome = start.limitedHome
     private val ids = AtomicLong(1)
     private val controllers = HashMap<Long, PaneController>()
     private val collectors = HashMap<Long, Job>()
@@ -151,6 +162,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
                 clipboard = x.clipboard,
                 settings = settings,
                 places = places,
+                limitedHome = limitedHome,
                 operations = ops,
                 dialog = x.dialog,
                 search = x.search,
@@ -180,7 +192,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             }
         }
         // Корзина сама забывает старое (как в Files by Google: 30 дней по умолчанию).
-        viewModelScope.launch(Dispatchers.IO) {
+        if (limitedHome == null) viewModelScope.launch(Dispatchers.IO) {
             val expired = runCatching { env.trash.expired(env.settings.value.trashRetentionDays) }.getOrDefault(emptyList())
             if (expired.isNotEmpty()) {
                 runCatching { env.ops.purge(expired.map { it.path }, app.glassfm.core.fs.SilentControl()) }
@@ -195,6 +207,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         panes = paneStates.value,
         settings = env.settings.value,
         places = env.places.value,
+        limitedHome = limitedHome,
         roots = roots.value,
         pick = pick.value,
         incoming = incoming.value,
@@ -203,6 +216,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     private fun rootsOf(places: PlacesUi): Map<String, String> = buildMap {
         places.volumes.forEach { put(it.path, it.label.ifEmpty { Paths.name(it.path) }) }
         if (env.homePath !in this) put(env.homePath, "Память устройства")
+        limitedHome?.let { put(it, "Папка Glass FM") }
         places.servers.forEach {
             put(it.rootUrl, it.title)
             put(it.rootUrl.trimEnd('/'), it.title)
@@ -370,6 +384,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             is WsAction.Edit -> emit(WsEvent.OpenEditor(a.path))
             WsAction.OpenSettings -> emit(WsEvent.OpenSettings)
             WsAction.RequestShizuku -> emit(WsEvent.RequestShizuku)
+            WsAction.RequestStorageAccess -> emit(WsEvent.RequestStorageAccess)
             is WsAction.Pick -> {
                 val paths = (a.paths ?: selection(null)).filter { p ->
                     paneUi.items.orEmpty().any { it.path == p && !it.isDirectory }

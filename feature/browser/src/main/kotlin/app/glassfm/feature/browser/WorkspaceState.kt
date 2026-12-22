@@ -194,6 +194,8 @@ data class WorkspaceUi(
     val roots: Map<String, String> = emptyMap(),
     val pick: PickRequest? = null,
     val incoming: IncomingShare? = null,
+    /** Собственная папка приложения при работе без полного доступа. */
+    val limitedHome: String? = null,
 ) {
     val prefs: ViewPrefs get() = settings.view
     val activeTab: TabUi get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -297,6 +299,7 @@ sealed interface WsAction {
     data class Edit(val path: String) : WsAction
     data object OpenSettings : WsAction
     data object RequestShizuku : WsAction
+    data object RequestStorageAccess : WsAction
     data class Pick(val paths: List<String>? = null) : WsAction
     data object CancelPick : WsAction
     data object SaveIncoming : WsAction
@@ -332,6 +335,7 @@ sealed interface WsEvent {
     data class OpenAnalytics(val path: String) : WsEvent
     data object OpenSettings : WsEvent
     data object RequestShizuku : WsEvent
+    data object RequestStorageAccess : WsEvent
     data class Snack(val text: String, val undo: Boolean = false, val details: Boolean = false) : WsEvent
     data class Picked(val paths: List<String>) : WsEvent
     data object PickCancelled : WsEvent

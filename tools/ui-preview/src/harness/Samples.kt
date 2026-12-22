@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import app.glassfm.core.designsystem.LocalGlassTilt
 import app.glassfm.core.designsystem.LocalRemoteNav
+import app.glassfm.core.designsystem.StorageAccessScreen
 import app.glassfm.core.designsystem.glass
 import app.glassfm.core.fs.OpKind
 import app.glassfm.core.fs.OpPhase
@@ -33,6 +34,8 @@ import app.glassfm.core.model.Location
 import app.glassfm.core.model.SearchQuery
 import app.glassfm.core.model.SizedEntry
 import app.glassfm.core.model.StorageAnalysis
+import app.glassfm.core.model.StorageAccess
+import app.glassfm.core.model.StoragePage
 import app.glassfm.core.model.StorageVolume
 import app.glassfm.core.model.TrashInfo
 import app.glassfm.core.model.ViewMode
@@ -386,9 +389,18 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "editor-conflict" to Scenario {
             EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), modified = true, changedOnDisk = true), remember { editorText() }, {}, snack())
         },
-        "access" to Scenario { app.glassfm.core.designsystem.StorageAccessScreen("app.glassfm", false, {}, {}) },
-        "access-tv" to Scenario(w = 960, h = 540) {
-            CompositionLocalProvider(LocalRemoteNav provides true) { app.glassfm.core.designsystem.StorageAccessScreen("app.glassfm", true, {}, {}) }
+        "access" to Scenario { StorageAccessScreen(StorageAccess(false, 37, false, false), "Glass FM", null, false, {}, {}, {}) },
+        "access-tv" to accessTv(),
+        "access-tv-media" to accessTv(media = true, page = StoragePage.APP_DETAILS),
+        "access-tv-manual" to accessTv(unavailable = true),
+        "access-tv-modern" to accessTv(sdk = 34),
+        "access-tv-small" to accessTv(width = 720, height = 405, fontScale = 1.15f),
+        "tv-limited" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) {
+                val own = "$HOME/Android/data/app.glassfm/files"
+                val folder = pane(18, Location.Folder(own), listOf(dir("Загрузки", 2, DAY, own))).copy(canUp = false)
+                WorkspaceScreen(ui(folder).copy(limitedHome = own, roots = roots + (own to "Папка Glass FM")), {}, snack())
+            }
         },
         "settings-narrow" to Scenario(w = 320, h = 760, fontScale = 1.3f) {
             SettingsScreen(AppSettings(), SettingsInfo("0.5.0", "Rust", "Не запущен", true, gyroAvailable = true), {}, {}, {})
@@ -458,3 +470,17 @@ private val lanFound = listOf(
         listOf(app.glassfm.core.model.FoundService(app.glassfm.core.model.Protocol.WEBDAV, 80, "Nextcloud", path = "remote.php/dav/files/")),
     ),
 )
+
+private fun accessTv(
+    sdk: Int = 30,
+    media: Boolean = false,
+    page: StoragePage? = null,
+    unavailable: Boolean = false,
+    width: Int = 960,
+    height: Int = 540,
+    fontScale: Float = 1f,
+) = Scenario(w = width, h = height, fontScale = fontScale) {
+    CompositionLocalProvider(LocalRemoteNav provides true) {
+        StorageAccessScreen(StorageAccess(true, sdk, false, media), "Glass FM", page, unavailable, {}, {}, {})
+    }
+}

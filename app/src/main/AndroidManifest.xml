@@ -3,6 +3,9 @@
 
     <!-- «Доступ ко всем файлам». Для Google Play нужна отдельная декларация; для личной сборки не важно. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- Android TV 11–12 показывает «Файлы и медиа» в карточке приложения через группу STORAGE.
+         Диалог чтения запрашиваем только на ТВ при явном выборе ограниченного доступа. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- Открыть APK из проводника = установить его. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Копирование продолжается в фоне: служба переднего плана с уведомлением. -->

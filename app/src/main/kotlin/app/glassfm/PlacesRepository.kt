@@ -68,7 +68,10 @@ class PlacesRepository(
         refreshJob = scope.launch(Dispatchers.IO) {
             val vols = runCatching { volumes.list() }.getOrDefault(current)
             current = vols
-            val trashCount = runCatching { trash().list().size }.getOrDefault(0)
+            // Частичный список без доступа ко всему тому нельзя использовать для уборки записей корзины.
+            val trashCount = if (Environment.isExternalStorageManager()) {
+                runCatching { trash().list().size }.getOrDefault(0)
+            } else 0
             _state.update { it.copy(volumes = vols, folders = folders(vols), trashCount = trashCount) }
         }
     }

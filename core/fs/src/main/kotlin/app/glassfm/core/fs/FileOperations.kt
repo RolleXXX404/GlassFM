@@ -495,47 +495,59 @@ class FileOperations(
     }
 
     /**
-     * Пакетное переименование в два прохода (через временные имена), чтобы обмены вида
-     * a→b, b→a не упирались друг в друга. При сбое всё уже сделанное возвращается.
+     * Два прохода допускают обмен именами. Как у LINK + UNDO в AID Rings, откатываем
+     * именно выполненные шаги в обратном порядке: сначала освобождаем исходные имена
+     * всех участников цикла. Другим процессам промежуточные имена могут быть видны.
      */
     suspend fun renameMany(pairs: List<Pair<String, String>>, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
+        data class Step(val vfs: Vfs, val from: String, val to: String)
+
         val run = OpRun(ctl)
-        val changes = pairs.filter { (path, name) -> Paths.name(path) != name }
-        changes.forEach { (_, name) -> Names.validate(name)?.let { throw IOException("«$name»: $it") } }
-        run.start(changes.size.toLong() * 2, 0)
-        // (исходный путь, временный, итоговый, где объект сейчас)
-        val moves = ArrayList<Array<String>>()
+        val sources = HashSet<String>()
+        val targets = HashSet<String>()
+        val stage = ArrayList<Step>()
+        val publish = ArrayList<Step>()
+        for ((path, name) in pairs) {
+            val parent = Paths.parent(path) ?: throw IOException("Корень нельзя переименовать")
+            val target = Paths.join(parent, name)
+            if (!sources.add(path)) throw IOException("«${Paths.name(path)}» выбрано дважды")
+            if (!targets.add(target)) throw IOException("Имя «$name» повторяется")
+            if (Paths.name(path) == name) continue
+            Names.validate(name)?.let { throw IOException("«$name»: $it") }
+            val temp = Paths.join(parent, ".glassfm-rename-${System.nanoTime()}-${stage.size}")
+            val v = vfs(path)
+            stage += Step(v, path, temp)
+            publish += Step(v, temp, target)
+        }
+        val steps = stage + publish
+        run.start(steps.size.toLong(), 0)
+        var completed = 0
         try {
-            for ((path, name) in changes) {
-                val parent = Paths.parent(path)!!
-                val temp = Paths.join(parent, ".glassfm-rename-${System.nanoTime()}-${moves.size}")
-                vfs(path).rename(path, temp)
-                moves += arrayOf(path, temp, Paths.join(parent, name), temp)
-                run.item()
-            }
-            for (m in moves) {
-                val (original, temp, final) = m
-                val v = vfs(temp)
-                if (v.stat(final) != null) {
-                    run.error("${Paths.name(final)}: уже существует — оставлено прежнее имя")
-                    v.rename(temp, original)
-                    m[3] = original
-                } else {
-                    v.rename(temp, final)
-                    m[3] = final
-                    run.transfers += Transfer(original, final)
+            for (step in steps) {
+                currentCoroutineContext().ensureActive()
+                run.checkpoint()
+                if (completed >= stage.size && step.vfs.stat(step.to) != null) {
+                    throw IOException("«${Paths.name(step.to)}» уже существует — выберите другое имя")
                 }
+                step.vfs.rename(step.from, step.to)
+                completed++
                 run.item()
             }
-        } catch (e: IOException) {
-            // Откат: каждый объект — на исходное имя, где бы он сейчас ни был.
-            for (m in moves) {
-                val (original, _, _, now) = m
-                if (now != original) runCatching { vfs(now).rename(now, original) }
+            currentCoroutineContext().ensureActive()
+        } catch (e: Throwable) {
+            // Vfs.rename не заменяет занятый путь. При повторном сбое сохраняем
+            // исходную ошибку и пытаемся вернуть остальные объекты, не удаляя файлы.
+            for (i in completed - 1 downTo 0) {
+                val step = steps[i]
+                try {
+                    step.vfs.rename(step.to, step.from)
+                } catch (rollback: Exception) {
+                    e.addSuppressed(rollback)
+                }
             }
-            run.transfers.clear()
             throw e
         }
+        for (i in stage.indices) run.transfers += Transfer(stage[i].from, publish[i].to)
         run.summary()
     }
 

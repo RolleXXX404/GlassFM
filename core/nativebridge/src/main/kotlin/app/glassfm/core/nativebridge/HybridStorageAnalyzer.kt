@@ -92,7 +92,7 @@ class HybridStorageAnalyzer : StorageAnalyzer {
         var flags = 0
         if (query.contents) flags = flags or NativeBridge.FLAG_CONTENTS
         if (query.includeHidden) flags = flags or NativeBridge.FLAG_HIDDEN
-        return native(NativePayload::search) { token ->
+        return native({ NativePayload.search(it, root) }) { token ->
             NativeBridge.nativeSearch(
                 root = root,
                 text = query.text,

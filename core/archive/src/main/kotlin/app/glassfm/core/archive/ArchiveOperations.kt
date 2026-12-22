@@ -45,8 +45,8 @@ class ArchiveOperations(
     /** Пароли, введённые в этом запуске: повторно не спрашиваем. */
     private val passwords = HashMap<String, String>()
 
-    private val index = object : LinkedHashMap<String, List<ArchiveEntry>>(4, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ArchiveEntry>>) = size > 3
+    private val index = object : LinkedHashMap<String, ArchiveIndex>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArchiveIndex>) = size > 3
     }
 
     fun rememberPassword(archivePath: String, password: String) {
@@ -73,37 +73,36 @@ class ArchiveOperations(
             job?.ensureActive()
         }
 
-        fun entries(): List<ArchiveEntry> {
+        fun catalog(): ArchiveIndex {
             checkpoint()
             val key = version.cacheKey()?.let { "$path|$it" }
             if (key != null) synchronized(index) { index[key] }?.let { return it }
-            val list = ArchiveReader.open(file, format(path), password(path), rar).use { it.entries }
+            val records = ArchiveReader.open(file, format(path), password(path), rar).use { it.entries }
+            val result = ArchiveIndex(records, ::checkpoint)
             version.requireUnchanged()
             checkpoint()
-            if (key != null) synchronized(index) { index[key] = list }
-            return list
+            if (key != null) synchronized(index) { index[key] = result }
+            return result
         }
     }
 
     /** Все записи архива (с кэшем на три последних). Нужен пароль — [PasswordRequiredException]. */
-    fun entries(archivePath: String): List<ArchiveEntry> = ArchiveSource(archivePath).entries()
+    fun entries(archivePath: String): List<ArchiveEntry> = ArchiveSource(archivePath).catalog().entries
 
     /** Содержимое папки [inner] внутри архива — для панели. */
     suspend fun list(archivePath: String, inner: String): List<FileItem> = withContext(Dispatchers.IO) {
-        val prefix = if (inner.isEmpty()) "" else "$inner/"
-        ArchiveSource(archivePath, currentCoroutineContext().job).entries()
-            .filter { it.path.startsWith(prefix) && it.path.length > prefix.length && '/' !in it.path.substring(prefix.length) }
-            .map { e ->
-                FileItem(
-                    path = ArchivePaths.of(archivePath, e.path),
-                    name = e.name,
-                    isDirectory = e.isDirectory,
-                    sizeBytes = e.size,
-                    sizeKnown = e.sizeKnown,
-                    modifiedMs = e.modifiedMs,
-                    isHidden = e.name.startsWith('.'),
-                )
-            }
+        val source = ArchiveSource(archivePath, currentCoroutineContext().job)
+        source.catalog().children(inner).map { entry ->
+            source.checkpoint()
+            FileItem(
+                path = ArchivePaths.of(archivePath, entry.path),
+                name = entry.name,
+                isDirectory = entry.isDirectory,
+                sizeBytes = entry.size,
+                sizeKnown = entry.sizeKnown,
+                modifiedMs = entry.modifiedMs,
+            )
+        }
     }
 
     /**
@@ -113,8 +112,8 @@ class ArchiveOperations(
     suspend fun extractHere(archivePath: String, destDir: String, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
         val run = OpRun(ctl)
         val source = ArchiveSource(archivePath, currentCoroutineContext().job)
-        val all = withPassword(archivePath, run) { source.entries() }
-        val single = all.map { it.path.substringBefore('/') }.toSet().size == 1
+        val catalog = withPassword(archivePath, run) { source.catalog() }
+        val single = catalog.children("").size == 1
         val target = if (single) {
             destDir
         } else {
@@ -126,7 +125,7 @@ class ArchiveOperations(
                 run.created += it
             }
         }
-        extractInto(source, target, null, "", run, fresh = if (single) HashSet() else hashSetOf(target), entries = all)
+        extractInto(source, target, null, "", run, fresh = if (single) HashSet() else hashSetOf(target), catalog = catalog)
         run.summary()
     }
 
@@ -143,29 +142,35 @@ class ArchiveOperations(
 
     private suspend fun extractInto(
         source: ArchiveSource, destDir: String, selection: List<String>?, base: String, run: OpRun,
-        fresh: HashSet<String>, entries: List<ArchiveEntry>? = null,
+        fresh: HashSet<String>, catalog: ArchiveIndex? = null,
     ) {
         val archivePath = source.path
         val prefix = if (base.isEmpty()) "" else "$base/"
-        fun selected(e: ArchiveEntry) = selection == null || selection.any { s -> e.path == s || e.path.startsWith("$s/") }
-        val all = entries ?: withPassword(archivePath, run) { source.entries() }
-        val wanted = all.filter { selected(it) && it.path.startsWith(prefix) }
-        val total = wanted.fold(0L) { bytes, entry -> addByteCount(bytes, entry.size) }
-        run.start(wanted.size.toLong(), total, sizeKnown = wanted.all { it.isDirectory || it.sizeKnown })
+        val index = catalog ?: withPassword(archivePath, run) { source.catalog() }
+        val remaining = index.select(selection, base, source::checkpoint)
+        var total = 0L
+        var sizeKnown = true
+        for (entry in remaining.values) {
+            if (entry.isDirectory) continue
+            if (entry.sizeKnown) total = addByteCount(total, entry.size) else sizeKnown = false
+        }
+        run.start(remaining.size.toLong(), total, sizeKnown)
+        if (remaining.isEmpty()) return
         val dest = vfs(destDir)
         // Размеры записей известны заранее — «архивная бомба» или большой архив не начнёт
         // распаковываться на почти полный носитель.
         dest.freeSpace(destDir)?.let { free -> if (total > free) throw NoSpaceException(total, free) }
         val file = source.file
         val format = format(archivePath)
-        val wantedPaths = wanted.map { it.path }.toHashSet()
         // Проход по архиву блокирующий (так читаются tar.gz и 7z): отмену проверяем по задаче операции,
         // а вопрос о конфликте ждём в runBlocking — дочернем этой задаче, чтобы отмена его прерывала.
         val job = currentCoroutineContext().job
         withPassword(archivePath, run) {
+            source.version.requireUnchanged()
             ArchiveReader.open(file, format, password(archivePath), rar).use { session ->
-                session.forEach({ it.path in wantedPaths }) { entry, data ->
+                session.forEach({ it.path in remaining }) { entry, data ->
                     job.ensureActive()
+                    entry.checkHeader(remaining.getValue(entry.path))
                     run.checkpointBlocking(job)
                     val relative = entry.path.removePrefix(prefix)
                     if (EntryNames.normalize(relative) != relative) throw IOException("Недопустимый путь записи в архиве")
@@ -179,9 +184,12 @@ class ArchiveOperations(
                             checkDirs(dest, destDir, dirs)
                         }
                     }
+                    // После повторного запроса пароля готовые записи не извлекаются второй раз.
+                    remaining.remove(entry.path)
                 }
             }
         }
+        if (remaining.isNotEmpty()) throw IOException("Часть выбранных записей не найдена — проверьте архив")
     }
 
     /** Идём от выбранной папки. Наличие последнего каталога не исключает ссылку выше него. */
@@ -286,12 +294,13 @@ class ArchiveOperations(
     /** Одна запись во временную папку — чтобы открыть её в другом приложении. */
     suspend fun extractForOpen(archivePath: String, inner: String): File = withContext(Dispatchers.IO) {
         val source = ArchiveSource(archivePath, currentCoroutineContext().job)
-        val expected = source.entries().firstOrNull { !it.isDirectory && it.path == inner }
+        val expected = source.catalog()[inner]?.takeUnless { it.isDirectory }
             ?: throw IOException("Запись не найдена в архиве")
         cache.materialize(source.version, "open/$inner", expected.size.takeIf { expected.sizeKnown }, source::checkpoint) { out ->
             var found = false
             ArchiveReader.open(source.file, format(archivePath), password(archivePath), rar).use { s ->
                 s.forEach({ !found && !it.isDirectory && it.path == inner }) { entry, data ->
+                    entry.checkHeader(expected)
                     found = true
                     data.copyChecked(entry, out) { source.checkpoint() }
                 }

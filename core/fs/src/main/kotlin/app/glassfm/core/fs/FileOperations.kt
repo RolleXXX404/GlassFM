@@ -15,7 +15,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.util.zip.CRC32C
+import java.util.zip.Checksum
 
 /**
  * Файловый движок: копирование, перенос, удаление, корзина, восстановление, переименование.
@@ -391,7 +391,7 @@ class FileOperations(
     private suspend fun writeChecked(source: FileVersion, dstVfs: Vfs, writeTo: String, run: OpRun) {
         val src = source.item
         val expected = if (src.sizeKnown) src.sizeBytes else -1L
-        val crc = if (verify()) CRC32C() else null
+        val crc = if (verify()) copyChecksum() else null
         val written = source.vfs.openRead(src.path).use { input ->
             // Размер заранее — сети он нужен (WebDAV шлёт Content-Length, прогресс честный).
             dstVfs.openWrite(writeTo, expected).use { output -> pump(input, output, run, crc, src) }
@@ -413,7 +413,7 @@ class FileOperations(
      * Байты из [input] в [output]; файл в файл — через FileChannel (ядро копирует само).
      * С [crc] — через буфер: сумма считается на лету, без второго чтения источника.
      */
-    private suspend fun pump(input: InputStream, output: OutputStream, run: OpRun, crc: CRC32C?, src: FileItem): Long {
+    private suspend fun pump(input: InputStream, output: OutputStream, run: OpRun, crc: Checksum?, src: FileItem): Long {
         var pos = 0L
         if (crc == null && input is FileInputStream && output is FileOutputStream) {
             val ic = input.channel
@@ -450,7 +450,7 @@ class FileOperations(
     /** Перечитываем при включённой проверке или когда сервер не сообщил размер копии. */
     private suspend fun checkCopy(src: FileItem, v: Vfs, written: String, size: Long, expectedCrc: Long?, run: OpRun) {
         run.current("Проверка: ${src.name}")
-        val back = expectedCrc?.let { CRC32C() }
+        val back = expectedCrc?.let { copyChecksum() }
         var length = 0L
         v.openRead(written).use { input ->
             val buffer = ByteArray(BUFFER)

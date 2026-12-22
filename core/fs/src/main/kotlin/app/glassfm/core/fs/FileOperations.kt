@@ -391,7 +391,7 @@ class FileOperations(
     private suspend fun writeChecked(source: FileVersion, dstVfs: Vfs, writeTo: String, run: OpRun) {
         val src = source.item
         val expected = if (src.sizeKnown) src.sizeBytes else -1L
-        val crc = if (verify()) copyChecksum() else null
+        val crc = if (verify()) run.beginChecksum() else null
         val written = source.vfs.openRead(src.path).use { input ->
             // Размер заранее — сети он нужен (WebDAV шлёт Content-Length, прогресс честный).
             dstVfs.openWrite(writeTo, expected).use { output -> pump(input, output, run, crc, src) }
@@ -431,7 +431,7 @@ class FileOperations(
             if (size > 0 && pos >= size) return pos
             ic.position(pos)
         }
-        val buffer = ByteArray(BUFFER)
+        val buffer = run.copyBuffer
         while (true) {
             currentCoroutineContext().ensureActive()
             run.checkpoint()
@@ -450,10 +450,10 @@ class FileOperations(
     /** Перечитываем при включённой проверке или когда сервер не сообщил размер копии. */
     private suspend fun checkCopy(src: FileItem, v: Vfs, written: String, size: Long, expectedCrc: Long?, run: OpRun) {
         run.current("Проверка: ${src.name}")
-        val back = expectedCrc?.let { copyChecksum() }
+        val back = expectedCrc?.let { run.beginChecksum() }
         var length = 0L
         v.openRead(written).use { input ->
-            val buffer = ByteArray(BUFFER)
+            val buffer = run.copyBuffer
             while (true) {
                 currentCoroutineContext().ensureActive()
                 run.checkpoint()
@@ -688,6 +688,5 @@ class FileOperations(
 
     private companion object {
         const val CHUNK = 8L * 1024 * 1024
-        const val BUFFER = 256 * 1024
     }
 }

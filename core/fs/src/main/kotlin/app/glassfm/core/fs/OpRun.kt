@@ -1,6 +1,7 @@
 package app.glassfm.core.fs
 
 import kotlinx.coroutines.CancellationException
+import java.util.zip.Checksum
 
 /**
  * Состояние одного выполнения операции: счётчики прогресса (с прореживанием обновлений),
@@ -10,6 +11,13 @@ class OpRun(private val ctl: OpControl) {
     private var filePolicy: Choice? = null
     private var dirPolicy: Choice? = null
     private var noTrashPolicy: Choice? = null
+
+    // Один буфер принадлежит одной операции до её завершения. Копирование и проверка
+    // идут по очереди, а при transferTo без проверки этот буфер вообще не выделяется.
+    internal val copyBuffer by lazy(LazyThreadSafetyMode.NONE) { ByteArray(256 * 1024) }
+    private val checksum by lazy(LazyThreadSafetyMode.NONE, ::copyChecksum)
+
+    internal fun beginChecksum(): Checksum = checksum.apply { reset() }
 
     val transfers = ArrayList<Transfer>()
     val trashed = ArrayList<TrashedEntry>()

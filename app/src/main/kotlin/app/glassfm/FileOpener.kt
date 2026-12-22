@@ -14,16 +14,16 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
 import app.glassfm.core.archive.ArchiveOperations
+import app.glassfm.core.fs.ReadCache
 import app.glassfm.core.fs.VfsResolver
 import app.glassfm.core.media.Mime
 import app.glassfm.core.model.ArchivePaths
 import app.glassfm.core.model.Paths
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
-import java.security.MessageDigest
 
 /**
  * Всё, что уходит в другие приложения: открыть, поделиться, установить APK, ярлык,
@@ -31,6 +31,7 @@ import java.security.MessageDigest
  * копируются во временную папку — иначе FileProvider их не отдаст.
  */
 class FileOpener(private val context: Context, private val resolver: VfsResolver, private val archives: ArchiveOperations) {
+    private val cache = ReadCache(File(context.cacheDir, "open"))
     private val authority = "${context.packageName}.fileprovider"
 
     /** Файл, доступный java.io: сам или копия; [progress] — доля скопированного (для сети). */
@@ -43,45 +44,7 @@ class FileOpener(private val context: Context, private val resolver: VfsResolver
         ArchivePaths.split(path)?.let { (archive, inner) -> return@withContext Handout(archives.extractForOpen(archive, inner), original = false) }
         val v = resolver.vfsFor(path)
         v.localFile(path)?.takeIf { it.canRead() }?.let { return@withContext Handout(it, original = true) }
-        val item = v.stat(path) ?: throw IOException("Файл не найден")
-        val key = MessageDigest.getInstance("SHA-1").digest("$path|${item.sizeBytes}|${item.modifiedMs}".toByteArray()).take(6).joinToString("") { "%02x".format(it) }
-        val copy = File(context.cacheDir, "open/$key/${item.name}")
-        if (copy.exists() && copy.length() == item.sizeBytes) {
-            // Свежесть для уборки кэша: давно не открывавшееся уходит первым.
-            copy.setLastModified(System.currentTimeMillis())
-        } else {
-            copy.parentFile?.mkdirs()
-            // Сначала во временный файл: оборванная копия не выдаёт себя за целую.
-            val temp = File(copy.parentFile, ".${copy.name}.${System.nanoTime()}.part")
-            try {
-                v.openRead(path).use { input ->
-                    temp.outputStream().use { out ->
-                        // Доля — не чаще раза на процент: экран не перерисовывается на каждые 64 КБ.
-                        val buf = ByteArray(1 shl 16)
-                        var done = 0L
-                        var shown = -1
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            done += n
-                            if (item.sizeBytes > 0) {
-                                val percent = (done * 100 / item.sizeBytes).toInt()
-                                if (percent != shown) {
-                                    shown = percent
-                                    progress(percent / 100f)
-                                }
-                            }
-                            // Ушли со страницы просмотра — копирование большого видео не продолжается впустую.
-                            ensureActive()
-                        }
-                    }
-                }
-                if (!temp.renameTo(copy) && !(copy.exists() && copy.length() == item.sizeBytes)) throw IOException("Не удалось подготовить файл")
-            } finally {
-                temp.delete()
-            }
-        }
+        val copy = cache.get(v, path, progress) { ensureActive() }
         Handout(copy, original = false)
     }
 
@@ -90,6 +53,8 @@ class FileOpener(private val context: Context, private val resolver: VfsResolver
     suspend fun open(path: String, mime: String? = null, chooser: Boolean = false) {
         val handout = try {
             resolve(path)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             toast(e.message ?: "Не удалось открыть")
             return
@@ -104,8 +69,11 @@ class FileOpener(private val context: Context, private val resolver: VfsResolver
     }
 
     suspend fun share(paths: List<String>) {
+        if (paths.isEmpty()) return
         val uris = try {
             paths.map { uriFor(it) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             toast(e.message ?: "Не удалось отправить")
             return

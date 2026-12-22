@@ -6,12 +6,14 @@ import app.glassfm.core.fs.OpControl
 import app.glassfm.core.fs.OpRun
 import app.glassfm.core.fs.OpSummary
 import app.glassfm.core.fs.Prompt
+import app.glassfm.core.fs.ReadCache
 import app.glassfm.core.fs.NoSpaceException
 import app.glassfm.core.fs.Vfs
 import app.glassfm.core.fs.VfsResolver
 import app.glassfm.core.fs.addByteCount
 import app.glassfm.core.fs.isDirectChildOf
 import app.glassfm.core.fs.partName
+import app.glassfm.core.fs.readVersion
 import app.glassfm.core.fs.swapIn
 import app.glassfm.core.model.ArchivePaths
 import app.glassfm.core.model.FileItem
@@ -29,8 +31,6 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.nio.file.Files
-import java.security.MessageDigest
 
 /**
  * Архивы как часть файлового движка: просмотр как папки (как «Сжатые папки» Проводника),
@@ -62,56 +62,39 @@ class ArchiveOperations(
 
     private fun format(path: String) = ArchiveFormat.detect(Paths.name(path)) ?: throw IOException("Неизвестный формат архива")
 
-    /** Файл архива для java.io: сам, если доступен, иначе копия во временной папке. */
-    private fun local(archivePath: String): File {
-        val v = vfs(archivePath)
-        v.localFile(archivePath)?.takeIf { it.canRead() }?.let { return it }
-        val item = v.stat(archivePath) ?: throw IOException("Архив не найден")
-        val copy = cacheFile("archives/${key(archivePath, item)}/${Paths.name(archivePath)}")
-        if (item.sizeKnown && copy.isFile && copy.length() == item.sizeBytes) return copy.also { it.setLastModified(System.currentTimeMillis()) }
-        copy.parentFile?.mkdirs()
-        // Сначала во временный файл: прерванная копия не выдаёт себя за целую, а две операции
-        // над одним архивом не пишут в один файл одновременно.
-        val temp = File(copy.parentFile, ".${copy.name}.${System.nanoTime()}.part")
-        try {
-            val read = v.openRead(archivePath).use { input -> temp.outputStream().use { input.copyTo(it, 1 shl 16) } }
-            if (item.sizeKnown && read != item.sizeBytes) throw IOException("Архив получен не целиком — повторите загрузку")
-            if (!temp.renameTo(copy) && !(copy.isFile && copy.length() == read)) throw IOException("Не удалось подготовить архив")
-        } finally {
-            temp.delete()
-        }
-        return copy
-    }
+    private val cache = ReadCache(cacheDir)
 
-    private fun cacheFile(relative: String): File {
-        var path = cacheDir
-        for (name in relative.split('/')) {
-            if (!Names.isSafeEntryName(name)) throw IOException("Недопустимый путь записи в архиве")
-            path = File(path, name)
-            if (Files.isSymbolicLink(path.toPath())) throw IOException("Ссылка в кэше архива — очистите кэш и повторите")
+    /** Один снимок и одна загрузка на запрос, в том числе если сервер не сообщил размер. */
+    private inner class ArchiveSource(val path: String, private val job: Job? = null) {
+        private val v = vfs(path)
+        val version = v.readVersion(path)
+        val file: File by lazy(LazyThreadSafetyMode.NONE) {
+            v.localFile(path)?.takeIf { it.isFile && it.canRead() } ?: cache.get(version, checkpoint = ::checkpoint)
         }
-        return path
-    }
 
-    private fun key(path: String, item: FileItem?): String {
-        val digest = MessageDigest.getInstance("SHA-1").digest("$path|${item?.sizeBytes}|${item?.modifiedMs}".toByteArray())
-        return digest.take(8).joinToString("") { "%02x".format(it) }
+        fun checkpoint() {
+            job?.ensureActive()
+        }
+
+        fun entries(): List<ArchiveEntry> {
+            checkpoint()
+            val key = version.cacheKey()?.let { "$path|$it" }
+            if (key != null) synchronized(index) { index[key] }?.let { return it }
+            val list = ArchiveReader.open(file, format(path), password(path), rar).use { it.entries }
+            version.requireUnchanged()
+            checkpoint()
+            if (key != null) synchronized(index) { index[key] = list }
+            return list
+        }
     }
 
     /** Все записи архива (с кэшем на три последних). Нужен пароль — [PasswordRequiredException]. */
-    fun entries(archivePath: String): List<ArchiveEntry> {
-        val item = vfs(archivePath).stat(archivePath)
-        val k = archivePath + "|" + key(archivePath, item)
-        synchronized(index) { index[k] }?.let { return it }
-        val list = ArchiveReader.open(local(archivePath), format(archivePath), password(archivePath), rar).use { it.entries }
-        synchronized(index) { index[k] = list }
-        return list
-    }
+    fun entries(archivePath: String): List<ArchiveEntry> = ArchiveSource(archivePath).entries()
 
     /** Содержимое папки [inner] внутри архива — для панели. */
     suspend fun list(archivePath: String, inner: String): List<FileItem> = withContext(Dispatchers.IO) {
         val prefix = if (inner.isEmpty()) "" else "$inner/"
-        entries(archivePath)
+        ArchiveSource(archivePath, currentCoroutineContext().job).entries()
             .filter { it.path.startsWith(prefix) && it.path.length > prefix.length && '/' !in it.path.substring(prefix.length) }
             .map { e ->
                 FileItem(
@@ -132,7 +115,8 @@ class ArchiveOperations(
      */
     suspend fun extractHere(archivePath: String, destDir: String, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
         val run = OpRun(ctl)
-        val all = withPassword(archivePath, run) { entries(archivePath) }
+        val source = ArchiveSource(archivePath, currentCoroutineContext().job)
+        val all = withPassword(archivePath, run) { source.entries() }
         val single = all.map { it.path.substringBefore('/') }.toSet().size == 1
         val target = if (single) {
             destDir
@@ -145,7 +129,7 @@ class ArchiveOperations(
                 run.created += it
             }
         }
-        extractInto(archivePath, target, null, "", run, fresh = if (single) HashSet() else hashSetOf(target))
+        extractInto(source, target, null, "", run, fresh = if (single) HashSet() else hashSetOf(target), entries = all)
         run.summary()
     }
 
@@ -156,14 +140,18 @@ class ArchiveOperations(
     suspend fun extract(archivePath: String, destDir: String, selection: List<String>?, base: String, ctl: OpControl): OpSummary =
         withContext(Dispatchers.IO) {
             val run = OpRun(ctl)
-            extractInto(archivePath, destDir, selection, base, run, HashSet())
+            extractInto(ArchiveSource(archivePath, currentCoroutineContext().job), destDir, selection, base, run, HashSet())
             run.summary()
         }
 
-    private suspend fun extractInto(archivePath: String, destDir: String, selection: List<String>?, base: String, run: OpRun, fresh: HashSet<String>) {
+    private suspend fun extractInto(
+        source: ArchiveSource, destDir: String, selection: List<String>?, base: String, run: OpRun,
+        fresh: HashSet<String>, entries: List<ArchiveEntry>? = null,
+    ) {
+        val archivePath = source.path
         val prefix = if (base.isEmpty()) "" else "$base/"
         fun selected(e: ArchiveEntry) = selection == null || selection.any { s -> e.path == s || e.path.startsWith("$s/") }
-        val all = withPassword(archivePath, run) { entries(archivePath) }
+        val all = entries ?: withPassword(archivePath, run) { source.entries() }
         val wanted = all.filter { selected(it) && it.path.startsWith(prefix) }
         val total = wanted.fold(0L) { bytes, entry -> addByteCount(bytes, entry.size) }
         run.start(wanted.size.toLong(), total)
@@ -171,7 +159,7 @@ class ArchiveOperations(
         // Размеры записей известны заранее — «архивная бомба» или большой архив не начнёт
         // распаковываться на почти полный носитель.
         dest.freeSpace(destDir)?.let { free -> if (total > free) throw NoSpaceException(total, free) }
-        val file = local(archivePath)
+        val file = source.file
         val format = format(archivePath)
         val wantedPaths = wanted.map { it.path }.toHashSet()
         // Проход по архиву блокирующий (так читаются tar.gz и 7z): отмену проверяем по задаче операции,
@@ -312,32 +300,19 @@ class ArchiveOperations(
 
     /** Одна запись во временную папку — чтобы открыть её в другом приложении. */
     suspend fun extractForOpen(archivePath: String, inner: String): File = withContext(Dispatchers.IO) {
-        val item = vfs(archivePath).stat(archivePath)
-        val expected = entries(archivePath).firstOrNull { !it.isDirectory && it.path == inner }
+        val source = ArchiveSource(archivePath, currentCoroutineContext().job)
+        val expected = source.entries().firstOrNull { !it.isDirectory && it.path == inner }
             ?: throw IOException("Запись не найдена в архиве")
-        val out = cacheFile("open/${key(archivePath, item)}/$inner")
-        // Готовая копия — только целиком: недописанная от прерванного открытия не годится.
-        if (expected.sizeKnown && out.isFile && out.length() == expected.size) {
-            return@withContext out.also { it.setLastModified(System.currentTimeMillis()) }
-        }
-        out.parentFile?.mkdirs()
-        val temp = File(out.parentFile, ".${out.name}.${System.nanoTime()}.part")
-        try {
+        cache.materialize(source.version, "open/$inner", expected.size.takeIf { expected.sizeKnown }, source::checkpoint) { out ->
             var found = false
-            val job = currentCoroutineContext().job
-            ArchiveReader.open(local(archivePath), format(archivePath), password(archivePath), rar).use { s ->
-                s.forEach({ !it.isDirectory && it.path == inner }) { entry, data ->
+            ArchiveReader.open(source.file, format(archivePath), password(archivePath), rar).use { s ->
+                s.forEach({ !found && !it.isDirectory && it.path == inner }) { entry, data ->
                     found = true
-                    temp.outputStream().use { data.copyChecked(entry, it) { job.ensureActive() } }
+                    data.copyChecked(entry, out) { source.checkpoint() }
                 }
             }
-            job.ensureActive()
             if (!found) throw IOException("Запись не найдена в архиве")
-            if (!temp.renameTo(out)) throw IOException("Не удалось подготовить файл")
-        } finally {
-            temp.delete()
         }
-        out
     }
 
     /** Сжатие [sources] в архив [target] выбранного формата. */

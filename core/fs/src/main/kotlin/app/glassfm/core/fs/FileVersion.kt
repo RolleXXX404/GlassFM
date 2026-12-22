@@ -2,6 +2,7 @@ package app.glassfm.core.fs
 
 import app.glassfm.core.model.FileItem
 import java.io.IOException
+import java.security.MessageDigest
 
 /**
  * Снимок перед долгим чтением или вопросом о замене. Ключ отличает локальный объект
@@ -12,6 +13,13 @@ class FileVersion(internal val item: FileItem, internal val vfs: Vfs) {
     private val key = vfs.fileKey(item.path)
 
     fun requireUnchanged() = checkVersion(afterChildren = false)
+
+    /** Без длины или даты не выдаём старую копию по совпадению имени. */
+    fun cacheKey(): String? {
+        if (!item.sizeKnown || item.modifiedMs <= 0) return null
+        val identity = "${item.sizeBytes}\n${item.modifiedMs}\n${key ?: ""}\n${item.path}"
+        return MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).toHexString()
+    }
 
     /** У опустевшей папки меняется время. Сверяем ключ и отдельно проверяем пустоту:
      * некоторые серверы исполняют DELETE каталога рекурсивно. */

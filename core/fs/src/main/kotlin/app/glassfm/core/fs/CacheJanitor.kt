@@ -25,9 +25,9 @@ object CacheJanitor {
         var freed = 0L
         val kept = ArrayList<Triple<File, Long, Long>>()
         for (root in roots) {
-            // walkTopDown не заходит по символическим ссылкам в каталоги вне кэша.
-            for (f in root.walkTopDown().onEnter { it == root || !isLink(it) }) {
-                if (!f.isFile) continue
+            // Корень тоже может оказаться ссылкой. Её цель не принадлежит кэшу.
+            for (f in root.walkTopDown().onEnter { !isLink(it) }) {
+                if (!f.isFile || isLink(f)) continue
                 val age = now - f.lastModified()
                 val size = f.length()
                 val stale = age > maxAgeMs || (f.name.endsWith(".part") && age > graceMs)
@@ -50,7 +50,7 @@ object CacheJanitor {
             }
         }
         // Пустые папки после удаления (delete() непустую не удалит).
-        for (root in roots) root.walkBottomUp().onEnter { it == root || !isLink(it) }.filter { it != root && it.isDirectory }.forEach { it.delete() }
+        for (root in roots) root.walkBottomUp().onEnter { !isLink(it) }.filter { it != root && it.isDirectory }.forEach { it.delete() }
         return Result(deleted, freed, total)
     }
 

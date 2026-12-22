@@ -164,6 +164,42 @@ class ArchiveBoundaryTest {
     }
 
     @Test
+    fun `an unversioned remote archive is read once per operation and refreshed between opens`() = runTest {
+        val zip = archive("первый.txt")
+        val local = LocalVfs()
+        var reads = 0
+        val remote = object : Vfs by local {
+            override fun localFile(path: String): File? = null
+            override fun stat(path: String) = local.stat(path)?.copy(sizeKnown = false, sizeBytes = 0, modifiedMs = 0)
+            override fun openRead(path: String) = local.openRead(path).also { reads++ }
+        }
+        val ops = ArchiveOperations(VfsResolver { remote }, tmp.newFolder())
+        val first = ops.extractForOpen(zip.path, "первый.txt")
+        assertEquals("из архива", first.readText())
+        assertEquals(1, reads)
+        archive("второй.txt").copyTo(zip, overwrite = true)
+        assertEquals("из архива", ops.extractForOpen(zip.path, "второй.txt").readText())
+        assertEquals(2, reads)
+        val out = tmp.newFolder()
+        ops.extractHere(zip.path, out.path, SilentControl())
+        assertEquals(3, reads)
+        assertEquals("из архива", File(out, "второй.txt").readText())
+        assertEquals("из архива", first.readText())
+    }
+
+    @Test
+    fun `replacing an archive with the same metadata invalidates its index and preview`() = runTest {
+        val zip = archive("а")
+        val replacement = archive("б").apply { setLastModified(zip.lastModified()) }
+        assertEquals(zip.length(), replacement.length())
+        val ops = engine()
+        assertEquals("из архива", ops.extractForOpen(zip.path, "а").readText())
+        Files.move(replacement.toPath(), zip.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        assertTrue(runCatching { ops.extractForOpen(zip.path, "а") }.exceptionOrNull() is IOException)
+        assertEquals("из архива", ops.extractForOpen(zip.path, "б").readText())
+    }
+
+    @Test
     fun `only regular listed entries can be served from cache`() = runTest {
         val zip = archive("книги/текст")
         val ops = engine()

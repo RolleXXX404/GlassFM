@@ -8,6 +8,7 @@ import app.glassfm.core.fs.Prompt
 import app.glassfm.core.fs.NoSpaceException
 import app.glassfm.core.fs.Vfs
 import app.glassfm.core.fs.VfsResolver
+import app.glassfm.core.fs.addByteCount
 import app.glassfm.core.fs.isDirectChildOf
 import app.glassfm.core.fs.partName
 import app.glassfm.core.fs.swapIn
@@ -66,14 +67,15 @@ class ArchiveOperations(
         v.localFile(archivePath)?.takeIf { it.canRead() }?.let { return it }
         val item = v.stat(archivePath) ?: throw IOException("Архив не найден")
         val copy = cacheFile("archives/${key(archivePath, item)}/${Paths.name(archivePath)}")
-        if (copy.exists() && copy.length() == item.sizeBytes) return copy.also { it.setLastModified(System.currentTimeMillis()) }
+        if (item.sizeKnown && copy.isFile && copy.length() == item.sizeBytes) return copy.also { it.setLastModified(System.currentTimeMillis()) }
         copy.parentFile?.mkdirs()
         // Сначала во временный файл: прерванная копия не выдаёт себя за целую, а две операции
         // над одним архивом не пишут в один файл одновременно.
         val temp = File(copy.parentFile, ".${copy.name}.${System.nanoTime()}.part")
         try {
-            v.openRead(archivePath).use { input -> temp.outputStream().use { input.copyTo(it, 1 shl 16) } }
-            if (!temp.renameTo(copy) && !(copy.exists() && copy.length() == item.sizeBytes)) throw IOException("Не удалось подготовить архив")
+            val read = v.openRead(archivePath).use { input -> temp.outputStream().use { input.copyTo(it, 1 shl 16) } }
+            if (item.sizeKnown && read != item.sizeBytes) throw IOException("Архив получен не целиком — повторите загрузку")
+            if (!temp.renameTo(copy) && !(copy.isFile && copy.length() == read)) throw IOException("Не удалось подготовить архив")
         } finally {
             temp.delete()
         }
@@ -116,6 +118,7 @@ class ArchiveOperations(
                     name = e.name,
                     isDirectory = e.isDirectory,
                     sizeBytes = e.size,
+                    sizeKnown = e.sizeKnown,
                     modifiedMs = e.modifiedMs,
                     isHidden = e.name.startsWith('.'),
                 )
@@ -161,7 +164,7 @@ class ArchiveOperations(
         fun selected(e: ArchiveEntry) = selection == null || selection.any { s -> e.path == s || e.path.startsWith("$s/") }
         val all = withPassword(archivePath, run) { entries(archivePath) }
         val wanted = all.filter { selected(it) && it.path.startsWith(prefix) }
-        val total = wanted.sumOf { it.size }
+        val total = wanted.fold(0L) { bytes, entry -> addByteCount(bytes, entry.size) }
         run.start(wanted.size.toLong(), total)
         val dest = vfs(destDir)
         // Размеры записей известны заранее — «архивная бомба» или большой архив не начнёт
@@ -254,8 +257,8 @@ class ArchiveOperations(
         val writeTo = partName(target)
         var ok = false
         try {
-            v.openWrite(writeTo).use { out ->
-                data.copyTo(out) { n ->
+            val length = v.openWrite(writeTo, if (entry.sizeKnown) entry.size else -1).use { out ->
+                data.copyChecked(entry, out) { n ->
                     job.ensureActive()
                     run.checkpointBlocking(job)
                     run.bytes(n.toLong())
@@ -263,6 +266,10 @@ class ArchiveOperations(
             }
             job.ensureActive()
             checkParents()
+            val written = v.stat(writeTo)
+            if (written != null && written.sizeKnown && written.sizeBytes != length) {
+                throw IOException("«${entry.name}»: файл записан не целиком — проверьте носитель")
+            }
             if (entry.modifiedMs > 0) v.setModified(writeTo, entry.modifiedMs)
             if (replacing) v.swapIn(writeTo, target) else v.rename(writeTo, target)
             ok = true
@@ -305,21 +312,25 @@ class ArchiveOperations(
     /** Одна запись во временную папку — чтобы открыть её в другом приложении. */
     suspend fun extractForOpen(archivePath: String, inner: String): File = withContext(Dispatchers.IO) {
         val item = vfs(archivePath).stat(archivePath)
-        val expected = entries(archivePath).firstOrNull { !it.isDirectory && it.path == inner }?.size
+        val expected = entries(archivePath).firstOrNull { !it.isDirectory && it.path == inner }
             ?: throw IOException("Запись не найдена в архиве")
         val out = cacheFile("open/${key(archivePath, item)}/$inner")
         // Готовая копия — только целиком: недописанная от прерванного открытия не годится.
-        if (out.isFile && out.length() == expected) return@withContext out.also { it.setLastModified(System.currentTimeMillis()) }
+        if (expected.sizeKnown && out.isFile && out.length() == expected.size) {
+            return@withContext out.also { it.setLastModified(System.currentTimeMillis()) }
+        }
         out.parentFile?.mkdirs()
         val temp = File(out.parentFile, ".${out.name}.${System.nanoTime()}.part")
         try {
             var found = false
+            val job = currentCoroutineContext().job
             ArchiveReader.open(local(archivePath), format(archivePath), password(archivePath), rar).use { s ->
-                s.forEach({ it.path == inner }) { _, data ->
+                s.forEach({ !it.isDirectory && it.path == inner }) { entry, data ->
                     found = true
-                    temp.outputStream().use { data.copyTo(it) { } }
+                    temp.outputStream().use { data.copyChecked(entry, it) { job.ensureActive() } }
                 }
             }
+            job.ensureActive()
             if (!found) throw IOException("Запись не найдена в архиве")
             if (!temp.renameTo(out)) throw IOException("Не удалось подготовить файл")
         } finally {
@@ -343,7 +354,10 @@ class ArchiveOperations(
         var count = 0L
         var bytes = 0L
         val plan = ArrayList<Pair<FileItem, String>>()
-        for (item in items) collect(item, item.name, plan, run) { c, b -> count += c; bytes += b }
+        for (item in items) collect(item, item.name, plan, run) { c, b ->
+            count += c
+            bytes = addByteCount(bytes, b)
+        }
         run.start(count, bytes)
 
         val dest = vfs(target)

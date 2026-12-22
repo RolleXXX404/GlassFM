@@ -106,6 +106,7 @@ internal fun streamData(input: InputStream) = EntryData { out, progress ->
     while (true) {
         val n = input.read(buffer)
         if (n < 0) break
+        if (n == 0) throw IOException("Чтение архива остановилось — проверьте файл")
         out.write(buffer, 0, n)
         progress(n)
     }
@@ -119,7 +120,10 @@ private fun ArchiveSession.syntheticDirs(seen: Set<String>, wanted: (ArchiveEntr
 private class ZipSession(private val zip: ZipFile, raw: List<ZipArchiveEntry>, names: List<String>) : ArchiveSession {
     private val mapped: List<Pair<ZipArchiveEntry, ArchiveEntry>> = raw.zip(names).mapNotNull { (e, name) ->
         val path = EntryNames.normalize(name) ?: return@mapNotNull null
-        e to ArchiveEntry(path, e.isDirectory, e.size.coerceAtLeast(0), e.time.coerceAtLeast(0))
+        e to ArchiveEntry(
+            path, e.isDirectory, e.size.coerceAtLeast(0), e.time.coerceAtLeast(0),
+            sizeKnown = e.size >= 0, crc32 = e.crc.takeIf { it >= 0 },
+        )
     }
     override val entries: List<ArchiveEntry> = withParents(mapped.map { it.second })
 
@@ -155,7 +159,10 @@ private class Zip4jSession(
         val h = headers[i]
         val name = if (aligned) names[i] else h.fileName
         val path = EntryNames.normalize(name) ?: return@mapNotNull null
-        h to ArchiveEntry(path, h.isDirectory, h.uncompressedSize.coerceAtLeast(0), if (aligned) raw[i].time.coerceAtLeast(0) else 0L, h.isEncrypted)
+        h to ArchiveEntry(
+            path, h.isDirectory, h.uncompressedSize.coerceAtLeast(0),
+            if (aligned) raw[i].time.coerceAtLeast(0) else 0L, h.isEncrypted, sizeKnown = h.uncompressedSize >= 0,
+        )
     }
     override val entries: List<ArchiveEntry> = withParents(mapped.map { it.second })
 
@@ -191,10 +198,16 @@ private class SevenZSession(private val file: File, private val password: String
 
     private val sevenZ = openFile()
 
+    private fun convert(e: org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry, path: String) =
+        ArchiveEntry(
+            path, e.isDirectory, e.size.coerceAtLeast(0),
+            if (e.hasLastModifiedDate) e.lastModifiedDate.time else 0L, sizeKnown = e.size >= 0,
+        )
+
     override val entries: List<ArchiveEntry> = withParents(
         sevenZ.entries.filter { !it.isAntiItem }.mapNotNull { e ->
             val path = EntryNames.normalize(e.name ?: return@mapNotNull null) ?: return@mapNotNull null
-            ArchiveEntry(path, e.isDirectory, e.size.coerceAtLeast(0), if (e.hasLastModifiedDate) e.lastModifiedDate.time else 0L)
+            convert(e, path)
         }
     )
 
@@ -204,7 +217,7 @@ private class SevenZSession(private val file: File, private val password: String
             val e = sevenZ.nextEntry ?: break
             if (e.isAntiItem) continue
             val path = EntryNames.normalize(e.name ?: continue) ?: continue
-            val entry = ArchiveEntry(path, e.isDirectory, e.size.coerceAtLeast(0), if (e.hasLastModifiedDate) e.lastModifiedDate.time else 0L)
+            val entry = convert(e, path)
             seen += path
             if (!wanted(entry)) continue
             if (entry.isDirectory || !e.hasStream()) {
@@ -233,7 +246,7 @@ private class TarSession(private val file: File, private val format: ArchiveForm
     private fun convert(e: TarArchiveEntry): ArchiveEntry? {
         if (e.isSymbolicLink || e.isLink) return null
         val path = EntryNames.normalize(e.name) ?: return null
-        return ArchiveEntry(path, e.isDirectory, e.size.coerceAtLeast(0), e.modTime?.time ?: 0L)
+        return ArchiveEntry(path, e.isDirectory, e.size.coerceAtLeast(0), e.modTime?.time ?: 0L, sizeKnown = e.size >= 0)
     }
 
     override val entries: List<ArchiveEntry> by lazy {
@@ -267,7 +280,7 @@ private class TarSession(private val file: File, private val format: ArchiveForm
 private class SingleSession(private val file: File, private val format: ArchiveFormat) : ArchiveSession {
     private val name = file.name.let { n -> format.suffixes.firstOrNull { n.lowercase().endsWith(it) }?.let { n.dropLast(it.length) } ?: n }
         .ifEmpty { "data" }
-    override val entries = listOf(ArchiveEntry(name, isDirectory = false, size = 0, modifiedMs = file.lastModified()))
+    override val entries = listOf(ArchiveEntry(name, isDirectory = false, size = 0, modifiedMs = file.lastModified(), sizeKnown = false))
 
     override fun forEach(wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
         val entry = entries.single()
@@ -286,7 +299,7 @@ private class RarSession(private val file: File, private val password: String?, 
     private fun convert(h: RarHeader): ArchiveEntry? {
         if (h.redirect) return null
         val path = EntryNames.normalize(h.name) ?: return null
-        return ArchiveEntry(path, h.isDirectory, h.size.coerceAtLeast(0), h.modifiedMs.coerceAtLeast(0), h.encrypted)
+        return ArchiveEntry(path, h.isDirectory, h.size.coerceAtLeast(0), h.modifiedMs.coerceAtLeast(0), h.encrypted, sizeKnown = h.size >= 0)
     }
 
     override val entries: List<ArchiveEntry> by lazy {

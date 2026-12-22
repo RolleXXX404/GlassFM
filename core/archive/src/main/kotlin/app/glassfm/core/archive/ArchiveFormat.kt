@@ -46,6 +46,10 @@ data class ArchiveEntry(
     val size: Long,
     val modifiedMs: Long,
     val encrypted: Boolean = false,
+    /** Размер одиночного сжатого потока до распаковки может быть неизвестен. */
+    val sizeKnown: Boolean = true,
+    /** Контрольная сумма из каталога обычного ZIP. */
+    val crc32: Long? = null,
 ) {
     val name: String get() = path.substringAfterLast('/')
 }

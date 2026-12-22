@@ -155,7 +155,7 @@ class FileOperations(
             } else {
                 val (c, b) = measure(item, run, count)
                 count += c
-                bytes += b
+                bytes = addByteCount(bytes, b)
             }
         }
         run.start(count, bytes)
@@ -177,7 +177,7 @@ class FileOperations(
             if (!child.isDirectChildOf(item.path)) continue
             val (c, b) = measure(child, run, before + count)
             count += c
-            bytes += b
+            bytes = addByteCount(bytes, b)
         }
         return count to bytes
     }

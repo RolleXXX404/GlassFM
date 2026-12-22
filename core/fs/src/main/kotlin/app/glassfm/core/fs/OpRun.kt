@@ -1,7 +1,16 @@
 package app.glassfm.core.fs
 
 import kotlinx.coroutines.CancellationException
+import java.io.IOException
 import java.util.zip.Checksum
+
+/** Размеры из листинга или заголовка архива нельзя складывать с переполнением. */
+fun addByteCount(total: Long, bytes: Long): Long {
+    if (total < 0 || bytes < 0 || bytes > Long.MAX_VALUE - total) {
+        throw IOException("Некорректный общий размер — проверьте источник файлов")
+    }
+    return total + bytes
+}
 
 /**
  * Состояние одного выполнения операции: счётчики прогресса (с прореживанием обновлений),

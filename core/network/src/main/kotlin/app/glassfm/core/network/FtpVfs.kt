@@ -96,6 +96,7 @@ class FtpVfs(private val server: RemoteServer, private val hostKeys: HostKeys) :
         name = Paths.name(path),
         isDirectory = f.isDirectory,
         sizeBytes = if (f.isDirectory) 0 else f.size.coerceAtLeast(0),
+        sizeKnown = f.isDirectory || f.size >= 0,
         modifiedMs = f.timestamp?.timeInMillis ?: 0,
         isSymlink = f.isSymbolicLink,
     )

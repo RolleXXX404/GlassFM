@@ -33,6 +33,7 @@ class TestDavServer(
     private val requireLength: Boolean = false,
     private val hrefPrefix: String = "",
     tls: File? = null,
+    private val omitLength: Boolean = false,
 ) : Closeable {
     private val server: HttpServer = if (tls == null) {
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -79,7 +80,11 @@ class TestDavServer(
 
     private fun response(f: File): String {
         val date = DateTimeFormatter.RFC_1123_DATE_TIME.format(Instant.ofEpochMilli(f.lastModified()).atOffset(ZoneOffset.UTC))
-        val type = if (f.isDirectory) "<d:resourcetype><d:collection/></d:resourcetype>" else "<d:resourcetype/><d:getcontentlength>${f.length()}</d:getcontentlength>"
+        val type = when {
+            f.isDirectory -> "<d:resourcetype><d:collection/></d:resourcetype>"
+            omitLength -> "<d:resourcetype/>"
+            else -> "<d:resourcetype/><d:getcontentlength>${f.length()}</d:getcontentlength>"
+        }
         // Как Nextcloud: у папки размера нет — отдельный propstat 404 (его значения не берутся).
         val missing = if (f.isDirectory) "<d:propstat><d:prop><d:getcontentlength>999</d:getcontentlength></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>" else ""
         return "<d:response><d:href>${href(f)}</d:href><d:propstat><d:prop>$type<d:getlastmodified>$date</d:getlastmodified></d:prop>" +

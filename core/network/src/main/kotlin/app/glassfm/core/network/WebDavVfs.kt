@@ -195,7 +195,7 @@ class WebDavVfs(private val server: RemoteServer, private val hostKeys: HostKeys
 
     // ------------------------------------------------------------------ PROPFIND
 
-    private class Entry(val path: List<String>, val isDirectory: Boolean, val size: Long, val modifiedMs: Long)
+    private class Entry(val path: List<String>, val isDirectory: Boolean, val size: Long?, val modifiedMs: Long)
 
     private fun propfind(path: String, depth: Int, collection: Boolean): List<Entry>? {
         val body = PROPFIND_BODY.toRequestBody(XML)
@@ -223,7 +223,7 @@ class WebDavVfs(private val server: RemoteServer, private val hostKeys: HostKeys
             private var href: String? = null
             private var status = ""
             private var isDir = false
-            private var size = 0L
+            private var size: Long? = null
             private var modified = 0L
             private var inPropstat = false
             private var propStatus = ""
@@ -241,7 +241,7 @@ class WebDavVfs(private val server: RemoteServer, private val hostKeys: HostKeys
                         href = null
                         status = ""
                         isDir = false
-                        size = 0
+                        size = null
                         modified = 0
                     }
                     "propstat" -> {
@@ -269,7 +269,7 @@ class WebDavVfs(private val server: RemoteServer, private val hostKeys: HostKeys
                 when (localName) {
                     "href" -> if (href == null) href = value
                     "status" -> if (inPropstat) propStatus = value else status = value
-                    "getcontentlength" -> if (inPropstat) propSize = value.toLongOrNull()
+                    "getcontentlength" -> if (inPropstat) propSize = value.toLongOrNull()?.takeIf { it >= 0 }
                     "getlastmodified" -> if (inPropstat) propModified = parseDate(value)
                     "propstat" -> {
                         inPropstat = false
@@ -309,7 +309,8 @@ class WebDavVfs(private val server: RemoteServer, private val hostKeys: HostKeys
         path = path,
         name = name,
         isDirectory = e.isDirectory,
-        sizeBytes = e.size,
+        sizeBytes = e.size ?: 0,
+        sizeKnown = e.size != null,
         modifiedMs = e.modifiedMs,
     )
 

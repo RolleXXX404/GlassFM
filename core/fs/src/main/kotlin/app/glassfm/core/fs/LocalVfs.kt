@@ -40,6 +40,9 @@ class LocalVfs(
         }
     }
 
+    override fun fileKey(path: String): Any? =
+        Files.readAttributes(File(path).toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+
     private fun item(file: File, attrs: BasicFileAttributes, symlink: Boolean) = FileItem(
         path = file.path,
         name = file.name.ifEmpty { file.path },

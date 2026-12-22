@@ -12,6 +12,8 @@ data class FileItem(
     val childCount: Int = -1,
     /** Только у объектов корзины: откуда удалён и когда. */
     val trash: TrashInfo? = null,
+    /** Сервер может не сообщить размер. В этом случае sizeBytes равен нулю для отображения. */
+    val sizeKnown: Boolean = true,
 ) {
     /** Расширение без точки, в нижнем регистре. У «.bashrc» расширения нет — это скрытое имя. */
     val extension: String get() = if (isDirectory) "" else extensionOf(name)

@@ -19,6 +19,9 @@ interface Vfs {
     /** null — объекта нет. */
     fun stat(path: String): FileItem?
 
+    /** Идентификатор объекта для сравнения внутри одной операции. null — Vfs его не предоставляет. */
+    fun fileKey(path: String): Any? = null
+
     fun list(path: String): List<FileItem>
 
     /** Одна папка; ошибка, если уже есть. */

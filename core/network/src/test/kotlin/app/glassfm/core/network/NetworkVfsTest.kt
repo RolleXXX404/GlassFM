@@ -288,6 +288,28 @@ class NetworkVfsTest {
     }
 
     @Test
+    fun `webdav missing length is not an empty file during transfers`() = runTest {
+        val remote = tmp.newFolder("dav-unknown")
+        val dir = tmp.newFolder("local")
+        val input = File(dir, "поток.txt").apply { writeText("данные") }
+        TestDavServer(remote, "me", "secret", requireLength = true, omitLength = true).use { dav ->
+            val server = RemoteServer("w", Protocol.WEBDAV, "127.0.0.1", dav.port, "me", "secret")
+            val net = NetworkFileSystems({ listOf(server) }, File(tmp.root, "kh"))
+            val ops = engine(net)
+            val root = server.rootUrl
+            val path = Paths.join(root, input.name)
+            val up = ops.move(listOf(input.path), root, SilentControl())
+            assertTrue(up.errors.toString(), up.errors.isEmpty())
+            assertFalse(input.exists())
+            assertFalse(net.vfsFor(root).stat(path)!!.sizeKnown)
+            val down = ops.move(listOf(path), dir.path, SilentControl())
+            assertTrue(down.errors.toString(), down.errors.isEmpty())
+            assertEquals("данные", input.readText())
+            assertTrue(remote.list()!!.isEmpty())
+        }
+    }
+
+    @Test
     fun `webdav change whose reply was lost is checked, not repeated blindly`() {
         val remoteRoot = tmp.newFolder("dav-drop")
         TestDavServer(remoteRoot, "me", "secret").use { dav ->

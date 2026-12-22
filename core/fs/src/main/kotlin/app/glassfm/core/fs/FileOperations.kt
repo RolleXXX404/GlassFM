@@ -164,6 +164,7 @@ class FileOperations(
                 // Копия в ту же папку: рядом, под свободным именем.
                 target = uniqueSibling(dstVfs, target, src.isDirectory)
             } else {
+                val version = FileVersion(existing, dstVfs)
                 when (run.resolve(Prompt.Conflict(src, existing))) {
                     Choice.SKIP -> {
                         run.skipped++
@@ -171,10 +172,13 @@ class FileOperations(
                         return
                     }
                     Choice.KEEP_BOTH -> target = uniqueSibling(dstVfs, target, src.isDirectory)
-                    else -> when {
-                        src.isDirectory && existing.isDirectory -> return placeInto(src, target, merge = true, move, run, record)
-                        src.isDirectory || existing.isDirectory -> return replaceAcrossTypes(src, existing, target, move, run, record)
-                        else -> return placeFile(src, target, move, run, record, replacing = existing)
+                    else -> {
+                        version.requireUnchanged()
+                        return when {
+                            src.isDirectory && existing.isDirectory -> placeInto(src, target, merge = true, move, run, record)
+                            src.isDirectory || existing.isDirectory -> replaceAcrossTypes(src, existing, target, move, run, record)
+                            else -> placeFile(src, target, move, run, record, replacing = version)
+                        }
                     }
                 }
             }
@@ -215,7 +219,7 @@ class FileOperations(
     }
 
     /** Файл на место [target]; [replacing] — заменяемый файл, он удаляется последним. */
-    private suspend fun placeFile(src: FileItem, target: String, move: Boolean, run: OpRun, record: Boolean, replacing: FileItem?) {
+    private suspend fun placeFile(src: FileItem, target: String, move: Boolean, run: OpRun, record: Boolean, replacing: FileVersion?) {
         val srcVfs = vfs(src.path)
         val dstVfs = vfs(target)
         if (move && srcVfs === dstVfs && srcVfs.canRename(src.path, target)) {
@@ -223,7 +227,7 @@ class FileOperations(
                 tryRename(srcVfs, src.path, target)
             } else {
                 // Старый отводится в сторону; не вышло переименовать — возвращается на место.
-                val aside = moveAside(dstVfs, replacing)
+                val aside = moveAside(dstVfs, replacing.item)
                 if (tryRename(srcVfs, src.path, target)) {
                     runCatching { dstVfs.delete(aside.path) }
                     true
@@ -238,8 +242,13 @@ class FileOperations(
                 return
             }
         }
-        copyFile(src, srcVfs, dstVfs, target, replacing != null, run)
-        if (move) srcVfs.delete(src.path)
+        val source = FileVersion(src, srcVfs)
+        copyFile(source, dstVfs, target, replacing, run)
+        if (move) {
+            // Пока сервер подтверждал публикацию, по исходному пути мог появиться новый файл.
+            source.requireUnchanged()
+            srcVfs.delete(src.path)
+        }
         if (record) run.transfers += Transfer(src.path, target)
         run.item()
     }
@@ -282,21 +291,34 @@ class FileOperations(
         return Paths.join(parent, name)
     }
 
-    private suspend fun copyFile(src: FileItem, srcVfs: Vfs, dstVfs: Vfs, target: String, replacing: Boolean, run: OpRun) {
+    private suspend fun copyFile(source: FileVersion, dstVfs: Vfs, target: String, replacing: FileVersion?, run: OpRun) {
         // Пишем под скрытым временным именем и называем по-настоящему только целиком: оборванная
         // копия (сбой, отмена, убитый процесс) не выдаёт себя за целую — иначе человек удалил бы
         // оригинал, видя «скопированный» файл. Заменяемый не трогаем, пока новый не готов.
         val writeTo = partName(target)
+        val src = source.item
+        val expected = if (src.sizeKnown) src.sizeBytes else -1L
         val crc = if (verify()) CRC32C() else null
         var done = false
         try {
-            srcVfs.openRead(src.path).use { input ->
+            val written = source.vfs.openRead(src.path).use { input ->
                 // Размер заранее — сети он нужен (WebDAV шлёт Content-Length, прогресс честный).
-                dstVfs.openWrite(writeTo, src.sizeBytes).use { output -> pump(input, output, run, crc) }
+                dstVfs.openWrite(writeTo, expected).use { output -> pump(input, output, run, crc, src) }
             }
-            if (crc != null) checkCopy(src, dstVfs, writeTo, crc.value, run)
+            // CRC префикса совпадёт с CRC такой же обрезанной копии. Длину проверяем отдельно.
+            if (expected >= 0 && written != expected) mismatch(src, written)
+            val saved = if (crc == null) dstVfs.stat(writeTo) else null
+            if (saved != null && saved.sizeKnown) {
+                if (saved.isDirectory || saved.sizeBytes != written) mismatch(src, saved.sizeBytes)
+            } else {
+                checkCopy(src, dstVfs, writeTo, written, crc?.value, run)
+            }
             if (src.modifiedMs > 0) dstVfs.setModified(writeTo, src.modifiedMs)
-            if (replacing) dstVfs.swapIn(writeTo, target) else dstVfs.rename(writeTo, target)
+            run.checkpoint()
+            source.requireUnchanged()
+            replacing?.requireUnchanged()
+            currentCoroutineContext().ensureActive()
+            if (replacing != null) dstVfs.swapIn(writeTo, target) else dstVfs.rename(writeTo, target)
             done = true
         } finally {
             if (!done) runCatching { dstVfs.delete(writeTo) }
@@ -307,12 +329,13 @@ class FileOperations(
      * Байты из [input] в [output]; файл в файл — через FileChannel (ядро копирует само).
      * С [crc] — через буфер: сумма считается на лету, без второго чтения источника.
      */
-    private suspend fun pump(input: InputStream, output: OutputStream, run: OpRun, crc: CRC32C? = null) {
+    private suspend fun pump(input: InputStream, output: OutputStream, run: OpRun, crc: CRC32C?, src: FileItem): Long {
+        var pos = 0L
         if (crc == null && input is FileInputStream && output is FileOutputStream) {
             val ic = input.channel
             val oc = output.channel
             val size = ic.size()
-            var pos = 0L
+            if (src.sizeKnown && size != src.sizeBytes) mismatch(src, size)
             while (pos < size) {
                 currentCoroutineContext().ensureActive()
                 run.checkpoint()
@@ -321,7 +344,7 @@ class FileOperations(
                 pos += n
                 run.bytes(n)
             }
-            if (pos >= size) return
+            if (size > 0 && pos >= size) return pos
             ic.position(pos)
         }
         val buffer = ByteArray(BUFFER)
@@ -330,16 +353,20 @@ class FileOperations(
             run.checkpoint()
             val n = input.read(buffer)
             if (n < 0) break
+            if (n == 0) throw IOException("Чтение остановилось — проверьте носитель и повторите")
+            if (src.sizeKnown && n > src.sizeBytes - pos) mismatch(src, pos + n)
             crc?.update(buffer, 0, n)
             output.write(buffer, 0, n)
+            pos += n
             run.bytes(n.toLong())
         }
+        return pos
     }
 
-    /** Перечитывает записанное и сверяет с суммой оригинала; не совпало — копия не принимается. */
-    private suspend fun checkCopy(src: FileItem, v: Vfs, written: String, expected: Long, run: OpRun) {
+    /** Перечитываем при включённой проверке или когда сервер не сообщил размер копии. */
+    private suspend fun checkCopy(src: FileItem, v: Vfs, written: String, size: Long, expectedCrc: Long?, run: OpRun) {
         run.current("Проверка: ${src.name}")
-        val back = CRC32C()
+        val back = expectedCrc?.let { CRC32C() }
         var length = 0L
         v.openRead(written).use { input ->
             val buffer = ByteArray(BUFFER)
@@ -348,13 +375,16 @@ class FileOperations(
                 run.checkpoint()
                 val n = input.read(buffer)
                 if (n < 0) break
-                back.update(buffer, 0, n)
+                if (n == 0 || n > size - length) mismatch(src, length + n)
+                back?.update(buffer, 0, n)
                 length += n
             }
         }
-        if (back.value != expected) {
-            throw IOException("«${src.name}»: копия не совпала с оригиналом (${formatBytes(length)} записано) — повторите копирование")
-        }
+        if (length != size || back?.value != expectedCrc) mismatch(src, length)
+    }
+
+    private fun mismatch(src: FileItem, length: Long): Nothing {
+        throw IOException("«${src.name}»: копия не совпала с оригиналом (${formatBytes(length)} записано) — повторите копирование")
     }
 
     /** Безвозвратное удаление. */

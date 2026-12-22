@@ -150,6 +150,22 @@ class WorkspaceViewModelTest {
     private fun item(name: String) = vm.state.value.activePane.items.orEmpty().first { it.name == name }
 
     @Test
+    fun `two presses on save and a late dismissal consume an incoming share once`() {
+        val start = WorkspaceStart(incoming = IncomingShare(3))
+        vm = runBlocking(main) { WorkspaceViewModel(env, start) }
+        await("сохранение входящих файлов") { ready(it) && it.incoming?.count == 3 }
+        act(WsAction.SaveIncoming)
+        act(WsAction.SaveIncoming)
+        act(WsAction.CancelIncoming)
+        act(WsAction.RequestStorageAccess)
+        val first = runBlocking { withTimeout(5_000) { vm.events.first() } }
+        val second = runBlocking { withTimeout(5_000) { vm.events.first() } }
+        assertEquals(WsEvent.SaveIncoming(root.path), first)
+        assertEquals(WsEvent.RequestStorageAccess, second)
+        assertEquals(null, vm.state.value.incoming)
+    }
+
+    @Test
     fun `limited TV sessions have a usable root and can return to access settings`() {
         val own = p("Docs")
         val limited = WorkspaceStart().limited(own, media = false)
@@ -168,7 +184,7 @@ class WorkspaceViewModelTest {
     fun `media grants and incoming shares preserve their own TV entry mode`() {
         val own = p("Docs")
         val pick = PickRequest(multiple = true, mime = "image/*")
-        val incoming = IncomingShare(listOf("a.txt"))
+        val incoming = IncomingShare(1)
         val network = Location.Folder("smb://nas/share/")
         for (media in listOf(false, true)) {
             val chosen = WorkspaceStart(pick = pick).limited(own, media)

@@ -400,13 +400,17 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             }
             WsAction.CancelPick -> { pick.value = null; emit(WsEvent.PickCancelled) }
             WsAction.SaveIncoming -> {
+                if (incoming.value == null) return
                 val dest = currentFolder()
                 if (dest == null) snack("Откройте папку, куда сохранить") else {
                     incoming.value = null
                     emit(WsEvent.SaveIncoming(dest))
                 }
             }
-            WsAction.CancelIncoming -> { incoming.value = null; emit(WsEvent.IncomingCancelled) }
+            WsAction.CancelIncoming -> if (incoming.value != null) {
+                incoming.value = null
+                emit(WsEvent.IncomingCancelled)
+            }
 
             WsAction.AddServer -> dialog.value = WsDialog.ServerEdit(null)
             is WsAction.EditServer -> env.places.value.servers.firstOrNull { it.id == a.id }?.let { dialog.value = WsDialog.ServerEdit(it) }

@@ -181,11 +181,11 @@ class MainActivity : ComponentActivity() {
                 WorkspaceStart(pick = PickRequest(intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false), intent.type))
             Intent.ACTION_SEND -> {
                 incomingUris = listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
-                if (incomingUris.isEmpty()) WorkspaceStart() else WorkspaceStart(incoming = IncomingShare(graph.importer.names(incomingUris)))
+                if (incomingUris.isEmpty()) WorkspaceStart() else WorkspaceStart(incoming = IncomingShare(incomingUris.size))
             }
             Intent.ACTION_SEND_MULTIPLE -> {
                 incomingUris = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-                if (incomingUris.isEmpty()) WorkspaceStart() else WorkspaceStart(incoming = IncomingShare(graph.importer.names(incomingUris)))
+                if (incomingUris.isEmpty()) WorkspaceStart() else WorkspaceStart(incoming = IncomingShare(incomingUris.size))
             }
             else -> WorkspaceStart(location = locationFrom(intent))
         }

@@ -42,6 +42,44 @@ class FileOperations(
 
     suspend fun move(sources: List<String>, destDir: String, ctl: OpControl): OpSummary = transfer(sources, destDir, move = true, ctl)
 
+    /** Потоки от сторонних приложений проверяются так же, как обычные копии. */
+    suspend fun importFiles(files: List<IncomingFile>, destDir: String, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
+        val run = OpRun(ctl)
+        val bytes = files.fold(0L) { total, file -> addByteCount(total, file.size ?: 0) }
+        run.start(files.size.toLong(), bytes, sizeKnown = files.all { it.size != null })
+        checkSpace(destDir, bytes)
+        val dest = vfs(destDir)
+        for (file in files) {
+            currentCoroutineContext().ensureActive()
+            run.checkpoint()
+            run.current(file.name)
+            try {
+                if (!Names.isSafeEntryName(file.name)) throw IOException("Недопустимое имя файла")
+                val target = uniqueSibling(dest, Paths.join(destDir, file.name), false)
+                val src = FileItem(target, file.name, false, file.size ?: 0, 0, sizeKnown = file.size != null)
+                val stage = partName(target)
+                if (dest.stat(stage) != null) throw IOException("Временное имя занято — повторите сохранение")
+                var published = false
+                try {
+                    writeStream(src, dest, stage, run, seekable = false, open = file.open)
+                    run.checkpoint()
+                    currentCoroutineContext().ensureActive()
+                    dest.rename(stage, target)
+                    published = true
+                    run.created += target
+                } finally {
+                    if (!published) runCatching { dest.delete(stage) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                run.error("${file.name}: ${e.humanMessage()}")
+            }
+            run.item()
+        }
+        run.summary()
+    }
+
     /** Копии рядом с оригиналами: «имя (копия)». */
     suspend fun duplicate(sources: List<String>, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
         val run = OpRun(ctl)
@@ -427,32 +465,39 @@ class FileOperations(
     /** Запись только во временный файл или внутрь ещё не опубликованной папки. */
     private suspend fun writeChecked(source: FileVersion, dstVfs: Vfs, writeTo: String, run: OpRun) {
         val src = source.item
-        val expected = if (src.sizeKnown) src.sizeBytes else -1L
-        val crc = if (verify()) run.beginChecksum() else null
-        val written = source.vfs.openRead(src.path).use { input ->
-            // Размер заранее — сети он нужен (WebDAV шлёт Content-Length, прогресс честный).
-            dstVfs.openWrite(writeTo, expected).use { output -> pump(input, output, run, crc, src) }
-        }
-        // CRC префикса совпадёт с CRC такой же обрезанной копии. Длину проверяем отдельно.
-        if (expected >= 0 && written != expected) mismatch(src, written)
-        val saved = if (crc == null) dstVfs.stat(writeTo) else null
-        if (saved != null && saved.sizeKnown) {
-            if (saved.isDirectory || saved.sizeBytes != written) mismatch(src, saved.sizeBytes)
-        } else {
-            checkCopy(src, dstVfs, writeTo, written, crc?.value, run)
-        }
+        writeStream(src, dstVfs, writeTo, run, seekable = true) { source.vfs.openRead(src.path) }
         if (src.modifiedMs > 0) dstVfs.setModified(writeTo, src.modifiedMs)
         run.checkpoint()
         source.requireUnchanged()
+    }
+
+    private suspend fun writeStream(
+        src: FileItem, dstVfs: Vfs, writeTo: String, run: OpRun, seekable: Boolean, open: () -> InputStream,
+    ) {
+        val expected = if (src.sizeKnown) src.sizeBytes else -1L
+        val crc = if (verify()) run.beginChecksum() else null
+        val written = open().use { input ->
+            // Размер заранее — сети он нужен (WebDAV шлёт Content-Length, прогресс честный).
+            dstVfs.openWrite(writeTo, expected).use { output -> pump(input, output, run, crc, src, seekable) }
+        }
+        // CRC префикса совпадёт с CRC такой же обрезанной копии. Длину проверяем отдельно.
+        if (expected >= 0 && written != expected) mismatch(src, written)
+        val saved = dstVfs.stat(writeTo)
+        if (saved != null && (saved.isDirectory || saved.isSymlink || (saved.sizeKnown && saved.sizeBytes != written))) {
+            mismatch(src, saved.sizeBytes)
+        }
+        if (crc != null || saved?.sizeKnown != true) {
+            checkCopy(src, dstVfs, writeTo, written, crc?.value, run)
+        }
     }
 
     /**
      * Байты из [input] в [output]; файл в файл — через FileChannel (ядро копирует само).
      * С [crc] — через буфер: сумма считается на лету, без второго чтения источника.
      */
-    private suspend fun pump(input: InputStream, output: OutputStream, run: OpRun, crc: Checksum?, src: FileItem): Long {
+    private suspend fun pump(input: InputStream, output: OutputStream, run: OpRun, crc: Checksum?, src: FileItem, seekable: Boolean): Long {
         var pos = 0L
-        if (crc == null && input is FileInputStream && output is FileOutputStream) {
+        if (seekable && crc == null && input is FileInputStream && output is FileOutputStream) {
             val ic = input.channel
             val oc = output.channel
             val size = ic.size()

@@ -64,9 +64,9 @@ import app.glassfm.core.model.ArchivePaths
 import app.glassfm.core.model.Location
 import app.glassfm.core.model.Paths
 import app.glassfm.core.model.ViewMode
+import app.glassfm.core.model.countLabel
 import app.glassfm.core.model.folderPath
 import app.glassfm.core.model.formatBytes
-import app.glassfm.core.model.objectsLabel
 
 private val Shape = RoundedCornerShape(Radius.xl)
 
@@ -330,12 +330,12 @@ fun IncomingBanner(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
     Row(Modifier.floatingBar(), verticalAlignment = Alignment.CenterVertically) {
         GlassIconButton(GlassIcons.Close, "Отменить сохранение", { onAction(WsAction.CancelIncoming) })
         Column(Modifier.weight(1f)) {
-            Text("Сохранить: ${objectsLabel(incoming.names.size.toLong())}", fontSize = 14.sp, maxLines = 1)
+            Text(countLabel(incoming.count.toLong(), "файл", "файла", "файлов"), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             Text(
                 if (here is Location.Folder) "в «${here.title(ui.roots)}»" else "откройте папку",
                 fontSize = 11.sp,
                 color = GlassColors.TextMid,
-                maxLines = 1,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
         DialogButton("Сохранить", { onAction(WsAction.SaveIncoming) }, enabled = here is Location.Folder, accent = true)

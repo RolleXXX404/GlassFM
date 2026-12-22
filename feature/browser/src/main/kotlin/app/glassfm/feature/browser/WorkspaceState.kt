@@ -143,7 +143,7 @@ data class SearchUi(
 data class PickRequest(val multiple: Boolean, val mime: String?)
 
 /** Нам поделились файлами: выбрать папку и сохранить. */
-data class IncomingShare(val names: List<String>)
+data class IncomingShare(val count: Int)
 
 // ------------------------------------------------------------------ диалоги
 

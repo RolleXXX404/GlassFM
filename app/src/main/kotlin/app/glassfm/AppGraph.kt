@@ -106,7 +106,7 @@ class AppGraph(val context: Context) {
         override fun canTrash(path: String): Boolean =
             !Paths.isRemote(path) && ArchivePaths.split(path) == null && settings.settings.value.useTrash && Volumes.rootOf(path) != null
     }
-    val importer = Importer(context, resolver)
+    val importer = Importer(context, ops)
 
     val homePath: String = Environment.getExternalStorageDirectory().absolutePath
 

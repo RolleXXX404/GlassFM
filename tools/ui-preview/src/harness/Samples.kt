@@ -57,6 +57,7 @@ import app.glassfm.feature.browser.SearchScope
 import app.glassfm.feature.browser.SearchUi
 import app.glassfm.feature.browser.ShizukuState
 import app.glassfm.feature.browser.TabUi
+import app.glassfm.feature.browser.IncomingShare
 import app.glassfm.feature.browser.WorkspaceScreen
 import app.glassfm.feature.browser.WorkspaceUi
 import app.glassfm.feature.browser.WsDialog
@@ -229,6 +230,10 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "narrow-clip" to Scenario(w = 320, h = 560) { WorkspaceScreen(ui(download).copy(clipboard = Clipboard(selected.toList(), cut = true)), {}, snack()) },
         "path" to Scenario { WorkspaceScreen(ui(download).copy(pathEdit = "$HOME/Download"), {}, snack()) },
         "filter" to Scenario { WorkspaceScreen(ui(home.copy(filter = "pdf", items = home.items?.filter { it.extension == "pdf" })), {}, snack()) },
+        "incoming-small" to Scenario(w = 320, h = 580, fontScale = 1.2f) {
+            WorkspaceScreen(ui(home).copy(incoming = IncomingShare(3)), {}, snack())
+        },
+        "incoming-trash" to Scenario { WorkspaceScreen(ui(trashPane).copy(incoming = IncomingShare(1)), {}, snack()) },
         "size-unknown" to Scenario(w = 360, h = 660) { WorkspaceScreen(ui(mixed), {}, snack()) },
         "size-selection" to Scenario(w = 320, h = 620, fontScale = 1.15f) {
             WorkspaceScreen(ui(mixed.copy(selected = mixed.items!!.map { it.path }.toSet(), selectionMode = true)), {}, snack())

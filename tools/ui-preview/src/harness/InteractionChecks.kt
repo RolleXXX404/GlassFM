@@ -51,6 +51,7 @@ import app.glassfm.core.model.StorageAccess
 import app.glassfm.core.model.StoragePage
 import app.glassfm.core.model.ViewMode
 import app.glassfm.feature.browser.SearchScope
+import app.glassfm.feature.browser.IncomingShare
 import app.glassfm.feature.browser.SearchUi
 import app.glassfm.feature.browser.WorkspaceScreen
 import app.glassfm.feature.browser.WorkspaceScrollState
@@ -312,6 +313,21 @@ private fun conflictChecks() {
     println("OK • защита папки при конфликте и безопасный первый выбор с пульта")
 }
 
+private fun incomingChecks() {
+    val actions = mutableListOf<WsAction>()
+    var state by mutableStateOf(ui(pane(1, Location.Trash, emptyList())).copy(incoming = IncomingShare(3)))
+    Screen(320, 580) { WorkspaceScreen(state, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        check(screen.disabled("Сохранить"))
+        state = ui(pane(1)).copy(incoming = IncomingShare(3))
+        screen.settle()
+        check(screen.contains("3 файла"))
+        screen.tap("Сохранить")
+        check(actions == listOf(WsAction.SaveIncoming))
+    }
+    println("OK • сохранение присланных файлов доступно только в папке")
+}
+
 private fun filterChecks() {
     val actions = mutableListOf<WsAction>()
     val filtered = filteredPane()
@@ -404,6 +420,7 @@ internal fun checkInteractions() {
     storageChecks()
     conflictChecks()
     filterChecks()
+    incomingChecks()
     passwordChecks()
     reflectionChecks()
     settingsChecks()

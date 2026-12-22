@@ -70,18 +70,18 @@ fun FileItem.isDirectChildOf(directory: String): Boolean =
     Names.isSafeEntryName(name) && path == Paths.join(directory, name)
 
 /**
- * Подменяет [target] готовым [replacement] (оба — в одной папке). Прежний [target] отводится
- * в сторону и удаляется только после успешной подмены: ни при каком сбое не наступает момент,
- * когда нет ни старого, ни нового.
+ * Подменяет [target] готовым [replacement] (оба — в одной папке). Где нет атомарной
+ * замены, прежний файл отводится в сторону и удаляется только после успешной подмены.
  */
 fun Vfs.swapIn(replacement: String, target: String) {
+    if (this is LocalVfs && replaceAtomically(replacement, target)) return
     val parent = Paths.parent(target) ?: throw IOException("Нет папки у «$target»")
     val backup = Paths.join(parent, ".${Paths.name(target)}.glassfm-old-${System.nanoTime()}")
     rename(target, backup)
     try {
         rename(replacement, target)
-    } catch (e: IOException) {
-        runCatching { rename(backup, target) }
+    } catch (e: Throwable) {
+        runCatching { rename(backup, target) }.onFailure { e.addSuppressed(it) }
         throw e
     }
     runCatching { delete(backup) }
@@ -90,7 +90,9 @@ fun Vfs.swapIn(replacement: String, target: String) {
 /** Скрытое временное имя рядом с [target]: прерванная запись не мусорит на виду. */
 fun partName(target: String): String {
     val parent = Paths.parent(target) ?: "/"
-    return Paths.join(parent, ".${Paths.name(target)}.glassfm-part-${System.nanoTime()}")
+    val suffix = ".glassfm-part-${System.nanoTime()}"
+    val full = ".${Paths.name(target)}$suffix"
+    return Paths.join(parent, if (full.toByteArray().size < 255) full else suffix)
 }
 
 /** Временные файлы Glass FM, оставшиеся после сбоя (их видно с «показывать скрытые»). */

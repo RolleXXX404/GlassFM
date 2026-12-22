@@ -9,8 +9,11 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
@@ -77,6 +80,7 @@ class LocalVfs(
         io { Files.createFile(File(path).toPath()) }
     }
 
+    @Synchronized
     override fun rename(from: String, to: String) {
         val target = File(to)
         // Без перехода по ссылке: битая ссылка на месте цели — тоже «занято», rename(2) молча её заменил бы.
@@ -84,6 +88,32 @@ class LocalVfs(
         // File.renameTo — чистый rename(2): между томами он честно падает, и движок переходит
         // к копированию с прогрессом (Files.move скопировал бы молча и без отмены).
         if (!File(from).renameTo(target)) throw IOException("Не удалось переместить «${File(from).name}»")
+    }
+
+    /**
+     * Публикует готовый обычный файл одним rename, без промежутка, когда имя отсутствует.
+     * ATOMIC_MOVE исключает неявное копирование между томами. Запись на носитель после
+     * потери питания этим не гарантируется. Для каталогов и ссылок остаётся обычный путь.
+     */
+    @Synchronized
+    internal fun replaceAtomically(replacement: String, target: String): Boolean {
+        val from = File(replacement).toPath()
+        val to = File(target).toPath()
+        val source = Files.readAttributes(from, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        val old = Files.readAttributes(to, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        if (!source.isRegularFile || !old.isRegularFile) return false
+        // rename двух жёстких ссылок на один объект вернул бы успех, оставив оба имени.
+        if (source.fileKey() != null && source.fileKey() == old.fileKey()) return false
+        return try {
+            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            true
+        } catch (_: AtomicMoveNotSupportedException) {
+            false
+        } catch (_: FileAlreadyExistsException) {
+            false
+        } catch (_: UnsupportedOperationException) {
+            false
+        }
     }
 
     override fun delete(path: String) {

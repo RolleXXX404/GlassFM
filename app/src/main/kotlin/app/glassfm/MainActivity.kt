@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -205,7 +207,7 @@ class MainActivity : ComponentActivity() {
             val bars = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
             else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
             enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
-            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable((if (dark) GlassPalette.Dark else GlassPalette.Light).ink.toArgb()))
+            window.setBackgroundDrawable((if (dark) GlassPalette.Dark else GlassPalette.Light).ink.toArgb().toDrawable())
         }
     }
 
@@ -275,7 +277,7 @@ class MainActivity : ComponentActivity() {
         )
         val stores: EntryStores = viewModel()
         var stack by rememberSaveable { mutableStateOf(listOf("browser")) }
-        var counter by rememberSaveable { mutableStateOf(0) }
+        var counter by rememberSaveable { mutableIntStateOf(0) }
         fun push(entry: String) {
             counter++
             stack = stack + "$entry#$counter"

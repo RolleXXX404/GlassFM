@@ -27,10 +27,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import app.glassfm.core.designsystem.GlassBackground
 import app.glassfm.core.designsystem.GlassColors
@@ -64,6 +74,7 @@ fun WorkspaceScreen(
     // Корень держит фокус, чтобы сочетания клавиш работали сразу. На ТВ — нет: «назад» сначала уводил бы
     // фокус с элемента на невидимый корень (FocusDirection.Exit), а стрелки из корня никуда не ведут.
     val remote = LocalRemoteNav.current
+    val focusManager = LocalFocusManager.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (!remote) runCatching { focus.requestFocus() } }
     BoxWithConstraints(
@@ -71,7 +82,21 @@ fun WorkspaceScreen(
             .fillMaxSize().imePadding()
             .onPreviewKeyEvent { e -> keyAction(e, ui)?.let { onAction(it); true } ?: false }
             // Enter без модификаторов — после элемента: элемент в фокусе открывает себя сам.
-            .onKeyEvent { e -> enterAction(e, ui)?.let { onAction(it); true } ?: false }
+            .onKeyEvent { e ->
+                enterAction(e, ui)?.let { onAction(it); return@onKeyEvent true }
+                // На ТВ направляем только неиспользованные стрелки. Поля ввода и списки получают их первыми.
+                if (!remote || e.type != KeyEventType.KeyDown || ui.dialog != null ||
+                    e.isAltPressed || e.isCtrlPressed || e.isMetaPressed || e.isShiftPressed
+                ) return@onKeyEvent false
+                val direction = when (e.key) {
+                    Key.DirectionRight -> FocusDirection.Right
+                    Key.DirectionLeft -> FocusDirection.Left
+                    Key.DirectionUp -> FocusDirection.Up
+                    Key.DirectionDown -> FocusDirection.Down
+                    else -> return@onKeyEvent false
+                }
+                focusManager.moveFocus(direction)
+            }
             .then(if (remote) Modifier else Modifier.focusRequester(focus).focusable()),
     ) {
         // Постоянная панель мест — только на планшете: телефону в альбомной она съедает весь экран.

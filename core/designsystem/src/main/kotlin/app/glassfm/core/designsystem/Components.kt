@@ -184,7 +184,7 @@ fun GlassChip(
 
 /** Счётчик может расти вместе со шрифтом. */
 @Composable
-fun GlassBadge(count: Int = 0, modifier: Modifier = Modifier, color: Color = GlassColors.Aqua, size: Dp = 20.dp) {
+fun GlassBadge(count: Int, modifier: Modifier = Modifier, color: Color = GlassColors.Aqua, size: Dp = 20.dp) {
     if (count <= 0) return
     Box(
         modifier.widthIn(min = size).heightIn(min = size).clip(CircleShape).background(color).padding(horizontal = Spacing.xs),
@@ -449,8 +449,8 @@ fun SwitchRow(
     title: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
-    subtitle: String? = null,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
     enabled: Boolean = true,
 ) {
     Row(

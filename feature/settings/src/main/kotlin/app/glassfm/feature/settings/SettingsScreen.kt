@@ -91,7 +91,7 @@ private fun Appearance(settings: AppSettings, gyroAvailable: Boolean, onChange: 
     Group("Оформление", GlassIcons.Palette) {
         ThemePicker(settings.theme, { mode -> onChange { it.copy(theme = mode) } })
         Spacer(Modifier.height(Spacing.s))
-        SwitchRow("Живой фон", settings.liveBackground, { v -> onChange { it.copy(liveBackground = v) } }, "Плавное движение света под стеклом")
+        SwitchRow("Живой фон", settings.liveBackground, { v -> onChange { it.copy(liveBackground = v) } }, subtitle = "Плавное движение света под стеклом")
         SwitchRow(
             "Блики от гироскопа",
             checked = gyroAvailable && settings.gyroHighlights,
@@ -103,19 +103,19 @@ private fun Appearance(settings: AppSettings, gyroAvailable: Boolean, onChange: 
     Group("Файлы и папки", GlassIcons.Grid) {
         ModePicker(settings.view.mode) { mode -> onChange { it.copy(view = it.view.copy(mode = mode)) } }
         Spacer(Modifier.height(Spacing.s))
-        SwitchRow("Миниатюры", settings.view.thumbnails, { v -> onChange { it.copy(view = it.view.copy(thumbnails = v)) } }, "Фото, видео, обложки, значки APK и PDF")
-        SwitchRow("Скрытые файлы", settings.view.showHidden, { v -> onChange { it.copy(view = it.view.copy(showHidden = v)) } }, "Имена, начинающиеся с точки")
+        SwitchRow("Миниатюры", settings.view.thumbnails, { v -> onChange { it.copy(view = it.view.copy(thumbnails = v)) } }, subtitle = "Фото, видео, обложки, значки APK и PDF")
+        SwitchRow("Скрытые файлы", settings.view.showHidden, { v -> onChange { it.copy(view = it.view.copy(showHidden = v)) } }, subtitle = "Имена, начинающиеся с точки")
         SwitchRow("Сначала папки", settings.view.sort.foldersFirst, { v -> onChange { it.copy(view = it.view.copy(sort = it.view.sort.copy(foldersFirst = v))) } })
-        SwitchRow("Число объектов в папке", settings.folderCounts, { v -> onChange { it.copy(folderCounts = v) } }, "Подсчёт может замедлить открытие больших папок")
+        SwitchRow("Число объектов в папке", settings.folderCounts, { v -> onChange { it.copy(folderCounts = v) } }, subtitle = "Подсчёт может замедлить открытие больших папок")
     }
     Group("Открытие", GlassIcons.OpenWith) {
         SwitchRow(
             "Открывать одним нажатием", settings.singleTapOpen, { v -> onChange { it.copy(singleTapOpen = v) } },
-            if (settings.singleTapOpen) "Удерживайте для выделения" else "Одно нажатие выделяет, двойное открывает",
+            subtitle = if (settings.singleTapOpen) "Удерживайте для выделения" else "Одно нажатие выделяет, двойное открывает",
         )
-        SwitchRow("Встроенный редактор", settings.builtInEditor, { v -> onChange { it.copy(builtInEditor = v) } }, "Текстовые документы, журналы и код")
-        SwitchRow("Встроенный просмотр", settings.builtInViewer, { v -> onChange { it.copy(builtInViewer = v) } }, "Фото, видео, музыка и PDF")
-        SwitchRow("Восстанавливать вкладки", settings.restoreTabs, { v -> onChange { it.copy(restoreTabs = v) } }, "При следующем запуске приложения")
+        SwitchRow("Встроенный редактор", settings.builtInEditor, { v -> onChange { it.copy(builtInEditor = v) } }, subtitle = "Текстовые документы, журналы и код")
+        SwitchRow("Встроенный просмотр", settings.builtInViewer, { v -> onChange { it.copy(builtInViewer = v) } }, subtitle = "Фото, видео, музыка и PDF")
+        SwitchRow("Восстанавливать вкладки", settings.restoreTabs, { v -> onChange { it.copy(restoreTabs = v) } }, subtitle = "При следующем запуске приложения")
     }
 }
 
@@ -124,15 +124,15 @@ private fun FileSettings(settings: AppSettings, info: SettingsInfo, onChange: Up
     Group("Операции", GlassIcons.Transfer) {
         SwitchRow(
             "Проверять копии", settings.verifyCopies, { v -> onChange { it.copy(verifyCopies = v) } },
-            "Сверять копию с оригиналом. При переносе удалять оригинал только после проверки.",
+            subtitle = "Сверять копию с оригиналом. При переносе удалять оригинал только после проверки.",
         )
         SwitchRow(
             "Выполнять по очереди", settings.sequentialOps, { v -> onChange { it.copy(sequentialOps = v) } },
-            "Для копирования, переноса и работы с архивами",
+            subtitle = "Для копирования, переноса и работы с архивами",
         )
     }
     Group("Удаление", GlassIcons.Trash) {
-        SwitchRow("Перемещать в корзину", settings.useTrash, { v -> onChange { it.copy(useTrash = v) } }, "Файлы можно будет восстановить")
+        SwitchRow("Перемещать в корзину", settings.useTrash, { v -> onChange { it.copy(useTrash = v) } }, subtitle = "Файлы можно будет восстановить")
         SwitchRow("Подтверждать удаление навсегда", settings.confirmPermanentDelete, { v -> onChange { it.copy(confirmPermanentDelete = v) } })
         Text("Срок хранения в корзине", Modifier.padding(vertical = Spacing.s, horizontal = Spacing.xs), fontSize = 15.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {

@@ -61,7 +61,25 @@ import app.glassfm.feature.browser.WsAction
 import app.glassfm.feature.browser.WsDialog
 import app.glassfm.feature.settings.SettingsInfo
 import app.glassfm.feature.settings.SettingsScreen
+import kotlinx.coroutines.CoroutineDispatcher
 import org.jetbrains.skia.EncodedImageFormat
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+
+/** Возобновления после delay приходят между кадрами на поток сцены. */
+private class FrameDispatcher : CoroutineDispatcher() {
+    private val owner = Thread.currentThread()
+    private val pending = ConcurrentLinkedQueue<Runnable>()
+
+    override fun isDispatchNeeded(context: CoroutineContext) = Thread.currentThread() !== owner
+    override fun dispatch(context: CoroutineContext, block: Runnable) { pending.add(block) }
+
+    fun flush() {
+        check(Thread.currentThread() === owner)
+        while (true) (pending.poll() ?: return).run()
+    }
+}
 
 /** Ищем по семантике и нажимаем в реальных координатах экрана, включая дочерние кнопки строки. */
 private class Screen(
@@ -69,13 +87,15 @@ private class Screen(
     height: Int = 760,
     content: @Composable () -> Unit,
 ) : AutoCloseable {
-    private val scene = ImageComposeScene(width = width, height = height, density = Density(1f)) {
+    private val ui = FrameDispatcher()
+    private val scene = ImageComposeScene(width = width, height = height, density = Density(1f), coroutineContext = ui) {
         GlassTheme { GlassBackground(animated = false) { content() } }
     }
     private var time = 0L
 
     fun settle() {
         repeat(6) {
+            ui.flush()
             scene.render(time * 1_000_000L).close()
             time += 250
         }
@@ -113,6 +133,11 @@ private class Screen(
 
     fun disabled(label: String) = SemanticsProperties.Disabled in button(label).config
 
+    fun focus(label: String) {
+        check(button(label).config.getOrNull(SemanticsActions.RequestFocus)?.action?.invoke() == true)
+        settle()
+    }
+
     fun type(text: String, replacing: String? = null) {
         val field = scene.semanticsOwners.flatMap { it.rootSemanticsNode.walk() }
             .last {
@@ -144,7 +169,11 @@ private class Screen(
         settle()
     }
 
-    override fun close() = scene.close()
+    override fun close() {
+        ui.flush()
+        scene.close()
+        ui.flush()
+    }
 }
 
 private fun browserChecks() {
@@ -218,6 +247,33 @@ private fun scrollChecks() {
         check(screen.visible("Папка 45"))
     }
     println("OK • позиция после возврата в обозреватель и переключения в сетку")
+}
+
+private fun remoteViewChecks() {
+    val state = ui(pane(1))
+    val events = mutableListOf<WsAction>()
+    Screen(960, 540) {
+        CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(state, { events += it }, snack()) }
+    }.use { screen ->
+        screen.settle()
+        screen.focus("Сортировка и вид")
+        screen.press(Key.DirectionRight)
+        screen.press(Key.Enter)
+        check(events == listOf(WsAction.SetViewMode(ViewMode.GRID))) { "Смена вида с пульта $events" }
+        events.clear()
+        screen.press(Key.DirectionLeft)
+        screen.press(Key.Enter)
+        check(events == listOf(WsAction.ShowDialog(WsDialog.ViewOptions))) { "Возврат к сортировке $events" }
+        val rows = state.activePane.items.orEmpty()
+        screen.focus(rows.first().name)
+        for ((key, index) in listOf(Key.DirectionDown to 1, Key.DirectionUp to 0)) {
+            events.clear()
+            screen.press(key)
+            screen.press(Key.Enter)
+            check(events == listOf(WsAction.DoubleTap(1, rows[index]))) { "Выбор строки с пульта $events" }
+        }
+    }
+    println("OK • все четыре стрелки и открытие выбранной строки с пульта")
 }
 
 private fun settingsChecks() {
@@ -460,7 +516,24 @@ private fun storageChecks() {
     println("OK • начальный фокус и все действия с пульта на экране доступа к файлам")
 }
 
+private fun frameDispatcherChecks() {
+    val owner = Thread.currentThread()
+    val ui = FrameDispatcher()
+    val events = mutableListOf<Thread>()
+    val timer = Thread {
+        ui.dispatch(EmptyCoroutineContext) { events += Thread.currentThread() }
+    }
+    timer.start()
+    timer.join()
+    check(events.isEmpty())
+    ui.flush()
+    ui.flush()
+    check(events == listOf(owner))
+    println("OK • отложенное действие выполняется один раз на потоке отрисовки")
+}
+
 internal fun checkInteractions() {
+    frameDispatcherChecks()
     storageChecks()
     conflictChecks()
     filterChecks()
@@ -469,6 +542,7 @@ internal fun checkInteractions() {
     passwordChecks()
     reflectionChecks()
     settingsChecks()
+    remoteViewChecks()
     browserChecks()
     scrollChecks()
     undoChecks()

@@ -1,9 +1,9 @@
-<h1 align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/images/cover-light.png">
     <img src="docs/images/cover.png" width="100%" alt="Glass FM — файловый менеджер для Android и Android TV">
   </picture>
-</h1>
+</p>
 
 <p align="center">
   <a href="#сборка-apk"><strong>Сборка APK</strong></a> ·
@@ -12,7 +12,7 @@
   <a href="docs/en.md">English</a>
 </p>
 
-**Glass FM** — файловый менеджер для телефонов, планшетов и телевизоров с **Android 11 и новее**. Откройте фотографии в одной панели, а папку на домашнем сервере — в другой. Запустите копирование и следите за ним в уведомлении.
+**Glass FM** — файловый менеджер для телефонов, планшетов и телевизоров с **Android 11 и новее**. Откройте папку с фотографиями в одной панели, а домашний сервер — в другой. Следить за копированием и ставить его на паузу можно прямо из уведомления.
 
 <p align="center">
   <a href="docs/images/split.png"><img src="docs/images/split.png" width="32%" alt="Вкладки и две панели с разными папками"></a>

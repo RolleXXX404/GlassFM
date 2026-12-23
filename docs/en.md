@@ -1,9 +1,9 @@
-<h1 align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="images/cover-light.png">
     <img src="images/cover.png" width="100%" alt="Glass FM — file manager for Android and Android TV">
   </picture>
-</h1>
+</p>
 
 <p align="center">
   <a href="#build-an-apk"><strong>Build APK</strong></a> ·

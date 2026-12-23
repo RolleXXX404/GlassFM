@@ -34,12 +34,22 @@ import app.glassfm.core.designsystem.Thumbnails
 import app.glassfm.core.designsystem.glass
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
+import java.time.Instant
+import java.util.Locale
+import java.util.TimeZone
 
 /** Стенд: экраны Glass FM в PNG. Аргументы — имена сценариев (пусто — все). */
 fun main(args: Array<String>) {
     val out = File(System.getProperty("out", "out-png")).apply { mkdirs() }
     if (args.singleOrNull() == "--check") return checkInteractions()
     if (args.singleOrNull() == "--motion") return recordMotion(File(out.parentFile, "motion"))
+    if (args.singleOrNull() == "--readme") {
+        // Часы и язык компьютера не должны менять файлы документации при повторном запуске.
+        Locale.setDefault(Locale.forLanguageTag("ru-RU"))
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        sampleTime = Instant.parse("2026-10-04T12:00:00Z").toEpochMilli()
+        return renderReadme(scenarios().toMap())
+    }
     val all = scenarios().toMap()
     // Имя сценария, «имя-light» — в светлой теме, «имя@мс» — кадр на этой миллисекунде (середина анимации).
     val requests = if (args.isEmpty()) all.keys.toList() else args.toList()
@@ -56,6 +66,9 @@ fun main(args: Array<String>) {
 }
 
 class Scenario(val w: Int = 412, val h: Int = 892, val density: Float = 2f, val fontScale: Float = 1f, val content: @Composable () -> Unit)
+
+internal var sampleTime = System.currentTimeMillis()
+    private set
 
 /** Те же тестовые кадры, что в сценариях просмотрщика. */
 val fakeThumbs = Thumbnails { item, px ->

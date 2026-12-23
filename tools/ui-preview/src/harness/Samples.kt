@@ -69,7 +69,7 @@ import app.glassfm.feature.settings.SettingsInfo
 import app.glassfm.feature.settings.SettingsScreen
 
 const val HOME = "/storage/emulated/0"
-private val now = System.currentTimeMillis()
+private val now = sampleTime
 private const val MIN = 60_000L
 private const val DAY = 86_400_000L
 
@@ -81,7 +81,7 @@ val homeItems = listOf(
     dir("Pictures", 57, 3 * DAY), dir("Telegram", 9, 1 * DAY), dir(".thumbnails", 2_311),
     file("Отпуск 2026 — море, закат.jpg", 4_812_000, 50 * MIN), file("IMG_20261003_141522.jpg", 3_204_000, 2 * DAY),
     file("Договор аренды.pdf", 1_203_000, 6 * DAY), file("Отчёт за сентябрь.docx", 84_000, 1 * DAY),
-    file("backup-2026-10-01.tar.gz", 1_840_000_000, 4 * DAY), file("GlassFM-0.2.0-debug.apk", 31_000_000, 3 * MIN),
+    file("backup-2026-10-01.tar.gz", 1_840_000_000, 4 * DAY), file("Карты.apk", 31_000_000, 3 * MIN),
     file("Заметки.txt", 2_400, 2 * MIN), file("track01.flac", 32_000_000, 30 * DAY), file("Видео с дачи.mp4", 845_000_000, 12 * DAY),
     file("фото архив.zip", 268_000_000, 60 * DAY), file(".nomedia", 0),
 )
@@ -177,7 +177,7 @@ fun scenarios(): List<Pair<String, Scenario>> {
     val selected = setOf("$HOME/Отпуск 2026 — море, закат.jpg", "$HOME/IMG_20261003_141522.jpg", "$HOME/Видео с дачи.mp4")
     val download = pane(
         11, Location.Folder("$HOME/Download"),
-        listOf(file("GlassFM-0.2.0-debug.apk", 31_000_000, 3 * MIN, "$HOME/Download"), file("Счёт №5.pdf", 220_000, 2 * DAY, "$HOME/Download"), dir("Telegram Desktop", 12, 1 * DAY, "$HOME/Download")),
+        listOf(file("Карты.apk", 31_000_000, 3 * MIN, "$HOME/Download"), file("Счёт №5.pdf", 220_000, 2 * DAY, "$HOME/Download"), dir("Telegram Desktop", 12, 1 * DAY, "$HOME/Download")),
     )
     val searchQuery = SearchQuery("отпуск", category = FileCategory.IMAGES, modified = DateFilter.YEAR)
     val searchPane = pane(
@@ -481,6 +481,7 @@ fun scenarios(): List<Pair<String, Scenario>> {
         },
         "icons" to Scenario(w = 444, h = 940) { IconSheet() },
         "launcher" to Scenario(h = 520) { LauncherSheet() },
+        "cover" to Scenario(w = 1440, h = 500, density = 1f) { RepositoryCover() },
         // Смена темы волной: через 200 мс тёмная → светлая; смотреть кадр посередине (theme-wave@560).
         "theme-wave" to Scenario {
             var dark by remember { androidx.compose.runtime.mutableStateOf(true) }

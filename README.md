@@ -248,3 +248,10 @@ arm64-v8a, armeabi-v7a и x86_64; `-Pabis=armeabi-v7a` — только указ
 При первом запуске на телефоне разрешите доступ ко всем файлам. На телевизоре следуйте
 [инструкции для Android TV](#первый-запуск-на-android-tv). Для Android/data, Android/obb и корня
 запустите Shizuku и разрешите доступ через панель «Места» → Shizuku.
+
+## Лицензия
+
+Собственный код, документация и графика Glass FM доступны по [Apache License 2.0](LICENSE).
+Сведения об авторах и сторонних компонентах собраны в [NOTICE](NOTICE).
+У [UnRAR](docs/licenses/UnRAR.txt) и [тестовых архивов](native/fmnative/testdata/rar/README.md)
+свои условия использования.

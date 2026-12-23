@@ -1,0 +1,17 @@
+Glass FM
+Copyright 2026 RolleXXX404
+
+The original Glass FM source code, documentation and artwork are licensed
+under the Apache License, Version 2.0. See LICENSE.
+
+Third-party software and test data retain their own licenses.
+
+The Gradle Wrapper is distributed under the Apache License, Version 2.0.
+Copyright 2015 the original authors.
+
+The native build uses unrar-ng-sys (MIT OR Apache-2.0) to link UnRAR.
+UnRAR is copyright Alexander Roshal. Its separate terms are reproduced
+in docs/licenses/UnRAR.txt.
+
+The RAR test archives come from unrar 0.5.8 (muja/unrar.rs). Their
+provenance and MIT license are in native/fmnative/testdata/rar/.

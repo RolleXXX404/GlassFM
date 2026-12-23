@@ -1,6 +1,7 @@
 package app.glassfm
 
 import android.content.Context
+import android.widget.Toast
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -8,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
+import app.glassfm.core.fs.SnapshotWriter
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.Bookmark
 import app.glassfm.core.model.SavedTabs
@@ -17,18 +19,19 @@ import app.glassfm.core.model.ThemeMode
 import app.glassfm.core.model.ViewMode
 import app.glassfm.core.model.ViewPrefs
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /**
  * Настройки, избранное и открытые вкладки — в DataStore. Первый снимок читается сразу
  * (файл крошечный): рабочей области он нужен уже при создании, чтобы открыть прошлые вкладки.
  */
-class SettingsStore(context: Context, private val scope: CoroutineScope) {
+class SettingsStore(context: Context, scope: CoroutineScope) {
     private val store = PreferenceDataStoreFactory.create(scope = scope) { context.preferencesDataStoreFile("settings") }
     private val _settings: MutableStateFlow<AppSettings>
     val settings: StateFlow<AppSettings>
@@ -49,37 +52,61 @@ class SettingsStore(context: Context, private val scope: CoroutineScope) {
         limitedTv = first[LIMITED_TV] ?: false
     }
 
+    private class Snapshot(
+        val settings: AppSettings, val tabs: SavedTabs?, val asked: Boolean, val limited: Boolean,
+    )
+
+    private fun snapshot() = Snapshot(_settings.value, tabs, askedNotifications, limitedTv)
+
+    // Сравниваем с последней успешной записью. Несколько изменений во время записи
+    // могут объединиться, но ни одно поле последнего снимка не потеряется.
+    private var persisted: Snapshot? = snapshot()
+    private val writes = preferenceWriter<Snapshot>(context, scope, "Не удалось сохранить настройки и вкладки") { next ->
+        val previous = persisted
+        // Сбой записи оставляет её результат неизвестным. Следующий снимок запишет все поля.
+        persisted = null
+        store.edit { p ->
+            if (next.settings != previous?.settings) write(p, next.settings)
+            if (next.tabs != null && next.tabs != previous?.tabs) {
+                p[TABS] = next.tabs.paths.joinToString("\n")
+                p[ACTIVE_TAB] = next.tabs.active
+            }
+            if (next.asked != previous?.asked) p[ASKED_NOTIFICATIONS] = next.asked
+            if (next.limited != previous?.limited) p[LIMITED_TV] = next.limited
+        }
+        persisted = next
+    }
+
+    @Synchronized
     fun update(transform: (AppSettings) -> AppSettings) {
         val next = transform(_settings.value)
         if (next == _settings.value) return
         _settings.value = next
-        // Быстрые переключения могут поставить несколько записей в очередь. Берём актуальный снимок.
-        scope.launch { store.edit { write(it, _settings.value) } }
+        writes.submit(snapshot())
     }
 
     fun savedTabs(): SavedTabs? = tabs
 
+    @Synchronized
     fun saveTabs(value: SavedTabs) {
         if (value == tabs) return
-        tabs = value
-        scope.launch {
-            store.edit {
-                it[TABS] = value.paths.joinToString("\n")
-                it[ACTIVE_TAB] = value.active
-            }
-        }
+        tabs = value.copy(paths = value.paths.toList())
+        writes.submit(snapshot())
     }
 
+    @Synchronized
     fun markNotificationsAsked() {
+        if (askedNotifications) return
         askedNotifications = true
-        scope.launch { store.edit { it[ASKED_NOTIFICATIONS] = true } }
+        writes.submit(snapshot())
     }
 
     /** Запоминаем выбор режима. Сами системные разрешения всегда читаются у Android. */
+    @Synchronized
     fun rememberLimitedTv(enabled: Boolean) {
         if (limitedTv == enabled) return
         limitedTv = enabled
-        scope.launch { store.edit { it[LIMITED_TV] = limitedTv } }
+        writes.submit(snapshot())
     }
 
     private fun read(p: Preferences): AppSettings {
@@ -170,3 +197,12 @@ class SettingsStore(context: Context, private val scope: CoroutineScope) {
         val LIMITED_TV = booleanPreferencesKey("limited_tv")
     }
 }
+
+/** Ошибка хранения не завершает процесс и не выводит адрес или пароль в сообщение. */
+internal fun <T> preferenceWriter(
+    context: Context, scope: CoroutineScope, failure: String, write: suspend (T) -> Unit,
+) = SnapshotWriter(scope, onFailure = {
+    withContext(Dispatchers.Main.immediate) {
+        Toast.makeText(context.applicationContext, failure, Toast.LENGTH_LONG).show()
+    }
+}, write = write)

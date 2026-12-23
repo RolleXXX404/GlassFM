@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -29,7 +28,7 @@ import javax.crypto.spec.GCMParameterSpec
  * Сетевые папки. Пароли — AES-GCM ключом из Android Keystore: ключ не покидает
  * защищённое хранилище, а файл настроек без него бесполезен.
  */
-class ServerStore(context: Context, private val scope: CoroutineScope) {
+class ServerStore(context: Context, scope: CoroutineScope) {
     private val store = PreferenceDataStoreFactory.create(scope = scope) { context.preferencesDataStoreFile("servers") }
     private val _servers = MutableStateFlow<List<RemoteServer>>(emptyList())
     val servers: StateFlow<List<RemoteServer>> = _servers.asStateFlow()
@@ -41,21 +40,27 @@ class ServerStore(context: Context, private val scope: CoroutineScope) {
         _servers.value = decode(first[KEY].orEmpty())
     }
 
+    // Шифрование выполняется в области приложения, вне главного потока. Каждая запись
+    // содержит весь список, поэтому последнее удаление нельзя затереть старым сохранением.
+    private val writes = preferenceWriter<List<RemoteServer>>(
+        context, scope, "Не удалось сохранить список серверов. После перезапуска проверьте подключения.",
+    ) { snapshot ->
+        val text = encode(snapshot)
+        store.edit { it[KEY] = text }
+    }
+
+    @Synchronized
     fun save(server: RemoteServer) {
         val next = _servers.value.filterNot { it.id == server.id } + server
         _servers.value = next
-        persist(next)
+        writes.submit(next)
     }
 
+    @Synchronized
     fun delete(id: String) {
         val next = _servers.value.filterNot { it.id == id }
         _servers.value = next
-        persist(next)
-    }
-
-    private fun persist(list: List<RemoteServer>) {
-        val text = encode(list)
-        scope.launch { store.edit { it[KEY] = text } }
+        writes.submit(next)
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")

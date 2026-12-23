@@ -4,13 +4,21 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-fun formatBytes(bytes: Long): String {
+private val byteUnits = arrayOf("КБ", "МБ", "ГБ", "ТБ")
+
+@JvmOverloads
+fun formatBytes(bytes: Long, locale: Locale = Locale.getDefault()): String {
     if (bytes < 1024) return "$bytes Б"
-    val units = arrayOf("КБ", "МБ", "ГБ", "ТБ")
     var v = bytes / 1024.0
     var i = 0
-    while (v >= 1024 && i < units.lastIndex) { v /= 1024; i++ }
-    return String.format(Locale.getDefault(), "%.1f %s", v, units[i])
+    while (v >= 1024 && i < byteUnits.lastIndex) { v /= 1024; i++ }
+    return String.format(locale, "%.1f %s", v, byteUnits[i])
+}
+
+fun formatExactBytes(bytes: Long, locale: Locale): String {
+    val count = String.format(locale, "%,d", bytes)
+    val unit = plural(bytes, "байт", "байта", "байт")
+    return "${formatBytes(bytes, locale)} ($count $unit)"
 }
 
 fun formatSpeed(bytesPerSecond: Long): String = formatBytes(bytesPerSecond) + "/с"
@@ -31,11 +39,26 @@ fun countLabel(n: Long, one: String, few: String, many: String) = "$n ${plural(n
 
 fun objectsLabel(n: Long) = countLabel(n, "объект", "объекта", "объектов")
 
-private val dateFormat = ThreadLocal.withInitial { SimpleDateFormat("dd.MM.yy HH:mm", Locale.getDefault()) }
-private val fullDateFormat = ThreadLocal.withInitial { SimpleDateFormat("d MMMM yyyy, HH:mm:ss", Locale.getDefault()) }
+/** SimpleDateFormat принадлежит потоку. При смене языка обновляем и уже созданный экземпляр. */
+private class DateFormatter(private val pattern: String) {
+    private val cache = ThreadLocal<Pair<Locale, SimpleDateFormat>>()
 
-fun formatDate(ms: Long): String = if (ms <= 0) "—" else dateFormat.get()!!.format(Date(ms))
-fun formatFullDate(ms: Long): String = if (ms <= 0) "—" else fullDateFormat.get()!!.format(Date(ms))
+    fun format(ms: Long, locale: Locale): String {
+        if (ms <= 0) return "—"
+        val last = cache.get()
+        val formatter = if (last != null && last.first == locale) last.second
+        else SimpleDateFormat(pattern, locale).also { cache.set(locale to it) }
+        return formatter.format(Date(ms))
+    }
+}
+
+private val dateFormat = DateFormatter("dd.MM.yy HH:mm")
+private val fullDateFormat = DateFormatter("d MMMM yyyy, HH:mm:ss")
+
+fun formatDate(ms: Long): String = dateFormat.format(ms, Locale.getDefault())
+
+@JvmOverloads
+fun formatFullDate(ms: Long, locale: Locale = Locale.getDefault()): String = fullDateFormat.format(ms, locale)
 
 /** "1:05:09" или "5:09". */
 fun formatDuration(ms: Long): String {

@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
@@ -83,9 +84,9 @@ import app.glassfm.core.model.Paths
 import app.glassfm.core.model.SortKey
 import app.glassfm.core.model.formatBytes
 import app.glassfm.core.model.formatDate
+import app.glassfm.core.model.formatExactBytes
 import app.glassfm.core.model.formatFullDate
 import app.glassfm.core.model.objectsLabel
-import java.util.Locale
 
 /** Все диалоги рабочей области — по состоянию. */
 @Composable
@@ -508,6 +509,7 @@ private fun ViewOptionsSheet(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
 
 @Composable
 private fun PropertiesDialog(p: PropertiesUi, onAction: (WsAction) -> Unit) {
+    val locale = LocalLocale.current.platformLocale
     val single = p.items.singleOrNull()
     GlassDialog(
         title = "Свойства",
@@ -530,7 +532,7 @@ private fun PropertiesDialog(p: PropertiesUi, onAction: (WsAction) -> Unit) {
                 p.location?.let { InfoRow("Расположение", it) }
                 val size = p.sizeBytes
                 when {
-                    size != null -> InfoRow("Размер", formatBytes(size) + " (" + String.format(Locale.getDefault(), "%,d", size) + " байт)" + if (p.computing) " …" else "")
+                    size != null -> InfoRow("Размер", formatExactBytes(size, locale) + if (p.computing) " …" else "")
                     p.computing -> InfoRow("Размер", "подсчёт…")
                     else -> InfoRow("Размер", "Неизвестен")
                 }
@@ -538,16 +540,16 @@ private fun PropertiesDialog(p: PropertiesUi, onAction: (WsAction) -> Unit) {
                 if (p.files != null || p.dirs != null) {
                     InfoRow("Содержит", listOfNotNull(p.files?.let { "файлов: $it" }, p.dirs?.let { "папок: $it" }).joinToString(", "))
                 }
-                p.space?.let { (free, total) -> InfoRow("На томе", "свободно ${formatBytes(free)} из ${formatBytes(total)}") }
-                p.modified?.let { InfoRow("Изменён", formatFullDate(it)) }
-                p.created?.takeIf { it != p.modified }?.let { InfoRow("Создан", formatFullDate(it)) }
-                p.accessed?.takeIf { it != p.modified }?.let { InfoRow("Открыт", formatFullDate(it)) }
+                p.space?.let { (free, total) -> InfoRow("На томе", "свободно ${formatBytes(free, locale)} из ${formatBytes(total, locale)}") }
+                p.modified?.let { InfoRow("Изменён", formatFullDate(it, locale)) }
+                p.created?.takeIf { it != p.modified }?.let { InfoRow("Создан", formatFullDate(it, locale)) }
+                p.accessed?.takeIf { it != p.modified }?.let { InfoRow("Открыт", formatFullDate(it, locale)) }
                 p.permissions?.let { InfoRow("Права", it) }
                 p.owner?.let { InfoRow("Владелец", it) }
                 p.linkTarget?.let { InfoRow("Ссылка на", it) }
                 p.trash?.let {
                     InfoRow("Удалён из", it.originalPath.ifEmpty { "неизвестно" })
-                    InfoRow("Удалён", formatFullDate(it.deletedMs))
+                    InfoRow("Удалён", formatFullDate(it.deletedMs, locale))
                 }
                 if (p.media.isNotEmpty()) {
                     SectionDivider("Подробно", Modifier.padding(vertical = Spacing.m))
@@ -563,7 +565,7 @@ private fun PropertiesDialog(p: PropertiesUi, onAction: (WsAction) -> Unit) {
                                 Text(c.label, fontSize = 13.sp)
                                 ThinProgress(b.toFloat() / total, Modifier.padding(top = Spacing.xs), color = GlassColors.category(c))
                             }
-                            Text(formatBytes(b), fontSize = 13.sp, color = GlassColors.TextMid)
+                            Text(formatBytes(b, locale), fontSize = 13.sp, color = GlassColors.TextMid)
                         }
                     }
                 }

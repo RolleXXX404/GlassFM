@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import app.glassfm.core.archive.ArchiveFormat
 import app.glassfm.core.fs.Answer
 import app.glassfm.core.fs.Choice
+import app.glassfm.core.fs.DeletionPlan
 import app.glassfm.core.fs.OpControl
 import app.glassfm.core.fs.OpKind
 import app.glassfm.core.fs.OpSummary
@@ -95,6 +96,15 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     private var propertiesJob: Job? = null
     private var checksumJob: Job? = null
     private var duplicateJob: Job? = null
+    private var deletionJob: Job? = null
+    private var pendingDeletion: PendingDeletion? = null
+
+    private class PendingDeletion(
+        val owner: PaneController,
+        val location: Location,
+        val question: WsDialog.ConfirmDelete,
+        val plan: DeletionPlan,
+    )
 
     private val operations = env.queue.snapshots.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -352,9 +362,10 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             WsAction.ClearClipboard -> clipboard.value = null
             is WsAction.ToOtherPane -> toOtherPane(a.move)
             is WsAction.Trash -> trash(selection(a.paths))
-            is WsAction.Delete -> delete(selection(a.paths), a.confirmed)
+            is WsAction.Delete -> delete(selection(a.paths))
+            is WsAction.ConfirmDeletion -> confirmDeletion(a.question)
             is WsAction.Restore -> restore(selection(a.paths))
-            is WsAction.EmptyTrash -> emptyTrash(a.confirmed)
+            WsAction.EmptyTrash -> if (pane.location == Location.Trash) askDeletion(emptyTrash = true)
             is WsAction.Rename -> rename(a.path, a.newName)
             is WsAction.RenameMany -> renameMany(a.pairs)
             is WsAction.Create -> create(a.folder, a.name)
@@ -935,34 +946,85 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     private fun trash(paths: List<String>) {
         if (paths.isEmpty()) return
         when {
-            pane.location == Location.Trash -> delete(paths, confirmed = false)
+            pane.location == Location.Trash -> delete(paths)
             pane.location is Location.Archive -> snack("Архив открыт только для чтения")
-            !env.settings.value.useTrash -> delete(paths, confirmed = false)
+            !env.settings.value.useTrash -> delete(paths)
             else -> {
                 pane.clearSelection()
                 launchOp(
                     OpKind.TRASH, "Удаление ${count(paths.size)} в корзину",
                     undo = { s -> s.trashed.takeIf { it.isNotEmpty() }?.let { UndoAction.RestoreTrashed("Вернуть из корзины", it.map { e -> e.trashedPath }) } },
                     message = { s ->
-                        val gone = s.trashed.size
-                        if (gone == paths.size) "В корзине: ${count(gone)}" else "В корзине: ${count(gone)}, удалено безвозвратно или пропущено: ${paths.size - gone}"
+                        buildList {
+                            if (s.trashed.isNotEmpty()) add("В корзине: ${count(s.trashed.size)}")
+                            if (s.permanentlyDeleted > 0) add("Удалено безвозвратно: ${count(s.permanentlyDeleted)}")
+                            if (s.skipped > 0) add("Пропущено: ${objectsLabel(s.skipped)}")
+                        }.joinToString(", ").ifEmpty { "Нет удалённых объектов" }
                     },
                 ) { env.ops.moveToTrash(paths, it) }
             }
         }
     }
 
-    private fun delete(paths: List<String>, confirmed: Boolean) {
+    private fun delete(paths: List<String>) {
         if (paths.isEmpty()) return
         if (pane.location is Location.Archive) return snack("Архив открыт только для чтения")
-        if (!confirmed && (env.settings.value.confirmPermanentDelete || pane.location is Location.Review)) {
-            val known = selectedRows(paths)
-            dialog.value = WsDialog.ConfirmDelete(paths, paths.map { known[it]?.name ?: Paths.name(it) })
+        if (env.settings.value.confirmPermanentDelete || pane.location is Location.Review) {
+            askDeletion(emptyTrash = false, paths = paths.toList())
             return
         }
+        val selection = paths.toList()
+        val known = selectedRows(selection)
         closeDialog()
         pane.clearSelection()
-        launchOp(OpKind.DELETE, "Удаление ${count(paths.size)}", message = { "Удалено безвозвратно: ${count(paths.size)}" }) { env.ops.delete(paths, it) }
+        launchOp(OpKind.DELETE, "Удаление ${count(selection.size)}", message = ::deletedMessage) { control ->
+            env.ops.delete(env.ops.planDelete(selection, known), control)
+        }
+    }
+
+    private fun deletedMessage(summary: OpSummary) = "Удалено безвозвратно: ${count(summary.permanentlyDeleted)}"
+
+    private fun askDeletion(emptyTrash: Boolean, paths: List<String> = emptyList()) {
+        closeDialog()
+        val owner = pane
+        val location = owner.location
+        val shown = selectedRows(paths)
+        val waiting = WsDialog.ConfirmDelete(emptyTrash)
+        dialog.value = waiting
+        deletionJob = viewModelScope.launch {
+            try {
+                val plan = if (emptyTrash) env.ops.planEmptyTrash() else env.ops.planDelete(paths, shown)
+                ensureActive()
+                if (dialog.value !== waiting) return@launch
+                if (pane !== owner || owner.location != location) {
+                    dialog.value = null
+                    return@launch
+                }
+                if (plan.count == 0) {
+                    dialog.value = null
+                    snack(plan.firstError ?: "В корзине нет доступных объектов")
+                    return@launch
+                }
+                val question = WsDialog.ConfirmDelete(emptyTrash, plan.count, plan.examples, plan.unavailable)
+                pendingDeletion = PendingDeletion(owner, location, question, plan)
+                dialog.value = question
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (dialog.compareAndSet(waiting, null)) snack("Не удалось проверить файлы: ${e.humanMessage()}")
+            }
+        }
+    }
+
+    private fun confirmDeletion(question: WsDialog.ConfirmDelete) {
+        val pending = pendingDeletion ?: return
+        if (dialog.value !== question || pending.question !== question) return
+        closeDialog()
+        if (pane !== pending.owner || pane.location != pending.location) return
+        pane.clearSelection()
+        val kind = if (question.emptyTrash) OpKind.EMPTY_TRASH else OpKind.DELETE
+        val title = if (question.emptyTrash) "Очистка корзины" else "Удаление ${count(question.count)}"
+        launchOp(kind, title, message = ::deletedMessage) { env.ops.delete(pending.plan, it) }
     }
 
     private fun restore(paths: List<String>) {
@@ -973,15 +1035,6 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Снова в корзину", it.map { t -> t.to }) } },
             message = { s -> "Восстановлено: ${count(s.transfers.size)}" },
         ) { env.ops.restore(paths, it) }
-    }
-
-    private fun emptyTrash(confirmed: Boolean) {
-        if (!confirmed) {
-            dialog.value = WsDialog.ConfirmEmptyTrash
-            return
-        }
-        closeDialog()
-        launchOp(OpKind.EMPTY_TRASH, "Очистка корзины", message = { "Корзина очищена" }) { env.ops.emptyTrash(it) }
     }
 
     private fun rename(path: String, newName: String) {
@@ -1098,6 +1151,9 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     }
 
     private fun closeDialog() {
+        deletionJob?.cancel()
+        deletionJob = null
+        pendingDeletion = null
         duplicateJob?.cancel()
         duplicateJob = null
         propertiesJob?.cancel()

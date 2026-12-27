@@ -179,8 +179,13 @@ sealed interface WsDialog {
     data class NewItem(val folder: Boolean, val suggested: String) : WsDialog
     data class Rename(val item: FileItem) : WsDialog
     data class BatchRename(val items: List<FileItem>) : WsDialog
-    data class ConfirmDelete(val paths: List<String>, val names: List<String>) : WsDialog
-    data object ConfirmEmptyTrash : WsDialog
+    /** Вопрос сравнивается по ссылке. До окончания проверки count равен нулю. */
+    class ConfirmDelete(
+        val emptyTrash: Boolean,
+        val count: Int = 0,
+        val names: List<String> = emptyList(),
+        val unavailable: Int = 0,
+    ) : WsDialog
     data class Properties(val ui: PropertiesUi) : WsDialog
     data class Compress(val paths: List<String>, val suggested: String) : WsDialog
     /** [selection] — записи архива (при просмотре архива) или null — весь архив. */
@@ -336,9 +341,10 @@ sealed interface WsAction {
     data object ClearClipboard : WsAction
     data class ToOtherPane(val move: Boolean) : WsAction
     data class Trash(val paths: List<String>? = null) : WsAction
-    data class Delete(val paths: List<String>? = null, val confirmed: Boolean = false) : WsAction
+    data class Delete(val paths: List<String>? = null) : WsAction
+    data class ConfirmDeletion(val question: WsDialog.ConfirmDelete) : WsAction
     data class Restore(val paths: List<String>? = null) : WsAction
-    data class EmptyTrash(val confirmed: Boolean = false) : WsAction
+    data object EmptyTrash : WsAction
     data class Rename(val path: String, val newName: String) : WsAction
     data class RenameMany(val pairs: List<Pair<String, String>>) : WsAction
     data class Create(val folder: Boolean, val name: String) : WsAction

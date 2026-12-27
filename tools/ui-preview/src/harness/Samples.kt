@@ -392,6 +392,20 @@ fun scenarios(): List<Pair<String, Scenario>> {
             WorkspaceScreen(ui(remote).copy(search = SearchUi(12, searchQuery, SearchScope.HERE, root, showFilters = true)), {}, snack())
         },
         "trash" to Scenario { WorkspaceScreen(ui(trashPane.copy(selected = setOf(trashPane.items!!.first().path))), {}, snack()) },
+        "delete-check" to Scenario(w = 360, h = 620) {
+            WorkspaceScreen(ui(home).copy(dialog = remember { WsDialog.ConfirmDelete(false) }), {}, snack())
+        },
+        "delete-confirm" to Scenario(w = 320, h = 620, fontScale = 1.25f) {
+            val question = remember { WsDialog.ConfirmDelete(false, 7, listOf("Путешествие", "Счёт №5.pdf", "Фото_2026-12-01.jpg", "Заметки.txt"), 1) }
+            WorkspaceScreen(ui(home).copy(dialog = question), {}, snack())
+        },
+        "empty-trash-tv" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) {
+                val items = trashPane.items.orEmpty()
+                val question = remember { WsDialog.ConfirmDelete(true, items.size, items.take(4).map { it.name }) }
+                WorkspaceScreen(ui(trashPane).copy(dialog = question), {}, snack())
+            }
+        },
         "archive" to Scenario { WorkspaceScreen(ui(archivePane), {}, snack()) },
         "empty-archive" to Scenario { WorkspaceScreen(ui(archivePane.copy(items = emptyList(), total = 0)), {}, snack()) },
         "clipboard" to Scenario {

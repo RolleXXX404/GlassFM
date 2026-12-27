@@ -312,7 +312,7 @@ private fun OverflowMenu(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
             GlassMenuItem("Фильтр", { act(WsAction.SetFilter(pane.filter ?: "")) }, GlassIcons.Filter, hint = "Ctrl+I")
             MenuDivider()
             if (loc == Location.Trash) {
-                GlassMenuItem("Очистить корзину", { act(WsAction.EmptyTrash()) }, GlassIcons.Trash, danger = true, enabled = !pane.items.isNullOrEmpty())
+                GlassMenuItem("Очистить корзину", { act(WsAction.EmptyTrash) }, GlassIcons.Trash, danger = true, enabled = !pane.items.isNullOrEmpty())
             }
             GlassMenuItem("Выделить всё", { act(WsAction.SelectAll) }, GlassIcons.SelectAll, hint = "Ctrl+A")
             ui.undoLabel?.let { GlassMenuItem(it, { act(WsAction.Undo) }, GlassIcons.Undo, hint = "Ctrl+Z") }

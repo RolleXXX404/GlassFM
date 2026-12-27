@@ -646,6 +646,39 @@ private fun duplicateChecks() {
     println("OK • выбор копий, отдельное подтверждение и начальный фокус на отмене с пульта")
 }
 
+private fun deletionChecks() {
+    val base = ui(pane(1, items = homeItems.take(3)))
+    val actions = mutableListOf<WsAction>()
+    var question by mutableStateOf(WsDialog.ConfirmDelete(false))
+    Screen(320, 620) {
+        WorkspaceScreen(base.copy(dialog = question), { actions += it }, snack())
+    }.use { screen ->
+        screen.settle()
+        check(screen.disabled("Удалить") && screen.contains("Проверяем список файлов…"))
+        question = WsDialog.ConfirmDelete(false, 2, listOf("a", "b"), 1)
+        screen.settle()
+        check(!screen.disabled("Удалить") && screen.contains("• a"))
+        screen.tap("Удалить")
+        check(actions == listOf(WsAction.ConfirmDeletion(question)))
+    }
+    for (empty in listOf(false, true)) {
+        actions.clear()
+        question = WsDialog.ConfirmDelete(empty)
+        Screen(820, 460) {
+            CompositionLocalProvider(LocalRemoteNav provides true) {
+                WorkspaceScreen(base.copy(dialog = question), { actions += it }, snack())
+            }
+        }.use { screen ->
+            screen.settle()
+            question = WsDialog.ConfirmDelete(empty, 1, listOf("a"))
+            screen.settle()
+            screen.press(Key.Enter)
+            check(actions == listOf(WsAction.DismissDialog)) { "Первое ОК должно отменять удаление: $actions" }
+        }
+    }
+    println("OK • удаление заблокировано до проверки, ОК на пульте отменяет удаление и очистку")
+}
+
 private fun encodingChecks() {
     val prompt = EditorPrompt(EditorQuestion.USE_UTF8)
     val state = EditorState("$HOME/note.txt", loading = false, modified = true, prompt = prompt,
@@ -803,6 +836,7 @@ internal fun checkInteractions() {
     incomingChecks()
     reviewChecks()
     duplicateChecks()
+    deletionChecks()
     seekChecks()
     pdfChecks()
     animationChecks()

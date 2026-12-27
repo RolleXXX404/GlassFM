@@ -10,6 +10,7 @@ import app.glassfm.core.fs.LocalVfs
 import app.glassfm.core.fs.MediaDetails
 import app.glassfm.core.fs.MediaLibrary
 import app.glassfm.core.fs.OperationQueue
+import app.glassfm.core.fs.SilentControl
 import app.glassfm.core.fs.StorageAnalyzer
 import app.glassfm.core.fs.TrashStore
 import app.glassfm.core.fs.Vfs
@@ -50,8 +51,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WorkspaceViewModelTest {
@@ -422,6 +427,102 @@ class WorkspaceViewModelTest {
         act(WsAction.Undo)
         await("вернулось") { ready(it) && "b.txt" !in names(it) }
         assertTrue(File(root, "b.txt").exists())
+    }
+
+    private fun deleteQuestion(): WsDialog.ConfirmDelete =
+        await("проверены объекты") { (it.dialog as? WsDialog.ConfirmDelete)?.count?.let { n -> n > 0 } == true }
+            .dialog as WsDialog.ConfirmDelete
+
+    private fun deletedResult(): WsEvent.Snack = runBlocking {
+        withTimeout(5000) { vm.events.first { it is WsEvent.Snack && "Удалено безвозвратно" in it.text } as WsEvent.Snack }
+    }
+
+    @Test
+    fun aPreviousConfirmationCannotDeleteAReplacementOrOverstateTheCount() {
+        await("листинг") { ready(it) && "A.txt" in names(it) }
+        env.updateSettings { it.copy(confirmPermanentDelete = true) }
+        val request = WsAction.Delete(listOf(p("A.txt"), p("b.txt")))
+        act(request)
+        val previous = deleteQuestion()
+        act(WsAction.DismissDialog)
+        await("закрыт вопрос") { it.dialog == null }
+        act(request)
+        val current = deleteQuestion()
+        assertEquals(2, current.count)
+        act(WsAction.ConfirmDeletion(previous))
+        assertTrue(vm.state.value.dialog === current)
+        val path = File(p("b.txt"))
+        val next = tmp.newFile().apply { writeText("x"); check(setLastModified(path.lastModified())) }
+        Files.move(next.toPath(), path.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        act(WsAction.ConfirmDeletion(current))
+        act(WsAction.ConfirmDeletion(current))
+        val message = deletedResult()
+        assertTrue(message.details)
+        assertEquals("Удалено безвозвратно: 1 объект, ошибок: 1", message.text)
+        assertFalse(File(p("A.txt")).exists())
+        assertEquals("x", path.readText())
+    }
+
+    @Test
+    fun emptyTrashKeepsEntriesThatArriveAfterTheQuestion() {
+        await("листинг") { ready(it) && "A.txt" in names(it) }
+        fun trash(name: String) = runBlocking {
+            env.ops.moveToTrash(listOf(p(name)), SilentControl()).trashed.single()
+        }
+        val first = trash("A.txt")
+        act(WsAction.Open(Location.Trash))
+        await("корзина") { it.activePane.location == Location.Trash && ready(it) && "A.txt" in names(it) }
+        act(WsAction.EmptyTrash)
+        val question = deleteQuestion()
+        assertTrue(question.emptyTrash)
+        assertEquals(listOf("A.txt"), question.names)
+        val later = trash("b.txt")
+        act(WsAction.ConfirmDeletion(question))
+        val message = deletedResult()
+        assertEquals("Удалено безвозвратно: 1 объект", message.text)
+        await("поздняя запись") { it.activePane.location == Location.Trash && ready(it) && names(it) == listOf("b.txt") }
+        assertFalse(File(first.trashedPath).exists())
+        assertEquals("b", File(later.trashedPath).readText())
+        assertEquals(p("b.txt"), env.trash.infoFor(later.trashedPath)!!.originalPath)
+    }
+
+    @Test
+    fun dismissedPreparationCannotPublishAnotherQuestionOrDeleteAnything() {
+        val target = p("A.txt")
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val real = env.resolver.vfsFor(target)
+        val slow = object : Vfs by real {
+            override fun stat(path: String): FileItem? {
+                if (path == target) {
+                    entered.countDown()
+                    check(resume.await(5, TimeUnit.SECONDS))
+                    finished.countDown()
+                }
+                return real.stat(path)
+            }
+        }
+        val browser = object : BrowserEnv by env {
+            override val ops = FileOperations(VfsResolver { slow }, env.trash)
+        }
+        env.updateSettings { it.copy(confirmPermanentDelete = true) }
+        vm = runBlocking(main) { WorkspaceViewModel(browser) }
+        await("листинг") { ready(it) && "A.txt" in names(it) }
+        try {
+            act(WsAction.Delete(listOf(target)))
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val waiting = await("проверка") { it.dialog is WsDialog.ConfirmDelete }.dialog as WsDialog.ConfirmDelete
+            assertEquals(0, waiting.count)
+            act(WsAction.ConfirmDeletion(waiting))
+            act(WsAction.DismissDialog)
+            act(WsAction.ShowDialog(WsDialog.ViewOptions))
+        } finally {
+            resume.countDown()
+        }
+        assertTrue(finished.await(5, TimeUnit.SECONDS))
+        await("выбранный диалог сохранён") { it.dialog == WsDialog.ViewOptions }
+        assertEquals("a", File(target).readText())
     }
 
     private fun viewerTrash(path: String) = runBlocking(main) {

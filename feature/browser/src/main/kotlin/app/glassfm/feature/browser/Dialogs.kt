@@ -113,24 +113,38 @@ fun WorkspaceDialogs(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
         ) { onAction(WsAction.Rename(d.item.path, it)) }
         is WsDialog.BatchRename -> BatchRenameDialog(d.items, ui.activePane.items.orEmpty().map { it.name }.toSet(), dismiss) { onAction(WsAction.RenameMany(it)) }
         is WsDialog.ConfirmDelete -> GlassDialog(
-            title = "Удалить безвозвратно?",
+            title = if (d.emptyTrash) "Очистить корзину?" else "Удалить безвозвратно?",
             onDismiss = dismiss,
-            confirm = { DialogButton("Удалить", { onAction(WsAction.Delete(d.paths, confirmed = true)) }, danger = true) },
-            dismiss = { DialogButton("Отмена", dismiss) },
+            confirm = {
+                DialogButton(
+                    if (d.emptyTrash) "Очистить" else "Удалить",
+                    { onAction(WsAction.ConfirmDeletion(d)) }, enabled = d.count > 0, danger = true,
+                )
+            },
+            dismiss = {
+                val cancel = remember { FocusRequester() }
+                if (LocalRemoteNav.current) LaunchedEffect(d) { cancel.requestFocus() }
+                Box(Modifier.focusRequester(cancel)) { DialogButton("Отмена", dismiss) }
+            },
         ) {
-            Column {
-                Text("${objectsLabel(d.paths.size.toLong())} будет удалено без корзины. Вернуть их будет нельзя.", color = GlassColors.TextMid)
-                Spacer(Modifier.height(Spacing.s))
-                d.names.take(4).forEach { Text("• $it", maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
-                if (d.names.size > 4) Text("и ещё ${d.names.size - 4}", color = GlassColors.TextMid)
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                if (d.count == 0) {
+                    Text("Проверяем список файлов…", color = GlassColors.TextMid)
+                    ThinProgress(null)
+                } else {
+                    val count = objectsLabel(d.count.toLong())
+                    val warning = if (d.emptyTrash) "Из корзины будет удалено $count. Новые записи останутся."
+                    else "Выбрано $count. Содержимое выбранных папок тоже будет удалено."
+                    Text(warning, color = GlassColors.TextMid)
+                    d.names.forEach { Text("• $it", maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
+                    if (d.count > d.names.size) Text("И ещё ${d.count - d.names.size}", color = GlassColors.TextMid)
+                    if (d.unavailable > 0) {
+                        Text("Пропустим ${objectsLabel(d.unavailable.toLong())} из-за ошибки проверки.", color = GlassColors.Amber)
+                    }
+                    Text("Отменить удаление нельзя.", color = GlassColors.Danger)
+                }
             }
         }
-        WsDialog.ConfirmEmptyTrash -> GlassDialog(
-            title = "Очистить корзину?",
-            onDismiss = dismiss,
-            confirm = { DialogButton("Очистить", { onAction(WsAction.EmptyTrash(confirmed = true)) }, danger = true) },
-            dismiss = { DialogButton("Отмена", dismiss) },
-        ) { Text("Все объекты корзины будут удалены безвозвратно.", color = GlassColors.TextMid) }
         is WsDialog.Properties -> PropertiesDialog(d.ui, onAction)
         is WsDialog.Compress -> key(d) { CompressDialog(d, onAction) }
         is WsDialog.Extract -> ExtractDialog(d, ui, onAction)

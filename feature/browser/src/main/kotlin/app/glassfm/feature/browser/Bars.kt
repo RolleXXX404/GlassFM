@@ -389,6 +389,13 @@ fun ItemMenuContent(ui: WorkspaceUi, items: List<app.glassfm.core.model.FileItem
         single?.let { SheetAction("Показать в папке", { act(WsAction.ShowInFolder(it.path)) }, GlassIcons.Locate) }
     }
     if (items.any { !it.isDirectory }) SheetAction("Поделиться", { act(WsAction.Share(paths)) }, GlassIcons.Share)
+    if (ui.canUseFileFavorites && writable && items.isNotEmpty() && items.all { it.canMarkFavorite }) {
+        val marked = paths.all { it in ui.settings.favoriteFiles }
+        SheetAction(
+            if (marked) "Убрать из избранного" else "В избранное",
+            { act(WsAction.MarkFiles(paths, !marked)) }, GlassIcons.Star,
+        )
+    }
     if (inArchive) {
         SheetAction("Извлечь…", { act(WsAction.AskExtract()) }, GlassIcons.Extract)
         if (ui.split) SheetAction("Извлечь в другую панель", { act(WsAction.ToOtherPane(move = false)) }, GlassIcons.ToPane, hint = "F5")

@@ -181,6 +181,7 @@ fun FileRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            FavoriteBadge(item)
             if (!selectionMode) {
                 if (item.isDirectory && item.trash == null) {
                     GlassIconButton(GlassIcons.Chevron, "Открыть папку «${item.name}»", { cb.onDoubleTap(item) }, tint = GlassColors.TextLow)
@@ -250,6 +251,7 @@ fun CompactRow(
                 fontSize = 14.sp,
                 color = GlassColors.TextHigh,
             )
+            FavoriteBadge(item, Modifier.padding(end = Spacing.s))
             val size = when {
                 item.trash != null -> null
                 item.isDirectory -> if (folderCounts && item.childCount >= 0) "${item.childCount}" else ""
@@ -342,6 +344,7 @@ fun FileTile(
                 }
             }
         }
+        FavoriteBadge(item, Modifier.align(Alignment.TopStart).padding(10.dp), halo = true)
         if (badge > 0.01f) {
             SelectionDot(
                 selected,

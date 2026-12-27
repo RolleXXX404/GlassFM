@@ -108,7 +108,10 @@ fun WorkspaceScreen(
         // ТВ (960×540 dp) ниже планшетного порога, но с пульта «ящик» неудобен: там — тоже панель.
         val wide = maxWidth >= 840.dp && (maxHeight >= 560.dp || remote)
         val sideBySide = maxWidth > maxHeight || wide
-        CompositionLocalProvider(LocalRoots provides ui.roots) {
+        CompositionLocalProvider(
+            LocalRoots provides ui.roots,
+            LocalFavoriteFiles provides if (ui.canUseFileFavorites) ui.settings.favoriteFiles else emptySet(),
+        ) {
             if (wide) {
                 Row(Modifier.fillMaxSize()) {
                     PlacesPanel(

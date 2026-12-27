@@ -193,6 +193,7 @@ sealed interface WsDialog {
     data class OpenAs(val item: FileItem) : WsDialog
     data object ViewOptions : WsDialog
     data object StorageReview : WsDialog
+    data class FavoriteFiles(val opening: String? = null, val error: String? = null) : WsDialog
     data class Duplicates(
         val request: Long,
         val root: String,
@@ -386,6 +387,8 @@ sealed interface WsAction {
     data class ShowInFolder(val path: String) : WsAction
     data class PinShortcut(val path: String) : WsAction
     data class ToggleBookmark(val path: String) : WsAction
+    data class MarkFiles(val paths: List<String>, val favorite: Boolean) : WsAction
+    data class OpenFavorite(val path: String) : WsAction
     data class RemoveBookmark(val path: String) : WsAction
     data class Analyze(val path: String? = null) : WsAction
     data class Edit(val path: String) : WsAction

@@ -678,6 +678,49 @@ private fun duplicateChecks() {
     println("OK • выбор копий, отдельное подтверждение и начальный фокус на отмене с пульта")
 }
 
+private fun favoriteChecks() {
+    val actions = mutableListOf<WsAction>()
+    val f = file("билет.pdf", 1024, parent = "$HOME/Download")
+    val second = file("план.txt", 456)
+    val rows = listOf(f, second)
+    val base = ui(pane(1, items = rows))
+    var state by mutableStateOf(base.copy(dialog = WsDialog.ItemMenu(rows)))
+    Screen(412, 892) { WorkspaceScreen(state, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        screen.tap("В избранное")
+        val paths = rows.map { it.path }
+        check(actions.last() == WsAction.MarkFiles(paths, true)) { actions }
+        actions.clear()
+        state = base.copy(settings = base.settings.copy(favoriteFiles = paths.toSet()))
+        screen.settle()
+        check(screen.contains("В избранном"))
+        state = state.copy(dialog = WsDialog.FavoriteFiles())
+        screen.settle()
+        screen.tap("билет.pdf")
+        check(actions == listOf(WsAction.OpenFavorite(f.path))) { actions }
+        actions.clear()
+        screen.tap("Показать «план.txt» в папке")
+        check(actions == listOf(WsAction.DismissDialog, WsAction.ShowInFolder(second.path))) { actions }
+        actions.clear()
+        screen.tap("Убрать «билет.pdf» из избранного")
+        check(actions == listOf(WsAction.MarkFiles(listOf(f.path), false))) { actions }
+        actions.clear()
+        state = state.copy(dialog = WsDialog.FavoriteFiles(opening = f.path))
+        screen.settle()
+        check(screen.disabled("Убрать «билет.pdf» из избранного"))
+    }
+    val tv = favoriteExample()
+    Screen(960, 540) {
+        CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(tv, { actions += it }, snack()) }
+    }.use { screen ->
+        screen.settle()
+        screen.press(Key.Enter)
+        val first = tv.settings.favoriteFiles.minWith(String.CASE_INSENSITIVE_ORDER)
+        check(actions == listOf(WsAction.OpenFavorite(first))) { actions }
+    }
+    println("OK • отметки группы файлов, открытие, переход в папку, снятие звезды и ОК на ТВ")
+}
+
 private fun analyticsChecks() {
     val state = manyFolders()
     val actions = mutableListOf<AnalyticsAction>()
@@ -894,6 +937,7 @@ internal fun checkInteractions() {
     filterChecks()
     incomingChecks()
     reviewChecks()
+    favoriteChecks()
     duplicateChecks()
     deletionChecks()
     checkAnalyticsState()

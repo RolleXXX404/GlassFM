@@ -97,6 +97,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     private var checksumJob: Job? = null
     private var duplicateJob: Job? = null
     private var deletionJob: Job? = null
+    private var favoriteJob: Job? = null
     private var pendingDeletion: PendingDeletion? = null
 
     private class PendingDeletion(
@@ -420,6 +421,8 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             is WsAction.ShowInFolder -> showInFolder(a.path)
             is WsAction.PinShortcut -> emit(WsEvent.PinShortcut(a.path, Paths.name(a.path)))
             is WsAction.ToggleBookmark -> toggleBookmark(a.path)
+            is WsAction.MarkFiles -> markFiles(a)
+            is WsAction.OpenFavorite -> openFavorite(a.path)
             is WsAction.RemoveBookmark -> env.updateSettings { s -> s.copy(bookmarks = s.bookmarks.filterNot { it.path == a.path }) }
             is WsAction.Analyze -> (a.path ?: pane.location.folderPath)?.let {
                 if (Paths.isRemote(it)) snack("Анализ места — только для памяти устройства и карт") else emit(WsEvent.OpenAnalytics(it))
@@ -779,6 +782,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             val summary = op.result.await()
             refreshAfterOp()
             if (summary == null) return@launch
+            if (kind == OpKind.MOVE || kind == OpKind.RENAME) updateFavoritePaths(summary.transfers)
             val u = undo?.invoke(summary)
             if (u != null) pushUndo(u)
             val text = message?.invoke(summary)
@@ -1047,6 +1051,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         viewModelScope.launch {
             try {
                 val t = env.ops.rename(path, newName)
+                updateFavoritePaths(listOf(t))
                 if (t.from != t.to) pushUndo(UndoAction.Relocate("Отменить переименование", listOf(Transfer(t.to, t.from))))
                 c.openAndSelect(c.location, t.to)
             } catch (e: CancellationException) {
@@ -1155,6 +1160,8 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     }
 
     private fun closeDialog() {
+        favoriteJob?.cancel()
+        favoriteJob = null
         deletionJob?.cancel()
         deletionJob = null
         pendingDeletion = null
@@ -1304,6 +1311,64 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
                 }
             } catch (e: Exception) {
                 snack("Не удалось подготовить файлы. ${e.humanMessage()}")
+            }
+        }
+    }
+
+    private fun canUseFileFavorites() = limitedHome == null && pick.value == null && incoming.value == null
+
+    private fun markFiles(action: WsAction.MarkFiles) {
+        if (!canUseFileFavorites() || action.paths.isEmpty()) return
+        val paths = action.paths.toSet()
+        if (action.favorite) {
+            if (pane.location == Location.Trash || pane.location is Location.Archive) return
+            val rows = selectedRows(action.paths)
+            if (paths.any { rows[it]?.canMarkFavorite != true }) return
+        }
+        val before = env.settings.value.favoriteFiles
+        val next = if (action.favorite) before + paths else before - paths
+        if (next == before) return
+        env.updateSettings { it.copy(favoriteFiles = next) }
+        if (dialog.value is WsDialog.FavoriteFiles) {
+            dialog.value = WsDialog.FavoriteFiles()
+        } else {
+            pane.clearSelection()
+            snack(if (action.favorite) "Добавлено в избранное" else "Убрано из избранного")
+        }
+    }
+
+    private fun updateFavoritePaths(transfers: List<Transfer>) {
+        val current = env.settings.value.favoriteFiles
+        if (current.isEmpty() || transfers.isEmpty()) return
+        val next = followFavorites(current, transfers)
+        if (next != current) env.updateSettings { it.copy(favoriteFiles = next) }
+    }
+
+    private fun openFavorite(path: String) {
+        val sheet = dialog.value as? WsDialog.FavoriteFiles ?: return
+        if (!canUseFileFavorites() || sheet.opening != null || path !in env.settings.value.favoriteFiles || !isFavoritePath(path)) return
+        val owner = pane
+        val location = owner.location
+        val pending = WsDialog.FavoriteFiles(opening = path)
+        dialog.value = pending
+        favoriteJob?.cancel()
+        favoriteJob = viewModelScope.launch {
+            val item = try {
+                withContext(Dispatchers.IO) { env.resolver.vfsFor(path).stat(path) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            ensureActive()
+            if (dialog.value !== pending) return@launch
+            if (!canUseFileFavorites() || owner !== pane || owner.location != location || path !in env.settings.value.favoriteFiles) {
+                dialog.value = null
+            } else if (item == null || item.path != path || !item.canMarkFavorite) {
+                dialog.value = WsDialog.FavoriteFiles(error = "«${Paths.name(path)}» недоступен. Проверьте накопитель и путь к файлу.")
+            } else {
+                dialog.value = null
+                openFile(owner, item)
             }
         }
     }

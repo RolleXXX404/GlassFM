@@ -152,6 +152,7 @@ fun WorkspaceDialogs(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
         is WsDialog.OpenAs -> OpenAsDialog(d.item, onAction)
         WsDialog.ViewOptions -> ViewOptionsSheet(ui, onAction)
         WsDialog.StorageReview -> StorageReviewSheet(ui, onAction)
+        is WsDialog.FavoriteFiles -> if (ui.canUseFileFavorites) FavoriteFilesSheet(ui.settings.favoriteFiles, d, onAction)
         is WsDialog.Duplicates -> Unit // Полноэкранный список обрабатывает WorkspaceScreen.
         is WsDialog.ArchivePassword -> key(d) {
             PasswordDialog(Paths.name(d.archive), d.wrong, onDismiss = dismiss) { onAction(WsAction.ArchivePassword(d.archive, it, d.openAfter)) }

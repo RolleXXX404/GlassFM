@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import app.glassfm.core.fs.SnapshotWriter
 import app.glassfm.core.model.AppSettings
@@ -135,6 +136,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
             folderCounts = p[FOLDER_COUNTS] ?: d.folderCounts,
             verifyCopies = p[VERIFY_COPIES] ?: d.verifyCopies,
             sequentialOps = p[SEQUENTIAL_OPS] ?: d.sequentialOps,
+            favoriteFiles = p[FAVORITE_FILES].orEmpty(),
             bookmarks = p[BOOKMARKS]?.lineSequence()?.filter { '\t' in it }?.map { line ->
                 val (path, label) = line.split('\t', limit = 2)
                 Bookmark(path, label)
@@ -163,6 +165,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         p[VERIFY_COPIES] = s.verifyCopies
         p[SEQUENTIAL_OPS] = s.sequentialOps
         p[BOOKMARKS] = s.bookmarks.joinToString("\n") { "${it.path}\t${it.label}" }
+        p[FAVORITE_FILES] = s.favoriteFiles
     }
 
     private fun readTabs(p: Preferences): SavedTabs? {
@@ -191,6 +194,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val VERIFY_COPIES = booleanPreferencesKey("verify_copies")
         val SEQUENTIAL_OPS = booleanPreferencesKey("sequential_ops")
         val BOOKMARKS = stringPreferencesKey("bookmarks")
+        val FAVORITE_FILES = stringSetPreferencesKey("favorite_files")
         val TABS = stringPreferencesKey("tabs")
         val ACTIVE_TAB = intPreferencesKey("active_tab")
         val ASKED_NOTIFICATIONS = booleanPreferencesKey("asked_notifications")

@@ -94,7 +94,7 @@ if [ "$compile" = true ]; then
   {
     find "$P/core/model/src/main" "$P/core/fs/src/main" "$P/core/designsystem/src/main" -name '*.kt'
     echo "$P/core/archive/src/main/kotlin/app/glassfm/core/archive/ArchiveFormat.kt"
-    for f in WorkspaceState Titles Gestures FileGlyph FileViews PaneView TopBars Bars PlacesPanel Dialogs StorageReview DuplicateScreen ServerDialog DiscoverSheet Keys WorkspaceScreen; do echo "$B/$f.kt"; done
+    for f in WorkspaceState Titles Gestures FileGlyph FileViews PaneView TopBars Bars PlacesPanel Dialogs StorageReview FavoriteFiles DuplicateScreen ServerDialog DiscoverSheet Keys WorkspaceScreen; do echo "$B/$f.kt"; done
     find "$P/feature/analytics/src/main" "$P/feature/editor/src/main" "$P/feature/settings/src/main" -name '*.kt'
     # Просмотр — кроме android/ (декодеры, плеер, PDF — только на устройстве).
     find "$P/feature/viewer/src/main" -name '*.kt' -not -path '*/android/*'

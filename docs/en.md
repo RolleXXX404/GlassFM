@@ -23,6 +23,7 @@
 ## Features
 
 - **Organize files** in tabs and split panes. Preview batch renames, restore files from the trash and undo operations.
+- **Star local files** to open them from [one list](guide.md#избранные-файлы) or jump to their folders. Removing a star leaves the file in place.
 - **Search by name or content** with wildcards for names, filters for type, size and date, and text search in UTF-8 and Windows-1251 files.
 - **Browse archives** like folders. Open ZIP, 7z, TAR and RAR files and extract just the entries you select.
 - **Connect to servers** over SFTP, SMB 2/3, FTP, FTPS or WebDAV. Discover devices on your local network.

@@ -176,9 +176,18 @@ fun PlacesPanel(ui: WorkspaceUi, onAction: (WsAction) -> Unit, onNavigate: () ->
             }
 
             SectionLabel("Избранное")
-            if (places.bookmarks.isEmpty()) {
+            if (ui.canUseFileFavorites) {
+                PlaceRow(
+                    GlassIcons.Star, "Избранные файлы", selected = ui.dialog is WsDialog.FavoriteFiles,
+                    badge = ui.settings.favoriteFiles.size, tint = GlassColors.Amber,
+                ) {
+                    onAction(WsAction.ShowDialog(WsDialog.FavoriteFiles()))
+                    onNavigate()
+                }
+            }
+            if (places.bookmarks.isEmpty() && (!ui.canUseFileFavorites || ui.settings.favoriteFiles.isEmpty())) {
                 Text(
-                    "В меню папки выберите «В избранное»",
+                    if (ui.canUseFileFavorites) "В меню файла или папки выберите «В избранное»" else "В меню папки выберите «В избранное»",
                     Modifier.padding(start = Spacing.s, bottom = Spacing.xs),
                     fontSize = 12.sp,
                     color = GlassColors.TextLow,

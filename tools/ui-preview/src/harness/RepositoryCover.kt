@@ -38,6 +38,7 @@ fun renderReadme(scenarios: Map<String, Scenario>) {
     val names = listOf(
         "cover", "cover-light", "split", "grid-light", "analytics", "tv",
         "access-tv", "search", "editor-light", "sheet-ops", "review", "review-files-light", "duplicates",
+        "favorites", "favorites-grid-light",
     )
     for (name in names) {
         val original = scenarios.getValue(name.removeSuffix("-light"))

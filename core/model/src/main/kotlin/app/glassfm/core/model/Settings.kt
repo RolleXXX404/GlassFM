@@ -37,6 +37,8 @@ data class AppSettings(
     val liveBackground: Boolean = true,
     /** Блики на поверхности стекла следуют за движением устройства. */
     val gyroHighlights: Boolean = true,
+    /** Локальные файлы по полному пути. Закладки папок хранятся отдельно. */
+    val favoriteFiles: Set<String> = emptySet(),
 )
 
 /** Состояние вкладок между запусками: только папки, без поиска и подборок. */

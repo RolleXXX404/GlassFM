@@ -153,6 +153,13 @@ fun ui(
 
 fun op(id: Long, kind: OpKind, title: String, p: OpProgress, summary: OpSummary? = null) = OpSnapshot(id, kind, title, p, summary, now - id * 1000)
 
+fun favoriteExample(mode: ViewMode = ViewMode.LIST, sheet: Boolean = true): WorkspaceUi {
+    val rows = homeItems.filterNot { it.isDirectory || it.isHidden }.take(8)
+    val paths = setOf(rows[0].path, rows[2].path, rows[6].path, "$HOME/Documents/Договор аренды.pdf", "$HOME/Download/Билеты.pdf")
+    val settings = AppSettings(view = ViewPrefs(mode = mode), favoriteFiles = paths)
+    return ui(pane(1, items = rows), settings = settings).copy(dialog = if (sheet) WsDialog.FavoriteFiles() else null)
+}
+
 fun duplicateExample(): WsDialog.Duplicates {
     val video = 728_514_000L
     val photo = 7_009_102L
@@ -308,6 +315,16 @@ fun scenarios(): List<Pair<String, Scenario>> {
                 WorkspaceScreen(ui(home), {}, snack())
             }
         },
+        "favorites" to Scenario { WorkspaceScreen(favoriteExample(), {}, snack()) },
+        "favorites-small" to Scenario(w = 320, h = 620, fontScale = 1.25f) {
+            WorkspaceScreen(favoriteExample().copy(dialog = WsDialog.FavoriteFiles(error = "Карта недоступна. Проверьте подключение.")), {}, snack())
+        },
+        "favorites-tv" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(favoriteExample(), {}, snack()) }
+        },
+        "favorites-list" to Scenario { WorkspaceScreen(favoriteExample(sheet = false), {}, snack()) },
+        "favorites-grid" to Scenario { WorkspaceScreen(favoriteExample(ViewMode.GRID, sheet = false), {}, snack()) },
+        "favorites-compact" to Scenario { WorkspaceScreen(favoriteExample(ViewMode.COMPACT, sheet = false), {}, snack()) },
         "duplicates" to Scenario { WorkspaceScreen(ui(home).copy(dialog = duplicateExample()), {}, snack()) },
         "duplicates-small" to Scenario(w = 320, h = 620, fontScale = 1.35f) {
             WorkspaceScreen(ui(home).copy(dialog = duplicateExample()), {}, snack())

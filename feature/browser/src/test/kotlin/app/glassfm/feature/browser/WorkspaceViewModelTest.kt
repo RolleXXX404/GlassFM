@@ -12,6 +12,7 @@ import app.glassfm.core.fs.MediaLibrary
 import app.glassfm.core.fs.OperationQueue
 import app.glassfm.core.fs.SilentControl
 import app.glassfm.core.fs.StorageAnalyzer
+import app.glassfm.core.fs.Transfer
 import app.glassfm.core.fs.TrashStore
 import app.glassfm.core.fs.Vfs
 import app.glassfm.core.fs.VfsResolver
@@ -337,6 +338,87 @@ class WorkspaceViewModelTest {
 
     private fun fileForDuplicate() {
         File(root, "Docs/a2.txt").writeText("a")
+    }
+
+    @Test
+    fun fileFavoritesAreIdempotentAndUnavailableEntriesCanBeRemovedWithoutIO() {
+        await("папка") { ready(it) && "A.txt" in names(it) }
+        val a = p("A.txt")
+        val b = p("b.txt")
+        val mark = WsAction.MarkFiles(listOf(a, b, a), true)
+        act(mark)
+        act(mark)
+        await("две уникальные отметки") { it.settings.favoriteFiles == setOf(a, b) }
+        assertTrue(env.settings.value.bookmarks.isEmpty())
+        vm = runBlocking(main) { WorkspaceViewModel(env) }
+        await("повторное открытие") { ready(it) && it.settings.favoriteFiles == setOf(a, b) }
+        act(WsAction.ShowDialog(WsDialog.FavoriteFiles()))
+        act(WsAction.OpenFavorite(a))
+        val event = runBlocking { withTimeout(5000) { vm.events.first { it is WsEvent.OpenEditor } } }
+        assertEquals(WsEvent.OpenEditor(a), event)
+        val other = tmp.newFile().apply { writeText("перемещено") }
+        Files.move(File(b).toPath(), other.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        act(WsAction.ShowDialog(WsDialog.FavoriteFiles()))
+        act(WsAction.OpenFavorite(b))
+        await("недоступный файл") { (it.dialog as? WsDialog.FavoriteFiles)?.error != null }
+        act(WsAction.MarkFiles(listOf(b), false))
+        act(WsAction.MarkFiles(listOf(a), false))
+        await("отметки сняты") { it.settings.favoriteFiles.isEmpty() }
+        assertEquals("a", File(a).readText())
+        assertEquals("b", other.readText())
+        assertTrue(env.trash.list().isEmpty())
+    }
+
+    @Test
+    fun fileMarksFollowLocalRenamesMovesAndUndoWithoutAffectingCopies() {
+        await("папка") { ready(it) && "A.txt" in names(it) }
+        act(WsAction.MarkFiles(listOf(p("A.txt")), true))
+        act(WsAction.Rename(p("A.txt"), "новый.txt"))
+        await("переименовано") { it.settings.favoriteFiles == setOf(p("новый.txt")) && "новый.txt" in names(it) }
+        act(WsAction.Undo)
+        await("переименование отменено") { it.settings.favoriteFiles == setOf(p("A.txt")) && "A.txt" in names(it) }
+        act(WsAction.Copy(listOf(p("A.txt"))))
+        act(WsAction.Paste)
+        await("копия") { "A (1).txt" in names(it) }
+        assertEquals(setOf(p("A.txt")), env.settings.value.favoriteFiles)
+        act(WsAction.Cut(listOf(p("A.txt"))))
+        act(WsAction.Open(Location.Folder(p("Docs"))))
+        await("docs") { ready(it) && "report.txt" in names(it) }
+        act(WsAction.Paste)
+        await("перемещено") { it.settings.favoriteFiles == setOf(p("Docs/A.txt")) && "A.txt" in names(it) }
+        act(WsAction.Undo)
+        await("перемещение отменено") { it.settings.favoriteFiles == setOf(p("A.txt")) && "A.txt" !in names(it) }
+        assertEquals("a", File(p("A.txt")).readText())
+    }
+
+    @Test
+    fun fileFavoritePathsUseOneMappingAndDoNotFollowSimilarNames() {
+        val files = setOf("/A/x", "/A/sub/z", "/AB/same", "/B/y", "/C/local")
+        val moves = listOf(
+            Transfer("/A", "/B"), Transfer("/B", "/A"), Transfer("/A/sub", "/D"),
+            Transfer("/C", "sftp://server/archive"),
+        )
+        val expected = setOf("/B/x", "/D/z", "/AB/same", "/A/y", "/C/local")
+        assertEquals(expected, followFavorites(files, moves))
+        assertEquals(expected, followFavorites(files, moves.reversed()))
+    }
+
+    @Test
+    fun fileFavoritesRejectLinksFoldersUnlistedAndRemotePaths() {
+        await("папка") { ready(it) && "A.txt" in names(it) }
+        val original = item("A.txt")
+        for (path in listOf("smb://nas/share/book", "/book.zip!/file.txt", "/data/.Trash-glassfm/files/a", "/a/../b")) {
+            assertFalse(original.copy(path = path).canMarkFavorite)
+        }
+        assertFalse(original.copy(isSymlink = true).canMarkFavorite)
+        assertFalse(original.copy(isDirectory = true).canMarkFavorite)
+        act(WsAction.MarkFiles(listOf(p("A.txt"), p("Docs")), true))
+        act(WsAction.MarkFiles(listOf(p("not-here")), true))
+        assertTrue(env.settings.value.favoriteFiles.isEmpty())
+        vm = runBlocking(main) { WorkspaceViewModel(env, WorkspaceStart(limitedHome = root.path)) }
+        await("ограниченный режим") { ready(it) }
+        act(WsAction.MarkFiles(listOf(p("A.txt")), true))
+        assertTrue(env.settings.value.favoriteFiles.isEmpty())
     }
 
     @Test

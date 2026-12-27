@@ -43,6 +43,7 @@ import java.util.TimeZone
 fun main(args: Array<String>) {
     val out = File(System.getProperty("out", "out-png")).apply { mkdirs() }
     if (args.singleOrNull() == "--check") return checkInteractions()
+    if (args.singleOrNull() == "--editor-bench") return benchmarkEditor()
     if (args.singleOrNull() == "--motion") return recordMotion(File(out.parentFile, "motion"))
     if (args.singleOrNull() == "--readme") {
         // Часы и язык компьютера не должны менять файлы документации при повторном запуске.

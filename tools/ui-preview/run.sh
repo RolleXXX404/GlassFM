@@ -8,6 +8,7 @@
 #   tools/ui-preview/run.sh list grid               # выбранные
 #   tools/ui-preview/run.sh --no-compile list       # без перекомпиляции
 #   tools/ui-preview/run.sh --check                 # нажатия и блики
+#   tools/ui-preview/run.sh --editor-bench          # открытие HTML и первый кадр редактора
 #   tools/ui-preview/run.sh --readme                # обложка и экраны для docs/images
 #   tools/ui-preview/run.sh --no-compile --motion   # последовательность PNG для ролика
 #

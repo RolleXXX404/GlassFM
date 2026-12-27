@@ -81,7 +81,7 @@ class EditorFiles(private val resolver: VfsResolver) {
             if (!complete) throw IOException("Записан неполный файл — проверьте носитель и повторите")
             keepPermissions(v, path, temp)
             if (!unchanged()) return false
-            if (exists) v.swapIn(temp, path) else v.rename(temp, path)
+            if (exists) v.swapIn(temp, path, resolver.journal) else v.rename(temp, path)
             saved = true
             return true
         } finally {

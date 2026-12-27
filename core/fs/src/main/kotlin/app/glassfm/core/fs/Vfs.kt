@@ -78,17 +78,38 @@ fun FileItem.isDirectChildOf(directory: String): Boolean =
  * Подменяет [target] готовым [replacement] (оба — в одной папке). Где нет атомарной
  * замены, прежний файл отводится в сторону и удаляется только после успешной подмены.
  */
-fun Vfs.swapIn(replacement: String, target: String) {
+fun Vfs.swapIn(replacement: String, target: String, journal: OperationJournal? = null) {
     if (this is LocalVfs && replaceAtomically(replacement, target)) return
-    val backup = backupName(target)
-    rename(target, backup)
-    try {
-        rename(replacement, target)
-    } catch (e: Throwable) {
-        runCatching { rename(backup, target) }.onFailure { e.addSuppressed(it) }
-        throw e
+    publishWithBackup(replacement, target, journal, allowFallback = false) { backup ->
+        runCatching { delete(backup) }.isSuccess
     }
-    runCatching { delete(backup) }
+}
+
+/** Журнал должен пережить и второй сбой при откате. Разрешаем переход к копированию
+ * только после успешного возврата прежнего имени. */
+internal inline fun Vfs.publishWithBackup(
+    replacement: String, target: String, journal: OperationJournal?, allowFallback: Boolean,
+    clean: (String) -> Boolean,
+): Boolean {
+    val backup = backupName(target)
+    journal?.beforeBackup(this, target, backup, replacement).use { ticket ->
+        rename(target, backup)
+        try {
+            rename(replacement, target)
+        } catch (e: Throwable) {
+            try {
+                rename(backup, target)
+                ticket?.finish()
+            } catch (restore: Throwable) {
+                e.addSuppressed(restore)
+                throw e
+            }
+            if (allowFallback && e is IOException) return false
+            throw e
+        }
+        if (clean(backup)) ticket?.finish()
+        return true
+    }
 }
 
 private val workIds = AtomicLong(System.nanoTime())
@@ -116,6 +137,7 @@ class NoSpaceException(need: Long, free: Long) :
 /** Какая файловая система обслуживает путь. */
 fun interface VfsResolver {
     fun vfsFor(path: String): Vfs
+    val journal: OperationJournal? get() = null
 }
 
 /** Быстрый листинг папки (Rust-ядро). null — не получилось, нужен обычный путь. */

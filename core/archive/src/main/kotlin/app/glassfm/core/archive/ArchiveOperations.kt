@@ -265,7 +265,7 @@ class ArchiveOperations(
             if (entry.modifiedMs > 0) v.setModified(writeTo, entry.modifiedMs)
             replacing?.requireUnchanged()
             job.ensureActive()
-            if (replacing != null) v.swapIn(writeTo, target) else v.rename(writeTo, target)
+            if (replacing != null) v.swapIn(writeTo, target, resolver.journal) else v.rename(writeTo, target)
             ok = true
         } finally {
             if (!ok) runCatching {

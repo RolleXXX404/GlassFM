@@ -403,31 +403,16 @@ class FileOperations(
         val v = existing.vfs
         val target = existing.item.path
         if (v is LocalVfs && v.replaceAtomically(from, target)) return true
-        val aside = moveAside(v, existing.item)
-        try {
-            v.rename(from, target)
-        } catch (e: Throwable) {
+        return v.publishWithBackup(from, target, resolver.journal, allowFallback) { backup ->
+            val aside = existing.item.copy(path = backup, name = Paths.name(backup))
             try {
-                v.rename(aside.path, target)
-            } catch (restore: Exception) {
-                e.addSuppressed(restore)
-                throw e
+                removeTree(v, aside, null)
+                true
+            } catch (e: IOException) {
+                run.error("Прежняя версия осталась в «$backup»: ${e.humanMessage()}")
+                false
             }
-            if (allowFallback && e is IOException) return false
-            throw e
         }
-        try {
-            removeTree(v, aside, null)
-        } catch (e: IOException) {
-            run.error("Прежняя версия осталась в «${aside.path}»: ${e.humanMessage()}")
-        }
-        return true
-    }
-
-    private fun moveAside(v: Vfs, item: FileItem): FileItem {
-        val path = backupName(item.path)
-        v.rename(item.path, path)
-        return item.copy(path = path, name = Paths.name(path))
     }
 
     private fun tryRename(v: Vfs, from: String, to: String): Boolean = try {
@@ -453,7 +438,7 @@ class FileOperations(
             writeChecked(source, dstVfs, writeTo, run)
             replacing?.requireUnchanged()
             currentCoroutineContext().ensureActive()
-            if (replacing != null) dstVfs.swapIn(writeTo, target) else dstVfs.rename(writeTo, target)
+            if (replacing != null) dstVfs.swapIn(writeTo, target, resolver.journal) else dstVfs.rename(writeTo, target)
             done = true
         } finally {
             if (!done) runCatching { dstVfs.delete(writeTo) }
@@ -792,12 +777,17 @@ class FileOperations(
         if (newName.equals(Paths.name(path), ignoreCase = true)) {
             // Хранилище Android не различает регистр: «a.txt» → «A.txt» только через временное имя.
             val temp = Paths.join(parent, ".glassfm-rename-${System.nanoTime()}")
-            v.rename(path, temp)
-            try {
-                v.rename(temp, target)
-            } catch (e: IOException) {
-                runCatching { v.rename(temp, path) }
-                throw e
+            val journal = resolver.journal
+            journal?.begin(JournalChange.Renames(listOf(journal.renameStep(v, path, temp, target)))).use { ticket ->
+                v.rename(path, temp)
+                try {
+                    v.rename(temp, target)
+                    ticket?.finish()
+                } catch (e: Throwable) {
+                    runCatching { v.rename(temp, path) }
+                        .onSuccess { ticket?.finish() }.onFailure { e.addSuppressed(it) }
+                    throw e
+                }
             }
         } else {
             if (v.stat(target) != null) throw IOException("«$newName» уже существует")
@@ -843,28 +833,49 @@ class FileOperations(
         }
         val steps = stage + publish
         run.start(steps.size.toLong(), 0)
+        val journal = resolver.journal
+        val ticket = if (journal == null || stage.isEmpty()) null else {
+            val plan = stage.mapIndexed { i, step ->
+                currentCoroutineContext().ensureActive()
+                journal.renameStep(step.vfs, step.from, step.to, publish[i].to)
+            }
+            journal.begin(JournalChange.Renames(plan))
+        }
         var completed = 0
+        var uncertain = false
         try {
             for (step in steps) {
                 currentCoroutineContext().ensureActive()
                 run.checkpoint()
-                step.vfs.rename(step.from, step.to)
+                try {
+                    step.vfs.rename(step.from, step.to)
+                } catch (e: Throwable) {
+                    // При обрыве связи сервер мог успеть применить последний шаг.
+                    uncertain = step.vfs !is LocalVfs
+                    throw e
+                }
                 completed++
                 run.item()
             }
             currentCoroutineContext().ensureActive()
+            ticket?.finish()
         } catch (e: Throwable) {
             // Vfs.rename не заменяет занятый путь. При повторном сбое сохраняем
             // исходную ошибку и пытаемся вернуть остальные объекты, не удаляя файлы.
+            var restored = true
             for (i in completed - 1 downTo 0) {
                 val step = steps[i]
                 try {
                     step.vfs.rename(step.to, step.from)
                 } catch (rollback: Exception) {
+                    restored = false
                     e.addSuppressed(rollback)
                 }
             }
+            if (restored && !uncertain) ticket?.finish()
             throw e
+        } finally {
+            ticket?.close()
         }
         for (i in stage.indices) run.transfers += Transfer(stage[i].from, publish[i].to)
         run.summary()

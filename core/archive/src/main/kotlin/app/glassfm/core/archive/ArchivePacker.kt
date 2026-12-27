@@ -124,7 +124,7 @@ internal class ArchivePacker(
             run.checkpoint()
             replacing?.requireUnchanged()
             job.ensureActive()
-            if (replacing != null) dest.swapIn(stage, finalTarget) else dest.rename(stage, finalTarget)
+            if (replacing != null) dest.swapIn(stage, finalTarget, resolver.journal) else dest.rename(stage, finalTarget)
             published = true
         } finally {
             if (writing && !published) runCatching { dest.delete(stage) }

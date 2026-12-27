@@ -30,7 +30,7 @@ enum class EditorReply { CONFIRM, CANCEL, DISCARD }
 /** Каждый показ вопроса создаёт новый объект. Ответ проверяем по ссылке. */
 class EditorPrompt(val question: EditorQuestion, val count: Int = 0)
 
-class ReadTarget(val offset: Int, val row: Int)
+class ReadTarget(val offset: Int, val row: Int, val match: Boolean = true)
 
 data class EditorState(
     val path: String,
@@ -44,6 +44,8 @@ data class EditorState(
     val saving: Boolean = false,
     val processing: Boolean = false,
     val wrap: Boolean = true,
+    val showNumbers: Boolean = true,
+    val reveal: Long = 0,
     val findOpen: Boolean = false,
     val find: String = "",
     val matches: EditorMatches? = null,
@@ -77,6 +79,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
     private var session: EditorSession? = null
     private var published: EditorDocument? = null
     private var searchJob: Job? = null
+    private var jumpJob: Job? = null
     private class ReplaceRequest(val doc: EditorDocument, val hits: EditorMatches, val value: String)
     private var pendingReplace: ReplaceRequest? = null
 
@@ -309,6 +312,31 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
 
     fun toggleWrap() = _state.update { it.copy(wrap = !it.wrap) }
 
+    fun toggleNumbers() = _state.update { it.copy(showNumbers = !it.showNumbers) }
+
+    fun jump(line: Int, column: Int) {
+        val s = state.value
+        if (s.loading || s.error != null || s.prompt != null || s.processing) return
+        jumpJob?.cancel()
+        val current = syncInput()
+        fun invalid() { _events.trySend(EditorEvent.Message("Проверьте номер строки и столбца")) }
+        if (current != null) {
+            val offset = current.document.offsetAt(line, column) ?: return invalid()
+            current.select(offset, offset)
+            publish(current)
+            _state.update { it.copy(reveal = it.reveal + 1) }
+        } else {
+            val source = s.lines as? IndexedLines ?: return
+            jumpJob = viewModelScope.launch {
+                val target = withContext(Dispatchers.Default) {
+                    val offset = source.offsetAt(line, column) { ensureActive() } ?: return@withContext null
+                    ReadTarget(offset, source.rowAt(offset), match = false)
+                }
+                if (target == null) invalid() else _state.update { it.copy(readTarget = target) }
+            }
+        }
+    }
+
     fun toggleFind() {
         val s = state.value
         if (s.loading || s.error != null) return
@@ -347,6 +375,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
 
     private fun search() {
         searchJob?.cancel()
+        jumpJob?.cancel()
         _state.update { it.copy(matches = null, readTarget = null) }
         val s = state.value
         if (!s.findOpen || s.find.isEmpty()) return
@@ -364,13 +393,15 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
     }
 
     fun findNext(backward: Boolean = false) {
+        jumpJob?.cancel()
         val current = syncInput()
         val s = state.value
         val hits = s.matches ?: return
         if (current == null) {
             val rows = s.lines as? IndexedLines ?: return
-            val start = s.readTarget?.offset
-            val index = hits.next(start ?: 0, if (start == null) 0 else start + s.find.length, backward) ?: return
+            val start = s.readTarget?.offset ?: 0
+            val end = if (s.readTarget?.match == true) start + s.find.length else start
+            val index = hits.next(start, end, backward) ?: return
             _state.update { it.copy(readTarget = ReadTarget(index, rows.rowAt(index))) }
         } else {
             val offset = current.page.offset

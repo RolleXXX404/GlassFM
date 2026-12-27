@@ -29,6 +29,9 @@ internal fun editorSearchChecks() = runBlocking {
             try {
                 withContext(Dispatchers.Main) {
                     check(vm.state.first { !it.loading }.readOnly)
+                    vm.jump(2, 2)
+                    val target = vm.state.first { it.readTarget != null }.readTarget!!
+                    check(!target.match && target.offset == original.indexOf("последняя") + 1)
                     vm.toggleFind()
                     check(vm.state.value.findOpen) { "В большом документе нет поиска" }
                     vm.setFind("Граница")

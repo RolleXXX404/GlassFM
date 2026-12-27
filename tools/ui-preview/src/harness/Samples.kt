@@ -74,6 +74,7 @@ import app.glassfm.feature.editor.EditorPrompt
 import app.glassfm.feature.editor.EditorQuestion
 import app.glassfm.feature.editor.EditorScreen
 import app.glassfm.feature.editor.EditorState
+import app.glassfm.feature.editor.GoToDialog
 import app.glassfm.feature.editor.IndexedLines
 import app.glassfm.feature.editor.MatchOptions
 import app.glassfm.feature.editor.ReadTarget
@@ -245,7 +246,7 @@ fun recoveryFilesExample(rename: Boolean = true, count: Int = 6): WorkspaceUi {
 }
 
 @androidx.compose.runtime.Composable
-private fun htmlEditorExample(replace: Boolean = false, confirm: Boolean = false) {
+private fun htmlEditorExample(replace: Boolean = false, confirm: Boolean = false, jump: Boolean = false) {
     val doc = remember {
         val source = """
             <!doctype html>
@@ -266,9 +267,11 @@ private fun htmlEditorExample(replace: Boolean = false, confirm: Boolean = false
     val text = remember { androidx.compose.foundation.text.input.TextFieldState(doc.text(page), androidx.compose.ui.text.TextRange(0)) }
     val hits = remember(replace) { if (replace) EditorMatches.find(doc.fullText(), "sky.jpg") else null }
     val prompt = remember(confirm) { if (confirm) EditorPrompt(EditorQuestion.REPLACE_ALL, hits!!.count) else null }
-    EditorScreen(EditorState("$HOME/Галерея.html", loading = false, format = TextFormat("UTF-8", false, "\n"), page = page,
+    val state = EditorState("$HOME/Галерея.html", loading = false, format = TextFormat("UTF-8", false, "\n"), page = page,
         findOpen = replace, find = if (replace) "sky.jpg" else "", matches = hits, options = MatchOptions(matchCase = replace),
-        replaceOpen = replace, replacement = "aurora.webp", prompt = prompt), text, {}, snack())
+        replaceOpen = replace, replacement = "aurora.webp", prompt = prompt)
+    EditorScreen(state, text, {}, snack())
+    if (jump) GoToDialog(state, text, {}, {})
 }
 
 fun scenarios(): List<Pair<String, Scenario>> {
@@ -641,6 +644,8 @@ fun scenarios(): List<Pair<String, Scenario>> {
             )
         },
         "editor-html" to Scenario { htmlEditorExample() },
+        "editor-go" to Scenario(w = 320, h = 620, fontScale = 1.3f) { htmlEditorExample(jump = true) },
+        "editor-go-large" to Scenario(w = 1440, h = 810, density = 1f) { htmlEditorExample(jump = true) },
         "editor-replace" to Scenario { htmlEditorExample(replace = true) },
         "editor-replace-small" to Scenario(w = 320, h = 620, fontScale = 1.3f) { htmlEditorExample(replace = true) },
         "editor-replace-confirm" to Scenario(w = 768, h = 500) {

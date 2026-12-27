@@ -12,6 +12,7 @@ data class EditorPage(
     val totalLength: Int,
     val firstLine: Int,
     val firstColumn: Int,
+    val lastLine: Int,
     val totalLines: Int,
 ) {
     val end: Int get() = offset + length
@@ -65,8 +66,20 @@ internal class EditorDocument private constructor(private val blocks: List<Block
         require(index in blocks.indices && last in index until count)
         return EditorPage(
             index, last, count, offsets[index], offsets[last + 1] - offsets[index], length,
-            lines[index], columns[index], lineCount,
+            lines[index], columns[index], lines[last + 1], lineCount,
         )
+    }
+
+    fun offsetAt(line: Int, column: Int): Int? {
+        if (line !in 1..lineCount || column <= 0) return null
+        var low = 0
+        var high = count
+        while (low + 1 < high) {
+            val mid = (low + high) ushr 1
+            if (lines[mid] < line || lines[mid] == line && columns[mid] <= column) low = mid else high = mid
+        }
+        val local = sourceOffset(blocks[low].value, 0, lines[low], columns[low], line, column) ?: return null
+        return offsets[low] + local
     }
 
     private fun blockAt(offset: Int): Int {

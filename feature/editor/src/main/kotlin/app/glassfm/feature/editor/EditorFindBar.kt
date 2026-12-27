@@ -47,7 +47,7 @@ internal fun FindBar(
     val matches = state.matches
     val enabled = matches != null && matches.count > 0 && !state.processing
     val selection = text.selection
-    val at = if (state.readOnly) state.readTarget?.offset else {
+    val at = if (state.readOnly) state.readTarget?.takeIf { it.match }?.offset else {
         if (selection.length == state.find.length) selection.min + (state.page?.offset ?: 0) else null
     }
     val current = if (at != null) matches?.number(at) ?: 0 else 0

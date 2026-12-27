@@ -64,7 +64,7 @@ internal fun LineViewer(lines: List<String>, state: EditorState) {
                                 state.matches?.highlights(row.start, row.start + line.length) { from, to ->
                                     addStyle(SpanStyle(background = tint), from - row.start, to - row.start)
                                 }
-                                if (target != null) {
+                                if (target?.match == true) {
                                     val a = maxOf(0, target.offset - row.start)
                                     val b = minOf(line.length, target.offset + state.find.length - row.start)
                                     if (a < b) addStyle(SpanStyle(background = selected), a, b)
@@ -73,10 +73,10 @@ internal fun LineViewer(lines: List<String>, state: EditorState) {
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                        DisableSelection {
+                        if (state.showNumbers) DisableSelection {
                             Text(
                                 number.padStart(digits), fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp, lineHeight = 21.sp, color = GlassColors.TextLow,
+                                fontSize = 13.sp, lineHeight = 21.sp, color = if (target?.row == index) GlassColors.Aqua else GlassColors.TextLow,
                             )
                         }
                         val focused = target?.row == index

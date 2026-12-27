@@ -29,7 +29,7 @@ internal class EditorSession(initial: EditorDocument) {
 
     /** Смещения поиска относятся ко всему документу, выделение поля — к видимой части. */
     fun select(from: Int, to: Int) {
-        val window = if (from >= page.offset && to <= page.end) page else document.covering(from, to)
+        val window = if (from >= page.offset && from < page.end && to <= page.end) page else document.covering(from, to)
         frame = Frame(document, window, from - window.offset, to - window.offset)
     }
 

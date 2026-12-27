@@ -20,6 +20,11 @@ internal class IndexedLines private constructor(
 
     val rowCount: Int get() = size + breaks.size
 
+    fun offsetAt(line: Int, column: Int, checkpoint: () -> Unit = {}): Int? {
+        if (line !in 1..size || column <= 0) return null
+        return sourceOffset(source, lineStart(line - 1), line, 1, line, column, checkpoint)
+    }
+
     /** В очень длинной строке Compose измеряет только видимые фрагменты.
      * Номер и исходные символы остаются теми же, разрыв не режет пару UTF-16. */
     fun row(index: Int): Row = locate(index) { line, continued, from, until ->

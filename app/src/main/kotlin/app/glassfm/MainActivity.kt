@@ -83,10 +83,10 @@ import app.glassfm.feature.browser.WorkspaceStart
 import app.glassfm.feature.browser.WorkspaceViewModel
 import app.glassfm.feature.browser.WsAction
 import app.glassfm.feature.browser.WsEvent
-import app.glassfm.feature.editor.EditorAction
 import app.glassfm.feature.editor.EditorEvent
 import app.glassfm.feature.editor.EditorScreen
 import app.glassfm.feature.editor.EditorViewModel
+import app.glassfm.feature.editor.onAction
 import app.glassfm.feature.settings.SettingsInfo
 import app.glassfm.feature.settings.SettingsScreen
 import app.glassfm.feature.viewer.ViewerEvent
@@ -501,27 +501,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         BackHandler { vm.requestClose() }
-        EditorScreen(state, vm.text, { a ->
-            when (a) {
-                EditorAction.Back -> vm.requestClose()
-                EditorAction.Retry -> vm.retry()
-                EditorAction.Save -> vm.save()
-                is EditorAction.Answer -> vm.answer(a.prompt, a.reply)
-                EditorAction.ToggleWrap -> vm.toggleWrap()
-                is EditorAction.Page -> vm.goToPage(a.index)
-                is EditorAction.LargeInput -> vm.insertLarge(a)
-                EditorAction.Undo -> vm.undo()
-                EditorAction.Redo -> vm.redo()
-                EditorAction.ToggleFind -> vm.toggleFind()
-                EditorAction.ToggleReplace -> vm.toggleReplace()
-                is EditorAction.Options -> vm.setOptions(a.options)
-                is EditorAction.Replacement -> vm.setReplacement(a.value)
-                EditorAction.ReplaceNext -> vm.replaceNext()
-                EditorAction.ReplaceAll -> vm.replaceAll()
-                is EditorAction.Find -> vm.setFind(a.query)
-                is EditorAction.FindNext -> vm.findNext(a.backward)
-            }
-        }, snackbar)
+        EditorScreen(state, vm.text, vm::onAction, snackbar)
     }
 
     @Composable

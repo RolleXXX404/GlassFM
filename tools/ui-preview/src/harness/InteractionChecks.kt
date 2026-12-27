@@ -921,6 +921,50 @@ private fun editorFindChecks() {
     println("OK • регистр, целые слова, просмотр хвоста, выбор замены и отмена с пульта")
 }
 
+private fun editorNavigationChecks() {
+    val doc = app.glassfm.feature.editor.EditorDocument.build("one\n🌇two\nthree")
+    val home = EditorState("page.html", loading = false, page = doc.page(0))
+    val actions = mutableListOf<EditorAction>()
+    Screen(360, 720) {
+        EditorScreen(home, androidx.compose.runtime.remember {
+            androidx.compose.foundation.text.input.TextFieldState(doc.fullText(), androidx.compose.ui.text.TextRange(0))
+        }, { actions += it }, snack())
+    }.use { screen ->
+        screen.settle()
+        screen.tap("Меню редактора")
+        screen.tap("Номера строк")
+        check(actions.removeLast() == EditorAction.ToggleNumbers)
+        screen.tap("Меню редактора")
+        screen.tap("Перейти к строке")
+        screen.type("4", replacing = "1")
+        check(screen.disabled("Перейти"))
+        screen.type("2", replacing = "4")
+        screen.type("3", replacing = "")
+        screen.tap("Перейти")
+        check(actions == listOf(EditorAction.Jump(2, 3))) { actions }
+    }
+    actions.clear()
+    var changed by mutableStateOf(home.copy(modified = true))
+    Screen(320, 620) {
+        EditorScreen(changed, androidx.compose.runtime.remember {
+            androidx.compose.foundation.text.input.TextFieldState(doc.fullText())
+        }, { actions += it }, snack())
+    }.use { screen ->
+        screen.settle()
+        check(screen.visible("Сохранить"))
+        screen.tap("Меню редактора")
+        screen.tap("Найти")
+        check(actions.removeLast() == EditorAction.ToggleFind)
+        changed = changed.copy(findOpen = true)
+        screen.settle()
+        check(screen.visible("Закрыть поиск"))
+        screen.tap("Меню редактора")
+        screen.tap("Сохранить")
+        check(actions == listOf(EditorAction.Save)) { actions }
+    }
+    println("OK • номера строк, проверка границ и переход к столбцу через меню")
+}
+
 private fun editorPageChecks() {
     val doc = app.glassfm.feature.editor.EditorDocument.build("x".repeat(8192) + "вторая")
     val actions = mutableListOf<EditorAction>()
@@ -1094,6 +1138,7 @@ internal fun checkInteractions() {
     animationChecks()
     lineViewerChecks()
     editorPageChecks()
+    editorNavigationChecks()
     editorFindChecks()
     encodingChecks()
     editorSaveChecks()

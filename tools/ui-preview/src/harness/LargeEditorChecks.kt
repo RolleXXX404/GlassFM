@@ -39,6 +39,12 @@ internal fun largeEditorChecks() = runBlocking {
                     val loaded = vm.state.first { !it.loading }
                     check(loaded.error == null && !loaded.readOnly && !loaded.modified)
                     checkField()
+                    val tail = html.indexOf("Финиш") - 1 // BOM не входит в редактируемое содержимое.
+                    vm.jump(1, tail + 1)
+                    check(vm.state.value.page!!.offset + vm.text.selection.start == tail)
+                    check(vm.text.text.drop(vm.text.selection.start).startsWith("Финиш"))
+                    check(!vm.state.value.modified)
+                    vm.jump(1, 1)
                     val title = vm.text.text.indexOf("Старт")
                     check(title >= 0)
                     vm.text.edit { replace(title, title + "Старт".length, "Начало 🌅") }

@@ -21,6 +21,61 @@ class ThumbnailCacheInvariantTest {
     private val key = ThumbnailKey("/a/фото.jpg", 100, 4, 100)
 
     @Test
+    fun smallHeapsUseAtMostTwoDecodersAndALowerCacheLimit() {
+        for (mib in listOf(32, 64, 128, 256, 512, 1024)) {
+            val heap = mib.toLong() shl 20
+            val small = ThumbnailBudget(heap, lowRam = true)
+            val normal = ThumbnailBudget(heap, lowRam = false)
+            assertEquals(minOf(heap / 16, 8L shl 20), small.bytes)
+            assertEquals(2, small.parallelism)
+            assertEquals(1024, small.entries)
+            assertEquals(heap / 8, normal.bytes)
+            assertEquals(4, normal.parallelism)
+            assertEquals(2048, normal.entries)
+        }
+    }
+
+    @Test
+    fun trimmingDropsOldestBitmapsAndMissesFirst() = runBlocking {
+        val cache = ThumbnailCache<String>(8, maxEntries = 4) { it.length.toLong() }
+        suspend fun read(path: String, data: String?) = cache.observe(key.copy(path = path)) { data }.first()
+        for (path in listOf("aa", "bb", "cc", "dd")) read(path, path)
+        assertEquals("bb", read("bb", null))
+        cache.trim(keepRecent = true)
+        assertEquals("dd", read("dd", null))
+        assertEquals("bb", read("bb", null))
+        assertEquals("11", read("aa", "11"))
+        assertEquals("33", read("cc", "33"))
+        cache.trim()
+        for (path in listOf("1", "2", "3", "4")) read(path, null)
+        cache.trim(keepRecent = true)
+        assertEquals(null, read("4", "not yet"))
+        assertEquals("ok", read("1", "ok"))
+        cache.trim()
+        assertEquals("new", read("4", "new"))
+    }
+
+    @Test
+    fun anInFlightThumbnailCanReachItsObserverButCannotRefillATrimmedCache() = runBlocking {
+        val cache = ThumbnailCache<String>(128) { it.length.toLong() }
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val waiting = async {
+            cache.observe(key) {
+                started.complete(Unit)
+                finish.await()
+                "first"
+            }.first()
+        }
+        withTimeout(5_000) { started.await() }
+        cache.trim()
+        finish.complete(Unit)
+        assertEquals("first", withTimeout(5_000) { waiting.await() })
+        assertEquals("second", cache.observe(key) { "second" }.first())
+        assertEquals("second", cache.observe(key) { "third" }.first())
+    }
+
+    @Test
     fun `two panels share one decode per size and refresh after an equal metadata rewrite`() = runBlocking {
         val cache = ThumbnailCache<String>(200) { it.length.toLong() }
         val count = AtomicInteger()

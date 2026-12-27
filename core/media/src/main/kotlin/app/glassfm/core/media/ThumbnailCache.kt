@@ -17,6 +17,13 @@ import kotlinx.coroutines.sync.withLock
 
 internal data class ThumbnailKey(val path: String, val modifiedMs: Long, val bytes: Long, val pixels: Int)
 
+/** На Android TV с малым объёмом ОЗУ оставляем больше памяти декодеру и интерфейсу. */
+internal class ThumbnailBudget(heapBytes: Long, val lowRam: Boolean) {
+    val bytes = if (lowRam) minOf(heapBytes / 16, 8L shl 20) else heapBytes / 8
+    val entries = if (lowRam) 1024 else 2048
+    val parallelism = if (lowRam) 2 else 4
+}
+
 /**
  * Один декодер на файл, отдельные результаты для разных размеров плитки.
  * Смена поколения аннулирует и готовые снимки, и незавершённое чтение.
@@ -39,6 +46,7 @@ internal class ThumbnailCache<T : Any>(
     private val slots = HashMap<String, Slot>()
     private val ready = LinkedHashMap<ThumbnailKey, Entry<T>>(16, 0.75f, true)
     private var bytes = 0L
+    private var generation = 0L
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observe(key: ThumbnailKey, decode: suspend () -> T?): Flow<T?> = flow {
@@ -50,6 +58,7 @@ internal class ThumbnailCache<T : Any>(
             emitAll(slot.revision.transformLatest { version ->
                 if (!first) emit(null)
                 first = false
+                val started = synchronized(this@ThumbnailCache) { generation }
                 val result = slot.readers.withLock {
                     if (slot.revision.value != version) return@withLock null
                     cached(key) ?: run {
@@ -57,7 +66,9 @@ internal class ThumbnailCache<T : Any>(
                         currentCoroutineContext().ensureActive()
                         val entry = Entry(value, value?.let(sizeOf)?.coerceAtLeast(1L) ?: 0L, nowMs())
                         synchronized(this@ThumbnailCache) {
-                            if (slot.revision.value == version && entry.weight <= maxBytes) put(key, slot, entry)
+                            if (generation == started && slot.revision.value == version && entry.weight <= maxBytes) {
+                                put(key, slot, entry)
+                            }
                         }
                         entry
                     }
@@ -85,11 +96,25 @@ internal class ThumbnailCache<T : Any>(
         ready[key] = entry
         slot.keys += key
         bytes += entry.weight
-        while (bytes > maxBytes || ready.size > maxEntries) remove(ready.keys.first())
+        evictTo(maxBytes, maxEntries)
     }
 
     private fun remove(key: ThumbnailKey) {
-        bytes -= ready.remove(key)?.weight ?: return
+        forget(key, ready.remove(key) ?: return)
+    }
+
+    private fun evictTo(limit: Long, count: Int) {
+        if (bytes <= limit && ready.size <= count) return
+        val iterator = ready.entries.iterator()
+        while (bytes > limit || ready.size > count) {
+            val (key, entry) = iterator.next()
+            iterator.remove()
+            forget(key, entry)
+        }
+    }
+
+    private fun forget(key: ThumbnailKey, entry: Entry<T>) {
+        bytes -= entry.weight
         val slot = slots.getValue(key.path)
         slot.keys.remove(key)
         release(key.path, slot)
@@ -111,9 +136,12 @@ internal class ThumbnailCache<T : Any>(
         for (path in slots.keys.filter { Paths.isSameOrInside(it, root) }) invalidate(path)
     }
 
+    /** Видимый снимок остаётся у подписчика. Сброс не запускает повторные чтения
+     * и не позволяет уже начатой загрузке немедленно заполнить кэш заново. */
     @Synchronized
-    fun trim() {
-        while (ready.isNotEmpty()) remove(ready.keys.first())
+    fun trim(keepRecent: Boolean = false) {
+        generation++
+        if (keepRecent) evictTo(maxBytes / 2, maxEntries / 2) else evictTo(0, 0)
     }
 }
 

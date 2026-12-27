@@ -84,7 +84,7 @@ class AppGraph(val context: Context) {
     }
     val media = MediaStoreLibrary(context, local)
     val details = MediaDetailsReader(context)
-    val thumbnails = ThumbnailLoader(context)
+    val thumbnails = ThumbnailLoader(context, resolver::needsPrivileges)
     val watcher = FileObserverWatcher(thumbnails::onChange)
     val opener = FileOpener(context, resolver, archives)
 

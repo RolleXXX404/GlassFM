@@ -1,5 +1,6 @@
 package app.glassfm.core.media
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -28,14 +29,20 @@ import java.io.File
 
 /**
  * Миниатюры: снимки (с учётом поворота EXIF — его делает ThumbnailUtils), кадр видео,
- * обложка аудио, значок APK, первая страница PDF. Кэш в памяти — восьмая часть кучи;
+ * обложка аудио, значок APK, первая страница PDF. Кэш в памяти ограничен по объёму;
  * неудачи тоже запоминаются, чтобы прокрутка не дёргала одни и те же файлы.
  */
-class ThumbnailLoader(private val context: Context) : Thumbnails {
-    private val cache = ThumbnailCache<Bitmap>(Runtime.getRuntime().maxMemory() / 8) { it.allocationByteCount.toLong() }
+class ThumbnailLoader(private val context: Context, private val needsPrivileges: (String) -> Boolean) : Thumbnails {
+    private val budget = ThumbnailBudget(
+        Runtime.getRuntime().maxMemory(),
+        context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true,
+    )
+    private val cache = ThumbnailCache<Bitmap>(budget.bytes, budget.entries) { it.allocationByteCount.toLong() }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val io = Dispatchers.IO.limitedParallelism(4)
+    private val io = Dispatchers.IO.limitedParallelism(budget.parallelism)
+
+    fun trimMemory(background: Boolean) = cache.trim(keepRecent = !budget.lowRam && !background)
 
     fun onChange(folder: String, name: String?) {
         if (name == null) cache.invalidateTree(folder) else cache.invalidate(Paths.join(folder, name))
@@ -43,8 +50,8 @@ class ThumbnailLoader(private val context: Context) : Thumbnails {
 
     override fun observe(item: FileItem, sizePx: Int): Flow<ImageBitmap?> {
         if (sizePx <= 0 || item.isDirectory || Paths.isRemote(item.path) || ArchivePaths.split(item.path) != null) return flowOf(null)
-        // Android/data и obb java.io не читает — миниатюры там не строим.
-        if ("/Android/data/" in item.path || "/Android/obb/" in item.path || !hasThumbnail(item)) return flowOf(null)
+        // В собственной папке приложения и обычных вложенных папках доступ к превью есть.
+        if (!hasThumbnail(item) || (item.path.contains("/Android/", ignoreCase = true) && needsPrivileges(item.path))) return flowOf(null)
         val key = ThumbnailKey(item.path, item.modifiedMs, item.sizeBytes, sizePx)
         return cache.observe(key) {
             withContext(io) {

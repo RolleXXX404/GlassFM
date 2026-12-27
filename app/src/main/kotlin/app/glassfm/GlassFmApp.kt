@@ -2,6 +2,7 @@ package app.glassfm
 
 import android.app.Application
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -14,6 +15,13 @@ import java.io.File
 class GlassFmApp : Application() {
     lateinit var graph: AppGraph
         private set
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && ::graph.isInitialized) {
+            graph.thumbnails.trimMemory(background = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()

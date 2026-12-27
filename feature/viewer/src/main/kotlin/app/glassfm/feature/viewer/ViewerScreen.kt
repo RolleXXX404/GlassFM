@@ -95,7 +95,7 @@ val ChromeBottom = 84.dp
 fun ViewerScreen(
     ui: ViewerUi,
     onAction: (ViewerAction) -> Unit,
-    page: @Composable (item: ViewerItem, file: String, zoom: ZoomState, active: Boolean) -> Unit,
+    page: @Composable (item: ViewerItem, file: String, zoom: ZoomState, index: Int) -> Unit,
     snackbar: SnackbarHostState? = null,
 ) {
     val currentZoom = remember(ui.current?.path) { ZoomState() }
@@ -144,7 +144,7 @@ fun ViewerScreen(
                     val active = i == ui.index
                     // Масштаб хранится лишь для открытого файла и соседних страниц.
                     val zoom = if (active) currentZoom else remember(item.path) { ZoomState() }
-                    page(item, state.file, zoom, active)
+                    page(item, state.file, zoom, i)
                 }
                 is PageState.Failed -> Failure(state.message, onAction)
                 is PageState.Preparing -> Preparing(item, state.progress)

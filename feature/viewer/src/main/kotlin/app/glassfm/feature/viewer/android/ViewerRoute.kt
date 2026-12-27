@@ -125,9 +125,10 @@ fun ViewerRoute(vm: ViewerViewModel, onEvent: (ViewerEvent) -> Unit) {
     ViewerScreen(
         ui,
         vm::onAction,
-        page = { item, file, zoom, isActive ->
+        page = { item, file, zoom, i ->
+            val isActive = i == ui.index
             when (item.kind) {
-                ViewKind.IMAGE -> ImagePage(file, screenLong, zoom, toggleChrome)
+                ViewKind.IMAGE -> ImagePage(file, screenLong, zoom, isActive, toggleChrome)
                 ViewKind.PDF -> PdfPage(file, toggleChrome, ui.chrome)
                 ViewKind.VIDEO -> if (isActive) {
                     VideoView(
@@ -142,7 +143,6 @@ fun ViewerRoute(vm: ViewerViewModel, onEvent: (ViewerEvent) -> Unit) {
                     VideoPoster(file)
                 }
                 ViewKind.AUDIO -> {
-                    val i = ui.items.indexOf(item)
                     AudioView(
                         if (isActive) playing else PlayerUi(),
                         item.name,
@@ -174,7 +174,7 @@ private fun Centered(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun ImagePage(file: String, screenLong: Int, zoom: ZoomState, onTap: () -> Unit) {
+private fun ImagePage(file: String, screenLong: Int, zoom: ZoomState, active: Boolean, onTap: () -> Unit) {
     var loaded by remember(file, screenLong) { mutableStateOf<Result<LoadedImage>?>(null) }
     LaunchedEffect(file, screenLong) {
         loaded = try {
@@ -189,7 +189,7 @@ private fun ImagePage(file: String, screenLong: Int, zoom: ZoomState, onTap: () 
     when (val r = loaded) {
         null -> Centered { Spinner() }
         else -> r.fold(
-            { ImageView(it.content, zoom, onTap) },
+            { ImageView(it.content, zoom, active, onTap) },
             { e -> Centered { Message(e.message ?: "Не удалось показать изображение") } },
         )
     }

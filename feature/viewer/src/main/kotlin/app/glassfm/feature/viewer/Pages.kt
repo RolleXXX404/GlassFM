@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.glassfm.core.designsystem.GlassColors
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -67,8 +68,21 @@ class ImageContent(
     val detail: (suspend (region: Rect, widthPx: Int) -> ImageBitmap?)? = null,
 )
 
+/** Соседние и фоновые страницы показывают последний кадр без работы декодера. */
+internal interface AnimatedPainter {
+    fun start()
+    fun stop()
+}
+
 @Composable
-fun ImageView(image: ImageContent, zoom: ZoomState, onTap: () -> Unit) {
+fun ImageView(image: ImageContent, zoom: ZoomState, active: Boolean = true, onTap: () -> Unit) {
+    val animation = image.painter as? AnimatedPainter
+    if (active && animation != null) {
+        LifecycleResumeEffect(animation) {
+            animation.start()
+            onPauseOrDispose { animation.stop() }
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize().zoomable(zoom, onTap), contentAlignment = Alignment.Center) {
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()

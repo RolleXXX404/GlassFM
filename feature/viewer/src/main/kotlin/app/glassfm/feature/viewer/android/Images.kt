@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
+import app.glassfm.feature.viewer.AnimatedPainter
 import app.glassfm.feature.viewer.ImageContent
 import app.glassfm.feature.viewer.RasterBudget
 import app.glassfm.feature.viewer.openForRendering
@@ -91,8 +92,6 @@ internal object Images {
         val height = if (transposed) rawW else rawH
 
         val painter: Painter = when (drawable) {
-            // Запуск анимации — в главном потоке: кадры планируются через его очередь.
-            is AnimatedImageDrawable -> DrawablePainter(drawable).also { Handler(Looper.getMainLooper()).post { drawable.start() } }
             is BitmapDrawable -> BitmapPainter(drawable.bitmap.asImageBitmap())
             else -> DrawablePainter(drawable)
         }
@@ -109,10 +108,7 @@ internal object Images {
             }
         }
         LoadedImage(ImageContent(painter, max(1, width), max(1, height), detail)) {
-            if (drawable is Animatable) Handler(Looper.getMainLooper()).post {
-                drawable.stop()
-                drawable.callback = null
-            }
+            (painter as? DrawablePainter)?.close()
             regions?.let { r -> decoderCleanup.launch { lock.withLock { runCatching { r.recycle() } } } }
         }
     }
@@ -178,24 +174,41 @@ internal object Images {
  * Drawable в Compose: анимированные GIF/WebP (AnimatedImageDrawable) сами просят перерисовку
  * каждого кадра — счётчик кадров в состоянии заставляет Compose перерисовать.
  */
-internal class DrawablePainter(private val drawable: Drawable) : Painter() {
+internal class DrawablePainter(private val drawable: Drawable) : Painter(), AnimatedPainter, Drawable.Callback, Closeable {
     private var frame by mutableIntStateOf(0)
     private val main = Handler(Looper.getMainLooper())
 
     init {
-        drawable.callback = object : Drawable.Callback {
-            override fun invalidateDrawable(who: Drawable) {
-                frame++
-            }
+        // Drawable хранит callback слабо. Во время показа сам Painter удерживается экраном.
+        drawable.callback = this
+    }
 
-            override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
-                main.postAtTime(what, `when`)
-            }
+    override fun start() {
+        (drawable as? Animatable)?.start()
+    }
 
-            override fun unscheduleDrawable(who: Drawable, what: Runnable) {
-                main.removeCallbacks(what)
-            }
+    override fun stop() {
+        (drawable as? Animatable)?.stop()
+        main.removeCallbacksAndMessages(drawable)
+    }
+
+    override fun close() {
+        main.post {
+            stop()
+            drawable.callback = null
         }
+    }
+
+    override fun invalidateDrawable(who: Drawable) {
+        frame++
+    }
+
+    override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
+        main.postAtTime(what, who, `when`)
+    }
+
+    override fun unscheduleDrawable(who: Drawable, what: Runnable) {
+        main.removeCallbacks(what, who)
     }
 
     override val intrinsicSize: Size

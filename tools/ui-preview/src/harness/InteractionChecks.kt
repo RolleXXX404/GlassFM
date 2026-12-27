@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -31,6 +33,10 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.glassfm.core.designsystem.FolderArt
 import app.glassfm.core.designsystem.GlassBackground
 import app.glassfm.core.designsystem.GlassSnackbarHost
@@ -53,6 +59,7 @@ import app.glassfm.core.model.RemoteServer
 import app.glassfm.core.model.SearchQuery
 import app.glassfm.core.model.StorageAccess
 import app.glassfm.core.model.StoragePage
+import app.glassfm.core.model.ViewKind
 import app.glassfm.core.model.ViewMode
 import app.glassfm.feature.browser.SearchScope
 import app.glassfm.feature.browser.IncomingShare
@@ -70,11 +77,18 @@ import app.glassfm.feature.editor.EditorState
 import app.glassfm.feature.editor.TextFormat
 import app.glassfm.feature.settings.SettingsInfo
 import app.glassfm.feature.settings.SettingsScreen
+import app.glassfm.feature.viewer.AnimatedPainter
+import app.glassfm.feature.viewer.ImageContent
+import app.glassfm.feature.viewer.ImageView
+import app.glassfm.feature.viewer.PageState
 import app.glassfm.feature.viewer.PdfContent
 import app.glassfm.feature.viewer.PdfImage
 import app.glassfm.feature.viewer.PdfView
 import app.glassfm.feature.viewer.PlayerUi
 import app.glassfm.feature.viewer.SeekBar
+import app.glassfm.feature.viewer.ViewerItem
+import app.glassfm.feature.viewer.ViewerScreen
+import app.glassfm.feature.viewer.ViewerUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -671,6 +685,61 @@ private fun lineViewerChecks() {
     println("OK • просмотр длинной строки сохраняет нумерацию и прокручивается до конца")
 }
 
+private fun animationChecks() {
+    val owner = object : LifecycleOwner {
+        override val lifecycle = LifecycleRegistry.createUnsafe(this)
+    }
+    val running = mutableSetOf<Int>()
+    val started = mutableListOf<Int>()
+    val seen = mutableSetOf<Int>()
+    val items = List(1000) { ViewerItem("/$it.gif", "$it.gif", ViewKind.IMAGE) }
+    val index = 970
+    val nearby = index - 1..index + 1
+    val ui = ViewerUi(items, index, nearby.associate { items[it].path to PageState.Ready(items[it].path) })
+    val images = nearby.associateWith { n ->
+        val painter = object : Painter(), AnimatedPainter {
+            override val intrinsicSize = Size(64f, 64f)
+            override fun DrawScope.onDraw() = Unit
+            override fun start() {
+                check(running.add(n))
+                started += n
+            }
+            override fun stop() { running.remove(n) }
+        }
+        ImageContent(painter, 64, 64)
+    }
+    var visible by mutableStateOf(true)
+    owner.lifecycle.currentState = Lifecycle.State.RESUMED
+    Screen {
+        CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+            ViewerScreen(ui, {}, page = { item, _, zoom, i ->
+                check(item == items[i])
+                seen += i
+                ImageView(images.getValue(i), zoom, active = visible && i == ui.index) {}
+            })
+        }
+    }.use { screen ->
+        screen.settle()
+        check(seen == nearby.toSet()) { seen }
+        check(running == setOf(index) && started == listOf(index))
+        owner.lifecycle.currentState = Lifecycle.State.STARTED
+        screen.settle()
+        check(running.isEmpty())
+        owner.lifecycle.currentState = Lifecycle.State.RESUMED
+        screen.settle()
+        check(running == setOf(index))
+        visible = false
+        screen.settle()
+        check(running.isEmpty())
+        visible = true
+        screen.settle()
+        check(started == listOf(index, index, index))
+    }
+    check(running.isEmpty())
+    owner.lifecycle.currentState = Lifecycle.State.DESTROYED
+    println("OK • анимация только у открытого файла, пауза в фоне и остановка при закрытии")
+}
+
 private fun pdfChecks() {
     val rendered = mutableListOf<Int>()
     val first = Size(595f, 842f)
@@ -736,6 +805,7 @@ internal fun checkInteractions() {
     duplicateChecks()
     seekChecks()
     pdfChecks()
+    animationChecks()
     lineViewerChecks()
     encodingChecks()
     editorSaveChecks()

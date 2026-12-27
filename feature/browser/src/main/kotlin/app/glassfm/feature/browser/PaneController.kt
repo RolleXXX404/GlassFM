@@ -43,6 +43,7 @@ class PaneController(
     initial: Location,
     private val scope: CoroutineScope,
     private val env: PaneEnv,
+    initiallyVisible: Boolean = true,
     private val prefs: () -> ViewPrefs,
 ) {
     private val _state = MutableStateFlow(PaneUi(id, initial))
@@ -71,11 +72,25 @@ class PaneController(
     /** Выделить после загрузки («Показать в папке», только что созданный объект). */
     private var pendingSelect: String? = null
 
-    /** Изменилось, пока панель была не видна: обновить при показе. */
-    var stale = false
+    // У восстановленной фоновой вкладки сразу есть путь, но до первого показа
+    // ей не нужны ни список, ни наблюдатель, ни подключение к серверу.
+    private var visibleTab = initiallyVisible
+    private var stale = !initiallyVisible
+    private var pendingArrange = false
 
     init {
-        load(initial, keepSelection = false)
+        if (initiallyVisible) load(initial, keepSelection = false)
+    }
+
+    fun setVisible(visible: Boolean) {
+        visibleTab = visible
+        if (!visible) return
+        if (stale) refresh() else if (pendingArrange) publish()
+    }
+
+    /** Несколько изменений скрытой папки требуют одного чтения при возврате. */
+    fun invalidate() {
+        if (visibleTab) refresh() else stale = true
     }
 
     fun open(target: Location) = open(target, select = null)
@@ -120,6 +135,7 @@ class PaneController(
 
     private fun load(target: Location, keepSelection: Boolean, select: String? = null) {
         stale = false
+        pendingArrange = false
         pendingSelect = select
         loadJob?.cancel()
         pruneJob?.cancel()
@@ -187,7 +203,7 @@ class PaneController(
             watchedKey = target.key
             @OptIn(FlowPreview::class)
             env.changes(target)?.let { flow ->
-                watchJob = scope.launch { flow.debounce(400).collect { refresh(keepSelection = true) } }
+                watchJob = scope.launch { flow.debounce(400).collect { invalidate() } }
             }
         }
     }
@@ -214,9 +230,12 @@ class PaneController(
     }
 
     /** Пересобрать видимый список (сортировка/скрытые/фильтр) — вне главного потока. */
-    fun rearrange() = publish()
+    fun rearrange() {
+        if (visibleTab) publish() else pendingArrange = true
+    }
 
     private fun publish() {
+        pendingArrange = false
         val current = content ?: return
         arrangeJob?.cancel()
         val source = current.listing.items

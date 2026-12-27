@@ -35,6 +35,39 @@ class PaneControllerInvariantTest {
     private suspend fun PaneController.ready() = withTimeout(5_000) { state.first { !it.loading } }
 
     @Test
+    fun `a hidden pane coalesces changes and applies the current view on return`() = runBlocking {
+        var loads = 0
+        var prefs = ViewPrefs()
+        val pane = PaneController(1, a, this, env {
+            loads++
+            Listing(listOf(item("/a/.$loads"), item("/a/test")))
+        }) { prefs }
+        try {
+            pane.ready()
+            pane.selectAll()
+            pane.setVisible(false)
+            repeat(80) { pane.invalidate() }
+            prefs = prefs.copy(showHidden = true)
+            pane.rearrange()
+            yield()
+            assertEquals(1, loads)
+            pane.setVisible(true)
+            val after = pane.ready()
+            assertEquals(2, loads)
+            assertEquals(listOf(".2", "test"), after.items!!.map { it.name })
+            assertEquals(setOf("/a/test"), after.selected)
+            pane.setVisible(false)
+            prefs = prefs.copy(showHidden = false)
+            pane.rearrange()
+            pane.setVisible(true)
+            withTimeout(5_000) { pane.state.first { it.hidden == 1 } }
+            assertEquals(2, loads)
+        } finally {
+            pane.dispose()
+        }
+    }
+
+    @Test
     fun `a pending directory never inherits rows counts or selection from the previous directory`() = runBlocking {
         val gate = CompletableDeferred<Unit>()
         val environment = env { location ->

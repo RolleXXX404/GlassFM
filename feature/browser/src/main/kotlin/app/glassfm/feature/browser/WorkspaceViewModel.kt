@@ -143,9 +143,10 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     init {
         val saved = if (start.location == null && start.persistTabs && env.settings.value.restoreTabs) env.savedTabs() else null
         if (saved != null && saved.paths.isNotEmpty()) {
-            val restored = saved.paths.map { newTab(Location.Folder(it)) }
+            val active = saved.active.takeIf { it in saved.paths.indices } ?: 0
+            val restored = saved.paths.mapIndexed { i, path -> newTab(Location.Folder(path), visible = i == active) }
             tabs.value = restored
-            activeTab.value = restored.getOrElse(saved.active) { restored.first() }.id
+            activeTab.value = restored[active].id
         } else {
             val tab = newTab(start.location ?: Location.Folder(env.homePath))
             tabs.value = listOf(tab)
@@ -174,13 +175,18 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             .combine(modes) { ui, m -> ui.copy(pick = m.pick, incoming = m.incoming) }
             .stateIn(viewModelScope, SharingStarted.Eagerly, initialUi())
 
-        // Вид меняется — панели пересобирают списки.
+        // Смена сетки и миниатюр не меняет порядок строк. Счётчики папок, напротив,
+        // приходят из файловой системы и при переключении требуют нового листинга.
+        var last = env.settings.value
         viewModelScope.launch {
-            var last = env.settings.value.view
             env.settings.collect { s ->
-                if (s.view != last) {
-                    last = s.view
-                    controllers.values.forEach { it.rearrange() }
+                val counts = s.folderCounts != last.folderCounts
+                val order = s.view.sort != last.view.sort || s.view.showHidden != last.view.showHidden
+                last = s
+                if (counts || order) for (controller in controllers.values) {
+                    val folder = controller.location as? Location.Folder
+                    if (counts && folder != null && !Paths.isRemote(folder.path)) controller.invalidate()
+                    else if (order) controller.rearrange()
                 }
             }
         }
@@ -226,9 +232,9 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
 
     // ------------------------------------------------------------------ панели и вкладки
 
-    private fun newPane(location: Location): Long {
+    private fun newPane(location: Location, visible: Boolean = true): Long {
         val id = ids.getAndIncrement()
-        val controller = PaneController(id, location, viewModelScope, paneEnv) { env.settings.value.view }
+        val controller = PaneController(id, location, viewModelScope, paneEnv, visible) { env.settings.value.view }
         controllers[id] = controller
         collectors[id] = viewModelScope.launch { controller.state.collect { s -> paneStates.update { it + (id to s) } } }
         paneStates.update { it + (id to controller.state.value) }
@@ -241,8 +247,8 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         paneStates.update { it - id }
     }
 
-    private fun newTab(location: Location): TabUi {
-        val pane = newPane(location)
+    private fun newTab(location: Location, visible: Boolean = true): TabUi {
+        val pane = newPane(location, visible)
         return TabUi(ids.getAndIncrement(), listOf(pane), pane)
     }
 
@@ -522,10 +528,9 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     }
 
     private fun addTab(location: Location) {
-        closeSearchUi()
         val t = newTab(location)
         tabs.update { it + t }
-        activeTab.value = t.id
+        selectTab(t.id)
     }
 
     private fun closeTab(id: Long) {
@@ -535,17 +540,19 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         val rest = list.filterIndexed { i, _ -> i != index }
         // Порядок важен: сначала активная вкладка и список, потом панели — экран не должен
         // увидеть вкладку, которой уже нет, или панель, которую уже убрали.
-        if (activeTab.value == id) activeTab.value = rest[(index - 1).coerceAtLeast(0)].id
+        if (activeTab.value == id) selectTab(rest[(index - 1).coerceAtLeast(0)].id)
         tabs.value = rest
         list[index].panes.forEach(::disposePane)
-        closeSearchUi()
     }
 
     private fun selectTab(id: Long) {
         if (id == activeTab.value) return
+        val next = tabs.value.firstOrNull { it.id == id } ?: return
         closeSearchUi()
+        pathEdit.value = null
+        tab.panes.forEach { controllers[it]?.setVisible(false) }
         activeTab.value = id
-        tab.panes.mapNotNull { controllers[it] }.filter { it.stale }.forEach { it.refresh() }
+        next.panes.forEach { controllers[it]?.setVisible(true) }
     }
 
     private fun toggleSplit() {
@@ -748,13 +755,11 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     }
 
     private fun refreshAfterOp() {
-        val visible = tab.panes.toSet()
-        controllers.forEach { (id, c) ->
+        controllers.values.forEach { c ->
             when {
                 // Поиск не перезапускаем (по содержимому всего хранилища это долго) — только убираем исчезнувшее.
                 c.location is Location.Search -> c.pruneMissing { p -> Paths.isRemote(p) || runCatching { env.resolver.vfsFor(p).stat(p) != null }.getOrDefault(true) }
-                id in visible -> c.refresh()
-                else -> c.stale = true
+                else -> c.invalidate()
             }
         }
         env.refreshPlaces()

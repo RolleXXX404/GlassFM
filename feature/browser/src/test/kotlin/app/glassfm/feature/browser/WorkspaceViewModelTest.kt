@@ -49,6 +49,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -148,6 +149,59 @@ class WorkspaceViewModelTest {
     private fun ready(ui: WorkspaceUi) = !ui.activePane.loading && ui.activePane.items != null
 
     private fun item(name: String) = vm.state.value.activePane.items.orEmpty().first { it.name == name }
+
+    @Test
+    fun `restore opens only the active tab and closing it starts the previously hidden one`() {
+        val saved = listOf(root.path, p("Docs"), p("Music"), p("Missing"), p("Music"), root.path, p("Docs"))
+        val observed = CopyOnWriteArrayList<String>()
+        val restored = object : BrowserEnv by env {
+            override val settings = MutableStateFlow(AppSettings(restoreTabs = true))
+            override fun savedTabs() = SavedTabs(saved, 1)
+            override val watcher = DirectoryWatcher { path ->
+                observed += path
+                kotlinx.coroutines.flow.emptyFlow()
+            }
+        }
+        vm = runBlocking(main) { WorkspaceViewModel(restored) }
+        val first = await("активная вкладка") { ready(it) && it.tabs.size == saved.size }
+        assertEquals(saved.map { Location.Folder(it) }, first.tabs.map { first.panes.getValue(it.activePane).location })
+        assertEquals(listOf(p("Docs")), observed.toList())
+        assertEquals(listOf("report.txt"), names(first))
+        act(WsAction.CloseTab(first.activeTabId))
+        await("закрытие активировало соседнюю вкладку") { ready(it) && it.tabs.size == saved.size - 1 && "Docs" in names(it) }
+        act(WsAction.SelectTab(first.tabs[2].id))
+        await("явный переход") { ready(it) && it.activePane.location == Location.Folder(p("Music")) }
+        assertEquals(listOf(p("Docs"), root.path, p("Music")), observed.toList())
+        act(WsAction.SelectTab(first.tabs[0].id))
+        await("уже загруженная вкладка") { ready(it) && it.activeTabId == first.tabs[0].id }
+        assertEquals(3, observed.size)
+    }
+
+    @Test
+    fun `late selection of a closed tab cannot orphan the active pane`() {
+        val original = await("корневая вкладка", ::ready).activeTabId
+        act(WsAction.NewTab(Location.Folder(p("Docs"))))
+        val second = await("вторая вкладка") { ready(it) && it.activeTabId != original }.activeTabId
+        act(WsAction.CloseTab(second))
+        act(WsAction.SelectTab(second))
+        act(WsAction.Open(Location.Folder(p("Music"))))
+        await("вкладка осталась активной") { ready(it) && it.activeTabId == original && it.activePane.location == Location.Folder(p("Music")) }
+    }
+
+    @Test
+    fun `folder count preference updates rows immediately and preserves the selection`() {
+        val local = LocalVfs(countChildren = { env.settings.value.folderCounts })
+        vm = runBlocking(main) { WorkspaceViewModel(object : BrowserEnv by env {
+            override val resolver = VfsResolver { local }
+        }) }
+        val ui = await("число элементов") { ready(it) && it.activePane.items!!.any { row -> row.name == "Docs" && row.childCount == 1 } }
+        act(WsAction.Tap(ui.activePane.id, item("Docs")))
+        env.updateSettings { it.copy(folderCounts = false) }
+        val hidden = await("без подсчёта") { ready(it) && it.activePane.items!!.all { row -> row.childCount == -1 } }
+        assertEquals(setOf(p("Docs")), hidden.activePane.selected)
+        env.updateSettings { it.copy(folderCounts = true) }
+        await("снова считаем") { ready(it) && it.activePane.items!!.any { row -> row.name == "Docs" && row.childCount == 1 } }
+    }
 
     @Test
     fun `two presses on save and a late dismissal consume an incoming share once`() {

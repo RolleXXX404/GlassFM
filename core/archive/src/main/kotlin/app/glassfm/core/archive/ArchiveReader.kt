@@ -47,11 +47,23 @@ object ArchiveReader {
         ArchiveFormat.GZ, ArchiveFormat.BZ2, ArchiveFormat.XZ -> SingleSession(file, format)
     }
 
-    internal fun decompress(input: InputStream, format: ArchiveFormat): InputStream = when (format) {
-        ArchiveFormat.TAR_GZ, ArchiveFormat.GZ -> GzipCompressorInputStream(input, true)
-        ArchiveFormat.TAR_BZ2, ArchiveFormat.BZ2 -> BZip2CompressorInputStream(input, true)
-        ArchiveFormat.TAR_XZ, ArchiveFormat.XZ -> XZCompressorInputStream(input, true)
-        else -> input
+    /** При ошибке в заголовке поток ещё не передан вызывающему коду и его use не сработает. */
+    internal fun decompress(input: InputStream, format: ArchiveFormat): InputStream = try {
+        when (format) {
+            ArchiveFormat.TAR_GZ, ArchiveFormat.GZ -> GzipCompressorInputStream.builder()
+                .setInputStream(input).setDecompressConcatenated(true).get()
+            ArchiveFormat.TAR_BZ2, ArchiveFormat.BZ2 -> BZip2CompressorInputStream(input, true)
+            ArchiveFormat.TAR_XZ, ArchiveFormat.XZ -> XZCompressorInputStream.builder()
+                .setInputStream(input).setDecompressConcatenated(true).get()
+            else -> input
+        }
+    } catch (failure: Throwable) {
+        try {
+            input.close()
+        } catch (closing: Throwable) {
+            if (closing !== failure) failure.addSuppressed(closing)
+        }
+        throw failure
     }
 
     private fun openZip(file: File, password: String?): ArchiveSession {
@@ -245,12 +257,14 @@ private class SevenZSession(private val file: File, private val password: String
             if (e.hasLastModifiedDate) e.lastModifiedDate.time else 0L, sizeKnown = e.size >= 0,
         )
 
-    override val entries: List<ArchiveEntry> = withParents(
-        sevenZ.entries.filter { !it.isAntiItem }.mapNotNull { e ->
+    // Потоковая распаковка обходит записи сама. Отдельная копия оглавления нужна только для списка.
+    override val entries: List<ArchiveEntry> by lazy {
+        withParents(sevenZ.entries.mapNotNull { e ->
+            if (e.isAntiItem) return@mapNotNull null
             val path = EntryNames.normalize(e.name ?: return@mapNotNull null) ?: return@mapNotNull null
             convert(e, path)
-        }
-    )
+        })
+    }
 
     override fun forEach(wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
         val stream = EntryStream()

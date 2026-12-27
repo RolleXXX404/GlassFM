@@ -18,6 +18,7 @@ import org.tukaani.xz.LZMA2Options
 import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.Date
@@ -41,10 +42,19 @@ object ArchiveWriter {
         else -> throw IllegalArgumentException("Формат ${format.label} не записывается")
     }
 
-    internal fun xzPreset(level: CompressionLevel) = when (level) {
-        CompressionLevel.STORE -> 0
-        CompressionLevel.NORMAL -> 3
-        CompressionLevel.MAX -> 5
+    /** В очереди до трёх тяжёлых операций. Оставляем минимум четверть кучи для остальных данных. */
+    internal fun xzOptions(level: CompressionLevel, heapBytes: Long = Runtime.getRuntime().maxMemory()): LZMA2Options {
+        val requested = when (level) {
+            CompressionLevel.STORE -> 0
+            CompressionLevel.NORMAL -> 3
+            CompressionLevel.MAX -> 5
+        }
+        val limitKiB = heapBytes / 4 / 1024
+        for (preset in requested downTo 0) {
+            val options = LZMA2Options(preset)
+            if (options.encoderMemoryUsage <= limitKiB) return options
+        }
+        throw IOException("Недостаточно памяти для сжатия LZMA2 — выберите ZIP")
     }
 }
 
@@ -79,11 +89,12 @@ private class ZipSink(out: OutputStream, private val level: CompressionLevel, pr
 }
 
 private class SevenZSink(file: File, level: CompressionLevel) : ArchiveSink {
+    private val options = if (level == CompressionLevel.STORE) null else ArchiveWriter.xzOptions(level)
     private val sevenZ = SevenZOutputFile(file).apply {
-        if (level == CompressionLevel.STORE) {
+        if (options == null) {
             setContentCompression(SevenZMethod.COPY)
         } else {
-            setContentMethods(listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(ArchiveWriter.xzPreset(level)))))
+            setContentMethods(listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, options)))
         }
     }
 
@@ -119,7 +130,8 @@ private class TarSink(out: OutputStream, format: ArchiveFormat, level: Compressi
         when (format) {
             ArchiveFormat.TAR_GZ -> GzipCompressorOutputStream(b)
             ArchiveFormat.TAR_BZ2 -> BZip2CompressorOutputStream(b)
-            ArchiveFormat.TAR_XZ -> XZCompressorOutputStream(b, ArchiveWriter.xzPreset(level))
+            ArchiveFormat.TAR_XZ -> XZCompressorOutputStream.builder()
+                .setOutputStream(b).setLzma2Options(ArchiveWriter.xzOptions(level)).get()
             else -> b
         }
     }

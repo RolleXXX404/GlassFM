@@ -186,7 +186,12 @@ sealed interface WsDialog {
     data class OpenAs(val item: FileItem) : WsDialog
     data object ViewOptions : WsDialog
     /** [openAfter] — запись, которую открыть, когда пароль введут (иначе архив просто перечитывается). */
-    data class ArchivePassword(val archive: String, val wrong: Boolean, val openAfter: String? = null) : WsDialog
+    data class ArchivePassword(
+        val archive: String,
+        val wrong: Boolean,
+        val openAfter: String? = null,
+        val shareAfter: List<String>? = null,
+    ) : WsDialog
     data object Operations : WsDialog
     data class ItemMenu(val items: List<FileItem>) : WsDialog
     data object Shortcuts : WsDialog
@@ -373,7 +378,7 @@ sealed interface WsAction {
 
 /** Побочные действия, которые выполняет Android-слой. */
 sealed interface WsEvent {
-    data class OpenFile(val path: String, val mime: String? = null, val chooser: Boolean = false) : WsEvent
+    data class OpenFile(val path: String, val mime: String? = null, val chooser: Boolean = false, val readOnly: Boolean = false) : WsEvent
     data class Share(val paths: List<String>) : WsEvent
     data class CopyText(val text: String) : WsEvent
     data class InstallApk(val path: String) : WsEvent

@@ -309,6 +309,43 @@ class ArchiveOperations(
         }
     }
 
+    /**
+     * Для нескольких вложений читаем один снимок и один раз проходим данные архива,
+     * в том числе у сплошных 7z и tar.gz. Отдаём список только целиком, в порядке выбора.
+     */
+    suspend fun extractForShare(archivePath: String, paths: List<String>): List<File> = withContext(Dispatchers.IO) {
+        if (paths.isEmpty()) return@withContext emptyList()
+        if (paths.size == 1) return@withContext listOf(extractForOpen(archivePath, paths.single()))
+        val source = ArchiveSource(archivePath, currentCoroutineContext().job)
+        val catalog = source.catalog()
+        val requested = LinkedHashMap<String, ArchiveEntry>()
+        for (path in paths) {
+            source.checkpoint()
+            requested[path] = catalog[path]?.takeUnless { it.isDirectory }
+                ?: throw IOException("Запись не найдена в архиве")
+        }
+        val copies = HashMap<String, File>()
+        ArchiveReader.open(source.file, format(archivePath), password(archivePath), rar).use { session ->
+            session.forEach({ entry ->
+                source.checkpoint()
+                entry.path in requested
+            }) { entry, data ->
+                if (entry.path in copies) throw IOException("Повтор записи в архиве")
+                val expected = requested.getValue(entry.path)
+                entry.checkHeader(expected)
+                copies[entry.path] = cache.materialize(
+                    source.version, "open/${entry.path}", expected.size.takeIf { expected.sizeKnown }, source::checkpoint,
+                ) { out ->
+                    data.copyChecked(entry, out) { source.checkpoint() }
+                }
+            }
+        }
+        if (copies.size != requested.size) throw IOException("Не все файлы найдены в архиве")
+        source.checkpoint()
+        source.version.requireUnchanged()
+        requested.keys.map { copies.getValue(it) }
+    }
+
     /** Сжатие [sources] в архив [target] выбранного формата. */
     suspend fun compress(
         sources: List<String>,

@@ -554,6 +554,67 @@ class WorkspaceViewModelTest {
     }
 
     @Test
+    fun `sharing an archive keeps the chosen order and opens a prepared copy read only`() {
+        val archive = p("файлы.zip")
+        runBlocking {
+            env.archives.compress(listOf(p("A.txt"), p("b.txt"), p("Docs")), archive, ArchiveFormat.ZIP, CompressionLevel.NORMAL, null, app.glassfm.core.fs.SilentControl())
+        }
+        act(WsAction.Open(Location.Archive(archive)))
+        val state = await("файлы архива") { ready(it) && it.activePane.location == Location.Archive(archive) }
+        val a = item("A.txt")
+        val b = item("b.txt")
+        act(WsAction.Share(listOf(b.path, item("Docs").path, a.path, b.path)))
+        val shared = runBlocking { withTimeout(5_000) { vm.events.first() } } as WsEvent.Share
+        assertEquals(listOf("b", "a"), shared.paths.map { File(it).readText() })
+        act(WsAction.DoubleTap(state.activePane.id, a))
+        val opened = runBlocking { withTimeout(5_000) { vm.events.first() } } as WsEvent.OpenFile
+        assertTrue(opened.readOnly)
+        assertEquals("a", File(opened.path).readText())
+    }
+
+    @Test
+    fun `sharing a missing archive or stale row reports the failure and leaves the workspace usable`() {
+        val archive = p("файлы.zip")
+        runBlocking {
+            env.archives.compress(listOf(p("A.txt"), p("b.txt")), archive, ArchiveFormat.ZIP, CompressionLevel.NORMAL, null, app.glassfm.core.fs.SilentControl())
+        }
+        act(WsAction.Open(Location.Archive(archive)))
+        await("записи архива") { ready(it) && it.activePane.location == Location.Archive(archive) }
+        val a = item("A.txt").path
+        val b = item("b.txt").path
+        act(WsAction.Share(listOf(b, "другой.zip!/файл")))
+        assertTrue(runBlocking { withTimeout(5_000) { vm.events.first() } } is WsEvent.Snack)
+        assertTrue(File(archive).delete())
+        act(WsAction.Share(listOf(a, b)))
+        val error = runBlocking { withTimeout(5_000) { vm.events.first() } }
+        assertTrue(error is WsEvent.Snack && "Не удалось подготовить" in error.text)
+        act(WsAction.Back)
+        await("возврат после ошибки") { ready(it) && it.activePane.location == Location.Folder(root.path) }
+    }
+
+    @Test
+    fun `a password retry shares the same entries once and ignores a different archive`() {
+        val archive = p("файлы.zip")
+        runBlocking {
+            env.archives.compress(listOf(p("A.txt"), p("b.txt")), archive, ArchiveFormat.ZIP, CompressionLevel.NORMAL, "пример", app.glassfm.core.fs.SilentControl())
+        }
+        env.archives.rememberPassword(archive, "ошибка")
+        act(WsAction.Open(Location.Archive(archive)))
+        await("открытое оглавление") { ready(it) && it.activePane.location == Location.Archive(archive) }
+        val paths = listOf(item("b.txt").path, item("A.txt").path)
+        act(WsAction.Share(paths))
+        val prompt = await("пароль для отправки") { it.dialog is WsDialog.ArchivePassword }
+        assertEquals(paths, (prompt.dialog as WsDialog.ArchivePassword).shareAfter)
+        act(WsAction.ArchivePassword(p("другой.zip"), "пример"))
+        act(WsAction.ArchivePassword(archive, "пример"))
+        act(WsAction.ArchivePassword(archive, "пример"))
+        val shared = runBlocking { withTimeout(5_000) { vm.events.first() } } as WsEvent.Share
+        assertEquals(listOf("b", "a"), shared.paths.map { File(it).readText() })
+        act(WsAction.RequestStorageAccess)
+        assertEquals(WsEvent.RequestStorageAccess, runBlocking { withTimeout(5_000) { vm.events.first() } })
+    }
+
+    @Test
     fun `new folder appears selected`() {
         await("листинг") { ready(it) && names(it).isNotEmpty() }
         act(WsAction.Create(folder = true, name = "Новая папка"))

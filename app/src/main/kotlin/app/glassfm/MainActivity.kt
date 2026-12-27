@@ -385,7 +385,7 @@ class MainActivity : ComponentActivity() {
     ) {
         val opener = graph.opener
         when (e) {
-            is WsEvent.OpenFile -> lifecycleScope.launch { opener.open(e.path, e.mime, e.chooser) }
+            is WsEvent.OpenFile -> lifecycleScope.launch { opener.open(e.path, e.mime, e.chooser, e.readOnly) }
             is WsEvent.Share -> lifecycleScope.launch { opener.share(e.paths) }
             is WsEvent.CopyText -> opener.copyText(e.text)
             is WsEvent.InstallApk -> lifecycleScope.launch { opener.installApk(e.path) }

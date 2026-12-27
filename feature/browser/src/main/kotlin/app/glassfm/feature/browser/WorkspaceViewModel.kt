@@ -355,10 +355,16 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             is WsAction.Compress -> compress(a)
             is WsAction.Extract -> extract(a)
             is WsAction.ArchivePassword -> {
+                val request = dialog.value as? WsDialog.ArchivePassword ?: return
+                if (request.archive != a.archive || request.openAfter != a.openAfter) return
                 closeDialog()
                 if (a.password != null) {
                     env.archives.rememberPassword(a.archive, a.password)
-                    if (a.openAfter != null) openArchiveEntry(a.archive, a.openAfter) else pane.refresh()
+                    when {
+                        request.shareAfter != null -> share(request.shareAfter)
+                        a.openAfter != null -> openArchiveEntry(a.archive, a.openAfter)
+                        else -> pane.refresh()
+                    }
                 }
             }
             WsAction.Undo -> undo()
@@ -379,7 +385,10 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             is WsAction.AskNew -> askNew(a.folder)
 
             is WsAction.Share -> share(selection(a.paths))
-            is WsAction.OpenWith -> { closeDialog(); emit(WsEvent.OpenFile(a.path, a.mime, chooser = true)) }
+            is WsAction.OpenWith -> {
+                closeDialog()
+                emit(WsEvent.OpenFile(a.path, a.mime, chooser = true, readOnly = pane.location == Location.Trash))
+            }
             is WsAction.CopyPath -> {
                 val paths = selection(a.paths).ifEmpty { listOfNotNull(pane.location.folderPath) }
                 if (paths.isNotEmpty()) {
@@ -607,7 +616,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         val p = pick.value
         when {
             p != null -> emit(WsEvent.Picked(listOf(item.path)))
-            item.trash != null -> emit(WsEvent.OpenFile(item.path))
+            item.trash != null -> emit(WsEvent.OpenFile(item.path, readOnly = true))
             item.extension == "apk" -> emit(WsEvent.InstallApk(item.path))
             ArchiveFormat.detect(item.name) != null && item.category != app.glassfm.core.model.FileCategory.APPS -> {
                 closeSearchUi()
@@ -639,7 +648,8 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     /** Пробел или «Просмотр»: один файл — с соседями по папке; несколько — именно они. */
     private fun quickLook(paths: List<String>) {
         val items = paneUi.items.orEmpty()
-        val chosen = items.filter { it.path in paths && !it.isDirectory && FileTypes.viewKind(it.name) != null }
+        val requested = paths.toHashSet()
+        val chosen = items.filter { it.path in requested && !it.isDirectory && FileTypes.viewKind(it.name) != null }
         when {
             chosen.isEmpty() -> snack("Это встроенный просмотр не покажет — откройте файл в другом приложении")
             chosen.size == 1 -> openViewer(items, chosen.single().path)
@@ -656,7 +666,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
                 if (env.settings.value.builtInViewer && FileTypes.viewKind(Paths.name(inner)) != null) {
                     openViewer(paneUi.items.orEmpty(), entry)
                 } else {
-                    emit(WsEvent.OpenFile(file.path))
+                    emit(WsEvent.OpenFile(file.path, readOnly = true))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -935,7 +945,8 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         if (paths.isEmpty()) return
         if (pane.location is Location.Archive) return snack("Архив открыт только для чтения")
         if (!confirmed && env.settings.value.confirmPermanentDelete) {
-            dialog.value = WsDialog.ConfirmDelete(paths, paths.map { p -> paneUi.items.orEmpty().firstOrNull { it.path == p }?.name ?: Paths.name(p) })
+            val known = selectedRows(paths)
+            dialog.value = WsDialog.ConfirmDelete(paths, paths.map { known[it]?.name ?: Paths.name(it) })
             return
         }
         closeDialog()
@@ -1078,14 +1089,14 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     }
 
     private fun askRename(paths: List<String>) {
-        val items = paneUi.items.orEmpty().filter { it.path in paths }
+        val items = selectedRows(paths).values.toList()
         if (items.isEmpty() || !canModifyHere()) return
         dialog.value = if (items.size == 1) WsDialog.Rename(items.single()) else WsDialog.BatchRename(items)
     }
 
     private fun askCompress(paths: List<String>) {
         if (paths.isEmpty() || !canModifyHere()) return
-        val items = paneUi.items.orEmpty().filter { it.path in paths }
+        val items = selectedRows(paths).values.toList()
         val base = when {
             items.size == 1 -> Names.split(items.single().name, items.single().isDirectory).first
             else -> (pane.location as? Location.Folder)?.path?.let(Paths::name)?.takeIf { it != "/" } ?: "Архив"
@@ -1115,16 +1126,48 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         dialog.value = WsDialog.NewItem(folder, Names.unique(base, folder) { it.lowercase() in taken })
     }
 
+    /** Один проход по панели без полного индекса каталога и повторного поиска для каждого пути. */
+    private fun selectedRows(paths: List<String>): Map<String, FileItem> {
+        if (paths.isEmpty()) return emptyMap()
+        val wanted = paths.toHashSet()
+        val rows = LinkedHashMap<String, FileItem>()
+        for (row in paneUi.items.orEmpty()) {
+            if (row.path in wanted) rows[row.path] = row
+            if (rows.size == wanted.size) break
+        }
+        return rows
+    }
+
     private fun share(paths: List<String>) {
-        val files = paths.filter { p -> paneUi.items.orEmpty().firstOrNull { it.path == p }?.isDirectory != true }
-        when {
-            files.isEmpty() -> snack("Папки нельзя отправить — сожмите их в архив")
-            pane.location is Location.Archive -> viewModelScope.launch {
-                val loc = pane.location as Location.Archive
-                val local = files.mapNotNull { ArchivePaths.split(it)?.second }.map { env.archives.extractForOpen(loc.archivePath, it).path }
-                emit(WsEvent.Share(local))
+        if (paths.isEmpty()) return
+        val rows = selectedRows(paths)
+        val files = paths.distinct().filter { path ->
+            val row = rows[path] ?: return snack("Список изменился — выберите файлы заново")
+            !row.isDirectory
+        }
+        if (files.isEmpty()) return snack("Папки нельзя отправить — сожмите их в архив")
+        val source = pane
+        val loc = source.location as? Location.Archive ?: return emit(WsEvent.Share(files))
+        val entries = files.map { path ->
+            val entry = ArchivePaths.split(path)
+            if (entry == null || entry.first != loc.archivePath) return snack("Откройте архив и выберите файлы заново")
+            entry.second
+        }
+        viewModelScope.launch {
+            try {
+                val local = env.archives.extractForShare(loc.archivePath, entries)
+                emit(WsEvent.Share(local.map { it.path }))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: app.glassfm.core.archive.PasswordRequiredException) {
+                if (pane === source && source.location == loc && dialog.value == null) {
+                    dialog.value = WsDialog.ArchivePassword(loc.archivePath, e.wrong, shareAfter = files)
+                } else {
+                    snack("Для отправки вернитесь к архиву и введите пароль")
+                }
+            } catch (e: Exception) {
+                snack("Не удалось подготовить файлы. ${e.humanMessage()}")
             }
-            else -> emit(WsEvent.Share(files))
         }
     }
 

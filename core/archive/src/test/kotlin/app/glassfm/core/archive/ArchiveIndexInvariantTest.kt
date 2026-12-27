@@ -93,6 +93,88 @@ class ArchiveIndexInvariantTest {
     }
 
     @Test
+    fun `streamed parent directories match the catalog including late explicit parents`() {
+        val rar = tmp.newFile("папки.rar")
+        val rows = listOf("а/б/в/1", "а/г/2", "а/б/в", "а/г/3", "д/е/ж/4", "д/е/з/5", "щ")
+        val random = kotlin.random.Random(1371)
+        repeat(24) {
+            val paths = rows.shuffled(random)
+            var opens = 0
+            val backend = object : RarBackend {
+                override fun open(file: File, password: String?): RarReader {
+                    opens++
+                    return object : RarReader {
+                        var index = 0
+                        override fun next(): RarHeader? {
+                            val path = paths.getOrNull(index++) ?: return null
+                            return RarHeader(path, path == "а/б/в", false, false, 0, index.toLong())
+                        }
+                        override fun skip() = Unit
+                        override fun close() = Unit
+                        override fun stream(sink: (ByteArray, Int) -> Unit) = Unit
+                    }
+                }
+            }
+            val expected = ArchiveReader.open(rar, ArchiveFormat.RAR, null, backend).use { it.entries }
+            val actual = mutableListOf<ArchiveEntry>()
+            ArchiveReader.open(rar, ArchiveFormat.RAR, null, backend).use { session ->
+                session.forEach({ true }) { entry, _ -> actual += entry }
+            }
+            assertEquals(expected, actual)
+            assertEquals(2, opens)
+        }
+    }
+
+    @Test
+    fun `sharing reads data once for all entries preserves order and never returns a partial list`() = runTest {
+        val rar = tmp.newFile("пакет.rar")
+        var opens = 0
+        val reads = mutableListOf<Int>()
+        val backend = object : RarBackend {
+            override fun open(file: File, password: String?) = object : RarReader {
+                var index = 0
+                val pass = ++opens
+                override fun next(): RarHeader? {
+                    if (++index > 100) return null
+                    if (pass == 3 && index == 100) return null
+                    return RarHeader("file$index", false, false, false, 1, 0)
+                }
+                override fun skip() = Unit
+                override fun close() = Unit
+                override fun stream(sink: (ByteArray, Int) -> Unit) {
+                    reads.add(index)
+                    sink(byteArrayOf(index.toByte()), 1)
+                }
+            }
+        }
+        val ops = engine(backend)
+        val order = (1..99 step 2).shuffled(kotlin.random.Random(128))
+        val selection = order.map { "file$it" }
+        val files = ops.extractForShare(rar.path, selection + selection.first())
+        assertEquals(order, files.map { it.readBytes().single().toInt() })
+        assertEquals(2, opens) // оглавление и один проход с данными
+        assertEquals(order.sorted(), reads)
+        val missing = runCatching { ops.extractForShare(rar.path, listOf("file2", "file100")) }
+        assertTrue(missing.exceptionOrNull() is IOException)
+    }
+
+    @Test
+    fun `sharing validates the entire selection before creating any cached file`() = runTest {
+        val zip = archive("фото/a.jpg", "фото/b.jpg", "лишнее.txt")
+        val cache = tmp.newFolder()
+        val vfs = LocalVfs()
+        val ops = ArchiveOperations(VfsResolver { vfs }, cache)
+        for (invalid in listOf("фото", "отсутствует", "../другое", "фото/../лишнее.txt")) {
+            val error = runCatching { ops.extractForShare(zip.path, listOf("фото/a.jpg", invalid)) }
+            assertTrue(invalid, error.exceptionOrNull() is IOException)
+            assertTrue(cache.list()!!.isEmpty())
+        }
+        val entries = listOf("фото/b.jpg", "фото/a.jpg")
+        assertEquals(entries, ops.extractForShare(zip.path, entries).map { it.readText() })
+        assertEquals(entries.reversed(), ops.extractForShare(zip.path, entries.reversed()).map { it.readText() })
+    }
+
+    @Test
     fun `password retry does not prompt for or extract completed files again`() = runTest {
         val rar = tmp.newFile("два.rar")
         var firstReads = 0

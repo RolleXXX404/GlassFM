@@ -48,22 +48,27 @@ class FileOpener(private val context: Context, private val resolver: VfsResolver
         Handout(copy, original = false)
     }
 
-    suspend fun uriFor(path: String): Uri = FileProvider.getUriForFile(context, authority, localFile(path))
+    suspend fun uriFor(path: String): Uri = withContext(Dispatchers.IO) {
+        FileProvider.getUriForFile(context, authority, localFile(path))
+    }
 
-    suspend fun open(path: String, mime: String? = null, chooser: Boolean = false) {
-        val handout = try {
-            resolve(path)
+    suspend fun open(path: String, mime: String? = null, chooser: Boolean = false, readOnly: Boolean = false) {
+        val (uri, writable) = try {
+            withContext(Dispatchers.IO) {
+                val handout = resolve(path)
+                val uri = FileProvider.getUriForFile(context, authority, handout.file)
+                uri to (handout.original && !readOnly && handout.file.canWrite())
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             toast(e.message ?: "Не удалось открыть")
             return
         }
-        val uri = FileProvider.getUriForFile(context, authority, handout.file)
         val type = mime ?: Mime.of(Paths.name(path))
-        // Запись — только в сам файл. Копию (из сети, архива, Android/data) отдаём на чтение:
-        // иначе редактор «сохранит» правки в кэш, и они молча пропадут.
-        val grant = if (handout.original) Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION else Intent.FLAG_GRANT_READ_URI_PERMISSION
+        // Записи архива могут прийти уже распакованными. Такую копию, как и файл
+        // из корзины, открываем только для чтения, даже если локальный путь доступен.
+        val grant = if (writable) Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION else Intent.FLAG_GRANT_READ_URI_PERMISSION
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(grant)
         start(if (chooser) Intent.createChooser(intent, Paths.name(path)) else intent, "Нет приложения для этого файла — попробуйте «Открыть с помощью…»")
     }
@@ -97,7 +102,7 @@ class FileOpener(private val context: Context, private val resolver: VfsResolver
             start(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()), "Настройка недоступна")
             return
         }
-        open(path, "application/vnd.android.package-archive")
+        open(path, "application/vnd.android.package-archive", readOnly = true)
     }
 
     fun copyText(text: String) {

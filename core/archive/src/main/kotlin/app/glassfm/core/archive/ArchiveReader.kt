@@ -120,10 +120,31 @@ private class EntryStream {
     }
 }
 
-/** Достроенные папки: их нет среди записей архива, но создать их тоже нужно. */
-private fun ArchiveSession.syntheticDirs(seen: Set<String>, wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
-    for (entry in entries) {
-        if (entry.isDirectory && entry.path !in seen && wanted(entry)) use(entry, NoData)
+/**
+ * У потоковых архивов обращение к entries после чтения данных может заново
+ * распаковать весь TAR или открыть RAR. Собираем недостающие родительские
+ * папки в том же проходе. Явная запись может встретиться позже дочерней.
+ */
+private class MissingParents {
+    private val known = HashSet<String>()
+    private val pending = LinkedHashMap<String, Long>()
+
+    fun record(entry: ArchiveEntry) {
+        known += entry.path
+        pending.remove(entry.path)
+        val parent = entry.path.substringBeforeLast('/', "")
+        if (parent.isNotEmpty() && parent !in known) pending.putIfAbsent(parent, entry.modifiedMs)
+    }
+
+    fun emit(wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
+        for ((parent, modified) in pending) {
+            var path = parent
+            while (path.isNotEmpty() && known.add(path)) {
+                val entry = ArchiveEntry(path, isDirectory = true, size = 0, modifiedMs = modified)
+                if (wanted(entry)) use(entry, NoData)
+                path = path.substringBeforeLast('/', "")
+            }
+        }
     }
 }
 
@@ -233,13 +254,13 @@ private class SevenZSession(private val file: File, private val password: String
 
     override fun forEach(wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
         val stream = EntryStream()
-        val seen = HashSet<String>()
+        val parents = MissingParents()
         while (true) {
             val e = sevenZ.nextEntry ?: break
             if (e.isAntiItem) continue
             val path = EntryNames.normalize(e.name ?: continue) ?: continue
             val entry = convert(e, path)
-            seen += path
+            parents.record(entry)
             if (!wanted(entry)) continue
             if (entry.isDirectory || !e.hasStream()) {
                 use(entry, NoData)
@@ -255,7 +276,7 @@ private class SevenZSession(private val file: File, private val password: String
                 throw x.cause as? IOException ?: x
             }
         }
-        syntheticDirs(seen, wanted, use)
+        parents.emit(wanted, use)
     }
 
     override fun close() = sevenZ.close()
@@ -283,16 +304,16 @@ private class TarSession(private val file: File, private val format: ArchiveForm
 
     override fun forEach(wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
         val blocks = EntryStream()
-        val seen = HashSet<String>()
+        val parents = MissingParents()
         stream().use { tar ->
             while (true) {
                 val e = tar.nextEntry ?: break
                 val entry = convert(e) ?: continue
-                seen += entry.path
+                parents.record(entry)
                 if (wanted(entry)) use(entry, if (entry.isDirectory) NoData else blocks.data(tar))
             }
         }
-        syntheticDirs(seen, wanted, use)
+        parents.emit(wanted, use)
     }
 
     override fun close() = Unit
@@ -337,17 +358,16 @@ private class RarSession(private val file: File, private val password: String?, 
     }
 
     override fun forEach(wanted: (ArchiveEntry) -> Boolean, use: (ArchiveEntry, EntryData) -> Unit) {
-        val seen = HashSet<String>()
+        val parents = MissingParents()
         backend.open(file, password).use { r ->
             while (true) {
                 val h = r.next() ?: break
                 val entry = convert(h)
+                if (entry != null) parents.record(entry)
                 if (entry == null || !wanted(entry)) {
-                    entry?.let { seen += it.path }
                     r.skip()
                     continue
                 }
-                seen += entry.path
                 if (entry.isDirectory) {
                     use(entry, NoData)
                     r.skip()
@@ -364,7 +384,7 @@ private class RarSession(private val file: File, private val password: String?, 
                 if (!taken) r.skip()
             }
         }
-        syntheticDirs(seen, wanted, use)
+        parents.emit(wanted, use)
     }
 
     override fun close() = Unit

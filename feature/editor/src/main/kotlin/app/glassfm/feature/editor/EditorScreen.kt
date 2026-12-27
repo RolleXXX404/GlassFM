@@ -83,6 +83,7 @@ sealed interface EditorAction {
     data object Back : EditorAction
     data object Save : EditorAction
     data object SaveAndClose : EditorAction
+    data object SaveUtf8 : EditorAction
     data object Discard : EditorAction
     data object DismissAsk : EditorAction
     data object Overwrite : EditorAction
@@ -339,6 +340,19 @@ private fun EditorPrompts(state: EditorState, onAction: (EditorAction) -> Unit) 
                 DialogButton("Не сохранять", { onAction(EditorAction.Discard) }, danger = true)
             },
         ) { Text("В «${state.name}» есть несохранённые правки.", color = GlassColors.TextMid) }
+    }
+    if (state.askUtf8) {
+        GlassDialog(
+            title = "Сохранить в UTF-8?",
+            onDismiss = dismiss,
+            confirm = { DialogButton("Сохранить в UTF-8", { onAction(EditorAction.SaveUtf8) }, accent = true) },
+            dismiss = { DialogButton("Отмена", dismiss) },
+        ) {
+            Text(
+                "В Windows-1251 нет некоторых символов из текста. В UTF-8 они сохранятся. Старые программы могут прочитать файл неверно.",
+                color = GlassColors.TextMid,
+            )
+        }
     }
     if (state.changedOnDisk) {
         GlassDialog(

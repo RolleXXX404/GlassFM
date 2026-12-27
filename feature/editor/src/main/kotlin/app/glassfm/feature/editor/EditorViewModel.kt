@@ -45,6 +45,8 @@ data class EditorState(
     val askSave: Boolean = false,
     /** Файл изменили снаружи после открытия: сохранение ждёт решения «перезаписать?». */
     val changedOnDisk: Boolean = false,
+    /** Символы вне Windows-1251 требуют явной смены кодировки. */
+    val askUtf8: Boolean = false,
 )
 
 internal fun EditorState.afterSave(current: CharSequence, saved: String) =
@@ -66,7 +68,8 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
 
     private val files = EditorFiles(resolver)
     private var stamp: EditorFiles.Stamp? = null
-    private var closeAfterOverwrite = false
+    private data class SaveRequest(val format: TextFormat, val thenClose: Boolean)
+    private var pendingSave: SaveRequest? = null
 
     init {
         load()
@@ -122,29 +125,39 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
         }
     }
 
-    fun save(thenClose: Boolean = false, overwrite: Boolean = false) {
+    fun save(thenClose: Boolean = false) {
         val s = _state.value
-        val format = s.format ?: return
+        if (s.askUtf8 || s.changedOnDisk) return
+        save(SaveRequest(s.format ?: return, thenClose), overwrite = false)
+    }
+
+    private fun save(request: SaveRequest, overwrite: Boolean) {
+        val s = _state.value
         if (s.readOnly || s.saving) return
-        _state.update { it.copy(saving = true, askSave = false, changedOnDisk = false) }
+        val (format, thenClose) = request
+        pendingSave = null
+        _state.update { it.copy(saving = true, askSave = false, changedOnDisk = false, askUtf8 = false) }
         val content = text.text.toString()
         viewModelScope.launch {
             try {
                 val saved = withContext(Dispatchers.IO) { files.save(s.path, TextCodec.encode(content, format), stamp, overwrite) }
                 if (saved == null) {
-                    closeAfterOverwrite = thenClose
+                    pendingSave = request
                     _state.update { it.copy(saving = false, changedOnDisk = true) }
                     return@launch
                 }
                 stamp = saved
                 original = content
                 // Пока шла запись, пользователь мог продолжить правку.
-                val updated = _state.value.afterSave(text.text, content)
+                val updated = _state.value.afterSave(text.text, content).copy(format = format)
                 _state.value = updated
                 _events.send(EditorEvent.Message("Сохранено"))
                 if (thenClose && !updated.modified) _events.send(EditorEvent.Close)
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: EncodingConflict) {
+                pendingSave = request.copy(format = format.copy(charset = "UTF-8", bom = false))
+                _state.update { it.copy(saving = false, askUtf8 = true) }
             } catch (e: Exception) {
                 _state.update { it.copy(saving = false) }
                 _events.send(EditorEvent.Message("Не сохранено: ${e.humanMessage()}"))
@@ -153,12 +166,20 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
     }
 
     /** «Перезаписать» в ответ на чужие правки. */
-    fun overwrite() = save(thenClose = closeAfterOverwrite, overwrite = true)
+    fun overwrite() {
+        if (_state.value.changedOnDisk) pendingSave?.let { save(it, overwrite = true) }
+    }
+
+    /** Смена кодировки не разрешает затереть внешние правки. */
+    fun saveUtf8() {
+        if (_state.value.askUtf8) pendingSave?.let { save(it, overwrite = false) }
+    }
 
     /** «Назад»: с несохранёнными правками — вопрос. */
     fun requestClose() {
         val s = _state.value
         when {
+            s.askUtf8 || s.changedOnDisk || s.askSave -> dismissAsk()
             s.findOpen -> toggleFind()
             s.saving -> return
             !s.readOnly && !s.loading && !text.text.contentEquals(original) -> _state.update { it.copy(askSave = true) }
@@ -171,7 +192,10 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
         _events.trySend(EditorEvent.Close)
     }
 
-    fun dismissAsk() = _state.update { it.copy(askSave = false, changedOnDisk = false) }
+    fun dismissAsk() {
+        pendingSave = null
+        _state.update { it.copy(askSave = false, changedOnDisk = false, askUtf8 = false) }
+    }
 
     fun toggleWrap() = _state.update { it.copy(wrap = !it.wrap) }
 

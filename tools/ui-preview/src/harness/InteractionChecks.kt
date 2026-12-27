@@ -59,6 +59,10 @@ import app.glassfm.feature.browser.WorkspaceScreen
 import app.glassfm.feature.browser.WorkspaceScrollState
 import app.glassfm.feature.browser.WsAction
 import app.glassfm.feature.browser.WsDialog
+import app.glassfm.feature.editor.EditorAction
+import app.glassfm.feature.editor.EditorScreen
+import app.glassfm.feature.editor.EditorState
+import app.glassfm.feature.editor.TextFormat
 import app.glassfm.feature.settings.SettingsInfo
 import app.glassfm.feature.settings.SettingsScreen
 import app.glassfm.feature.viewer.PlayerUi
@@ -620,12 +624,33 @@ private fun duplicateChecks() {
     println("OK • выбор копий, отдельное подтверждение и начальный фокус на отмене с пульта")
 }
 
+private fun encodingChecks() {
+    val state = EditorState("$HOME/note.txt", loading = false, modified = true, askUtf8 = true,
+        format = TextFormat("windows-1251", false, "\r\n"))
+    val actions = mutableListOf<EditorAction>()
+    Screen(320, 570) {
+        EditorScreen(
+            state, androidx.compose.runtime.remember { androidx.compose.foundation.text.input.TextFieldState("Текст 🌅") },
+            { actions += it }, snack(),
+        )
+    }.use { screen ->
+        screen.settle()
+        check(actions.isEmpty())
+        screen.tap("Отмена")
+        check(actions == listOf(EditorAction.DismissAsk))
+        actions.clear()
+        screen.tap("Сохранить в UTF-8")
+        check(actions == listOf(EditorAction.SaveUtf8))
+    }
+    println("OK • смена Windows-1251 на UTF-8 требует отдельного согласия")
+}
+
 private fun lineViewerChecks() {
     val rows = app.glassfm.feature.editor.IndexedLines.build("Начало\n" + "Ж".repeat(160_000) + "\nКонец файла")
-    val state = app.glassfm.feature.editor.EditorState("$HOME/events.log", loading = false, readOnly = true,
-        format = app.glassfm.feature.editor.TextFormat("UTF-8", false, "\n"), wrap = false, lines = rows)
+    val state = EditorState("$HOME/events.log", loading = false, readOnly = true,
+        format = TextFormat("UTF-8", false, "\n"), wrap = false, lines = rows)
     Screen {
-        app.glassfm.feature.editor.EditorScreen(
+        EditorScreen(
             state, androidx.compose.runtime.remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack(),
         )
     }.use { screen ->
@@ -672,6 +697,8 @@ internal fun checkInteractions() {
     duplicateChecks()
     seekChecks()
     lineViewerChecks()
+    encodingChecks()
+    editorSaveChecks()
     serverChecks()
     passwordChecks()
     reflectionChecks()

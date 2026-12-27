@@ -528,6 +528,13 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "editor-error" to Scenario {
             EditorScreen(EditorState("$HOME/Сценарий.txt", loading = false, error = "Не удалось прочитать файл"), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
         },
+        "editor-encoding" to Scenario(w = 320, h = 620, fontScale = 1.25f) {
+            EditorScreen(
+                EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("windows-1251", false, "\r\n"),
+                    modified = true, askUtf8 = true),
+                remember { androidx.compose.foundation.text.input.TextFieldState("Встречаем рассвет 🌅") }, {}, snack(),
+            )
+        },
         "editor-conflict" to Scenario {
             EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), modified = true, changedOnDisk = true), remember { editorText() }, {}, snack())
         },

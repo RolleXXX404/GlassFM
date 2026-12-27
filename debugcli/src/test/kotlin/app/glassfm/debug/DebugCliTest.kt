@@ -29,6 +29,22 @@ class DebugCliTest {
     }
 
     @Test
+    fun editorCheckDistinguishesMixedNewlinesFromInvalidEncoding() {
+        val file = tmp.newFile().apply { writeText("a\rb\r\nc\nd") }
+        val report = Report("text")
+        Tools.text(report, file.path)
+        val mixed = report.checks.single()
+        assertTrue(mixed.findings.isEmpty())
+        assertEquals("MIXED", mixed.details["line_ending"])
+        assertEquals(4, mixed.details["lines"])
+        file.writeBytes(byteArrayOf(0xef.toByte(), 0xbb.toByte(), 0xbf.toByte(), 0xf1.toByte()))
+        Tools.text(report, file.path)
+        val broken = report.checks.last()
+        assertEquals(Status.OK, broken.status)
+        assertEquals(setOf("TXT-004"), codes(broken))
+    }
+
+    @Test
     fun auditFindsPlantedViolations() {
         val root = tmp.newFolder("proj")
         fun file(rel: String, text: String) = File(root, rel).apply { parentFile.mkdirs(); writeText(text.trimIndent()) }

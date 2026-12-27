@@ -18,6 +18,7 @@ import app.glassfm.core.nativebridge.NativeBridge
 import app.glassfm.core.nativebridge.NativeLister
 import app.glassfm.core.nativebridge.NativeRarBackend
 import app.glassfm.feature.editor.TextCodec
+import app.glassfm.feature.editor.TextFormat
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.nio.file.Files
@@ -231,28 +232,35 @@ object Tools {
                 c.warn("TXT-002", "Нулевые байты в начале файла — редактор откажется открывать")
                 return@check
             }
-            val (text, format) = TextCodec.decode(bytes)
+            val (text, format) = try {
+                TextCodec.decode(bytes)
+            } catch (e: java.io.IOException) {
+                c.warn("TXT-004", e.message ?: "Не удалось определить кодировку")
+                return@check
+            }
             c.details["charset"] = format.charset
             c.details["bom"] = format.bom
             c.details["line_ending"] = when (format.lineEnding) {
                 "\r\n" -> "CRLF"
                 "\r" -> "CR"
+                TextFormat.MIXED -> "MIXED"
                 else -> "LF"
             }
-            c.details["lines"] = text.count { it == '\n' } + 1
-            val back = TextCodec.encode(text, format)
-            val crlf = Regex("\r\n").findAll(String(bytes, Charsets.ISO_8859_1)).count()
-            val lf = bytes.count { it == '\n'.code.toByte() } - crlf
-            fun unified(b: ByteArray) = String(b, Charsets.ISO_8859_1).replace("\r\n", "\n")
-            when {
-                back.contentEquals(bytes) -> Unit
-                // Смешанные переводы строк редактор приводит к одному виду — это ожидаемо, но файл изменится.
-                crlf > 0 && lf > 0 && unified(back) == unified(bytes) ->
-                    c.warn("TXT-003", "Переводы строк смешаны (CRLF — $crlf, LF — $lf): после правки все станут ${c.details["line_ending"]}")
-                else -> {
-                    val at = bytes.indices.firstOrNull { it >= back.size || bytes[it] != back[it] } ?: back.size
-                    c.error("TXT-001", "Сохранение без правок изменит файл: первое отличие на байте $at (${bytes.size} → ${back.size} байт)")
-                }
+            var lines = 1
+            text.forEachIndexed { index, ch ->
+                if (ch == '\r' || ch == '\n' && text.getOrNull(index - 1) != '\r') lines++
+            }
+            c.details["lines"] = lines
+            val back = try {
+                TextCodec.encode(text, format)
+            } catch (e: java.io.IOException) {
+                c.error("TXT-001", e.message ?: "Прочитанный текст невозможно записать без потерь")
+                return@check
+            }
+            if (!back.contentEquals(bytes)) {
+                val at = bytes.indices.firstOrNull { it >= back.size || bytes[it] != back[it] } ?: back.size
+                val code = if (format.lineEnding == TextFormat.MIXED) "TXT-003" else "TXT-001"
+                c.error(code, "Сохранение без правок изменит файл: первое отличие на байте $at (${bytes.size} → ${back.size} байт)")
             }
             Out.line("  ${format.charset}${if (format.bom) " + BOM" else ""}, ${c.details["line_ending"]}, строк: ${c.details["lines"]}")
         }

@@ -503,6 +503,7 @@ class MainActivity : ComponentActivity() {
                 EditorAction.Retry -> vm.retry()
                 EditorAction.Save -> vm.save()
                 EditorAction.SaveAndClose -> vm.save(thenClose = true)
+                EditorAction.SaveUtf8 -> vm.saveUtf8()
                 EditorAction.Discard -> vm.discardAndClose()
                 EditorAction.DismissAsk -> vm.dismissAsk()
                 EditorAction.Overwrite -> vm.overwrite()

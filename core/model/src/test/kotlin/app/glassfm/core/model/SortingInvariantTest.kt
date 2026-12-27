@@ -58,6 +58,18 @@ class SortingInvariantTest {
     }
 
     @Test
+    fun `filter agrees with full lowercase even with mixed scripts and expanding letters`() {
+        val samples = listOf("ОТЧЁТ", "Ёж", "I", "ı", "İ.txt", "ΣΟΣ", "K", "ſ", "я🌅", "𐐀", "abc", "КККККККК", "ПрИвЕт", "я́")
+        val rng = Random(271201)
+        val files = (samples + List(500) { samples.random(rng) + samples.random(rng) + samples.random(rng) })
+            .mapIndexed { i, name -> FileItem("/$i/$name", name, false, 1, 0) }
+        for (text in samples + listOf("  Ё  ", "ф", "Кк", "КККЯ", "i", "s", "k", "Σ", "ς", "i\u0307", "Я🌅", " ", "𐐨")) {
+            val expected = files.filter { it.name.lowercase().contains(text.trim().lowercase()) }
+            assertEquals(text, expected, arrange(files, null, true, text))
+        }
+    }
+
+    @Test
     fun `type sort agrees with extensions and copying a row recomputes its type`() {
         val samples = listOf("a.JPG", "b.jpg", "c.İ", "d.i", ".backup", "d.a", "e.K", "f.PDF", "g.", "h.тЕкСт")
             .map { FileItem("/$it", it, false, 1, 0) }

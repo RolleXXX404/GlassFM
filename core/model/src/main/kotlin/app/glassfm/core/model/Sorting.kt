@@ -97,6 +97,22 @@ fun SortSpec.comparator(): Comparator<FileItem> = Comparator { left, right ->
     if (byName != 0) byName else a.path.compareTo(b.path)
 }
 
+/** У ASCII и кириллицы регистр меняется посимвольно. Для прочих алфавитов
+ * сохраняем контекст и расширения Unicode, например İ → i с точкой. */
+private fun String.containsLowercase(needle: String): Boolean {
+    for (c in this) {
+        if (c.code >= 128 && c !in '\u0400'..'\u04ff') return lowercase().contains(needle)
+    }
+    val first = needle[0]
+    for (i in 0..length - needle.length) {
+        if (this[i].lowercaseChar() != first) continue
+        var n = 1
+        while (n < needle.length && this[i + n].lowercaseChar() == needle[n]) n++
+        if (n == needle.length) return true
+    }
+    return false
+}
+
 /** null сохраняет порядок источника (недавние файлы, корзина). Входной список не изменяем. */
 fun arrange(items: List<FileItem>, sort: SortSpec?, showHidden: Boolean, filter: String = ""): List<FileItem> {
     val needle = filter.trim().lowercase()
@@ -104,7 +120,7 @@ fun arrange(items: List<FileItem>, sort: SortSpec?, showHidden: Boolean, filter:
     val visible = if (needle.isEmpty()) ArrayList<FileItem>(items.size) else ArrayList()
     for (item in items) {
         if (!showHidden && item.isHidden) continue
-        if (needle.isNotEmpty() && !item.name.lowercase().contains(needle)) continue
+        if (needle.isNotEmpty() && !item.name.containsLowercase(needle)) continue
         visible.add(item)
     }
     if (sort != null && visible.size > 1) visible.sortWith(sort.comparator())

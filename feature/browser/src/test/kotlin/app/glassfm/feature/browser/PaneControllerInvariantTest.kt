@@ -2,7 +2,10 @@ package app.glassfm.feature.browser
 
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Location
+import app.glassfm.core.model.SortKey
+import app.glassfm.core.model.SortSpec
 import app.glassfm.core.model.ViewPrefs
+import app.glassfm.core.model.arrange
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -33,6 +36,61 @@ class PaneControllerInvariantTest {
     }
 
     private suspend fun PaneController.ready() = withTimeout(5_000) { state.first { !it.loading } }
+
+    @Test
+    fun `typing and clearing a filter reuses only the order of this listing`() = runBlocking {
+        var source = listOf("B.jpg", "a.txt", "ФОТО10.txt", "Фото2.txt", ".a.txt", "İ.txt")
+            .mapIndexed { i, name -> item("/a/$name").copy(sizeBytes = i.toLong()) }
+        var prefs = ViewPrefs()
+        val pane = PaneController(1, a, this, env { Listing(source) }) { prefs }
+        suspend fun filtered(query: String?): PaneUi {
+            val expected = arrange(source, prefs.sort, prefs.showHidden, query.orEmpty())
+            pane.setFilter(query)
+            return withTimeout(5_000) { pane.state.first { it.filter == query && it.items == expected } }
+        }
+        try {
+            val first = pane.ready().items
+            for (query in listOf("Т", "  фоТО ", "фото1", "i\u0307", "nothing", "jpg")) {
+                assertEquals(1, filtered(query).hidden)
+            }
+            assertSame(first, filtered(null).items)
+            filtered("фото")
+            prefs = prefs.copy(sort = SortSpec(SortKey.SIZE), showHidden = true)
+            pane.rearrange()
+            val changed = filtered("фото")
+            assertEquals(0, changed.hidden)
+            assertEquals("ФОТО10.txt", changed.items!!.first().name)
+            filtered(null)
+            source = listOf(item("/a/новый.txt"), item("/a/B.jpg"))
+            pane.refresh()
+            assertEquals(source.reversed(), pane.ready().items)
+            filtered("новый")
+            assertEquals(source.reversed(), filtered(null).items)
+        } finally {
+            pane.dispose()
+        }
+    }
+
+    @Test
+    fun `a cleared filter cannot restore pruned rows from the same directory`() = runBlocking {
+        val rows = listOf("a", "ab", "c").map { item("/a/$it") }
+        val pane = PaneController(1, a, this, env { Listing(rows) }) { ViewPrefs() }
+        try {
+            pane.ready()
+            pane.setFilter("a")
+            withTimeout(5_000) { pane.state.first { it.items?.size == 2 } }
+            pane.pruneMissing { it != "/a/c" }
+            withTimeout(5_000) { pane.state.first { it.total == 2 } }
+            pane.setFilter(null)
+            pane.setFilter("b")
+            withTimeout(5_000) { pane.state.first { it.items?.size == 1 } }
+            pane.setFilter(null)
+            val final = withTimeout(5_000) { pane.state.first { it.items!!.size > 1 } }
+            assertEquals(rows.take(2), final.items)
+        } finally {
+            pane.dispose()
+        }
+    }
 
     @Test
     fun `a hidden pane coalesces changes and applies the current view on return`() = runBlocking {

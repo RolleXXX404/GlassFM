@@ -4,6 +4,7 @@ import app.glassfm.core.archive.PasswordRequiredException
 import app.glassfm.core.fs.humanMessage
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Location
+import app.glassfm.core.model.SortSpec
 import app.glassfm.core.model.ViewPrefs
 import app.glassfm.core.model.arrange
 import kotlinx.coroutines.CancellationException
@@ -58,7 +59,13 @@ class PaneController(
         val listing: Listing,
         val space: Pair<Long, Long>?,
         val refreshing: Boolean = false,
-    )
+    ) {
+        // Ровно один порядок на снимок папки. При новом листинге или удалении
+        // строк copy создаёт чистый снимок без ссылок на старые объекты.
+        var order: Order? = null
+    }
+
+    private class Order(val sort: SortSpec?, val showHidden: Boolean, val rows: List<FileItem>)
 
     private var content: Content? = null
     private var pruneJob: Job? = null
@@ -247,14 +254,18 @@ class PaneController(
             Location.Recent, Location.Trash -> null
             else -> p.sort
         }
+        val prepared = current.order?.takeIf { it.sort == sort && it.showHidden == showHidden }
         arrangeJob = scope.launch {
-            val (visible, hidden, retained) = withContext(Dispatchers.Default) {
-                val visible = arrange(source, sort, showHidden, before.filter.orEmpty())
+            val (order, visible, retained) = withContext(Dispatchers.Default) {
+                val order = prepared ?: Order(sort, showHidden, arrange(source, sort, showHidden))
                 currentCoroutineContext().ensureActive()
-                val hidden = if (showHidden) 0 else source.count { it.isHidden }
-                Triple(visible, hidden, keepVisible(visible, before.selected, pending))
+                // Фильтр только отбирает строки. Их относительный порядок уже известен.
+                val visible = arrange(order.rows, sort = null, showHidden = true, filter = before.filter.orEmpty())
+                currentCoroutineContext().ensureActive()
+                Triple(order, visible, keepVisible(visible, before.selected, pending))
             }
             if (content !== current) return@launch
+            current.order = order
             if (!current.refreshing) pendingSelect = null
             _state.update {
                 // Выбор мог измениться, пока большая папка сортировалась в фоне.
@@ -263,7 +274,7 @@ class PaneController(
                     items = visible,
                     appear = if (it.items == null) it.appear + 1 else it.appear,
                     total = source.size,
-                    hidden = hidden,
+                    hidden = source.size - order.rows.size,
                     loading = current.refreshing,
                     truncated = current.listing.truncated,
                     space = current.space,

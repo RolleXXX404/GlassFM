@@ -3,12 +3,14 @@ package app.glassfm.feature.analytics
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.glassfm.core.fs.StorageAnalyzer
+import app.glassfm.core.fs.Volumes
 import app.glassfm.core.fs.humanMessage
 import app.glassfm.core.model.Paths
 import app.glassfm.core.model.StorageAnalysis
 import app.glassfm.core.model.StorageVolume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,8 +28,8 @@ data class AnalyticsState(
     val trail: List<String> = emptyList(),
 ) {
     /** Том, на котором лежит папка; кольцо «занято/свободно» рисуется только для корня тома. */
-    val volume: StorageVolume? get() = volumes.filter { Paths.isSameOrInside(root, it.path) }.maxByOrNull { it.path.length }
-    val isVolumeRoot: Boolean get() = volume?.path == root
+    val volume: StorageVolume? = volumes.asSequence().filter { Paths.isSameOrInside(root, it.path) }.maxByOrNull { it.path.length }
+    val isVolumeRoot: Boolean = volume?.path == root || (volume == null && Volumes.rootOf(root) == root)
 }
 
 /** Анализ занятого места: категории, тяжёлые папки (с погружением, как Filelight), крупные файлы. */
@@ -51,10 +53,14 @@ class AnalyticsViewModel(
         job = viewModelScope.launch {
             try {
                 val a = analyzer.analyze(root, topFiles = 40)
+                // Даже неотменяемое чтение не должно заменить новый отчёт по тому же пути.
+                ensureActive()
+                if (a.root != root) throw java.io.IOException("Папка изменилась — повторите анализ")
                 _state.update { it.copy(analysis = a, loading = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
                 _state.update { it.copy(loading = false, error = e.humanMessage()) }
             }
         }
@@ -62,12 +68,15 @@ class AnalyticsViewModel(
 
     /** Погрузиться в папку. */
     fun open(path: String) {
+        if (path == _state.value.root) return
         _state.update { it.copy(root = path, trail = it.trail + it.root, analysis = null) }
         refresh()
     }
 
     /** Другой том — с чистой историей. */
     fun selectVolume(path: String) {
+        val s = _state.value
+        if (s.loading && path == s.root && s.trail.isEmpty()) return
         _state.update { it.copy(root = path, trail = emptyList(), analysis = null) }
         refresh()
     }

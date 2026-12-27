@@ -491,6 +491,14 @@ fun scenarios(): List<Pair<String, Scenario>> {
         },
         "sheet-menu" to Scenario { WorkspaceScreen(ui(pane(10, selected = setOf(homeItems[7].path))).copy(dialog = WsDialog.ItemMenu(listOf(homeItems[7]))), {}, snack()) },
         "sheet-view" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.ViewOptions), {}, snack()) },
+        "analytics-many" to Scenario(w = 360, h = 740) {
+            AnalyticsScreen(remember { manyFolders() }, {})
+        },
+        "analytics-many-tv" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) {
+                AnalyticsScreen(remember { manyFolders() }, {})
+            }
+        },
         "analytics-loading" to Scenario { AnalyticsScreen(AnalyticsState(HOME, volumes), {}) },
         "analytics-error" to Scenario { AnalyticsScreen(AnalyticsState(HOME, volumes, loading = false, error = "Нет доступа к папке"), {}) },
         "analytics" to Scenario {

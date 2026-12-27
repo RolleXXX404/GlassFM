@@ -29,8 +29,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +75,7 @@ import app.glassfm.core.model.extensionOf
 import app.glassfm.core.model.formatBytes
 import kotlin.math.roundToInt
 
+private const val CHILD_PREVIEW = 60
 private data class Segment(val label: String, val bytes: Long, val color: Color, val icon: ImageVector)
 
 sealed interface AnalyticsAction {
@@ -144,7 +149,11 @@ private fun Content(state: AnalyticsState, analysis: StorageAnalysis, onAction: 
             add(Segment("Свободно", volume.freeBytes, GlassColors.Free, GlassIcons.Drive))
         }
     }
-    val biggest = analysis.children.maxOfOrNull { it.bytes }?.coerceAtLeast(1) ?: 1
+    // Rust и Kotlin возвращают прямых потомков по убыванию размера.
+    val children = analysis.children
+    val biggest = children.firstOrNull()?.bytes?.coerceAtLeast(1L) ?: 1L
+    var expanded by rememberSaveable(state.root) { mutableStateOf(false) }
+    val visible = if (expanded) children.size else minOf(CHILD_PREVIEW, children.size)
     LazyColumn(
         Modifier.widthIn(max = 900.dp).fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = Spacing.l, vertical = Spacing.m),
@@ -165,11 +174,26 @@ private fun Content(state: AnalyticsState, analysis: StorageAnalysis, onAction: 
                 }
             }
         }
-        if (analysis.children.isNotEmpty()) {
-            item { SectionLabel("Что занимает место") }
-            items(analysis.children.take(60), key = { "child:" + it.path }) { entry ->
+        if (children.isNotEmpty()) {
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    SectionLabel("Что занимает место", Modifier.weight(1f))
+                    if (children.size > CHILD_PREVIEW) {
+                        DialogButton(if (expanded) "Свернуть" else "Все (${children.size})", { expanded = !expanded }, tint = GlassColors.Aqua)
+                    }
+                }
+            }
+            items(visible, key = { "child:" + children[it].path }) { index ->
+                val entry = children[index]
                 StorageRow(entry, entry.bytes.toFloat() / biggest) {
                     onAction(if (entry.isDirectory) AnalyticsAction.Drill(entry.path) else AnalyticsAction.ShowFile(entry.path))
+                }
+            }
+            if (visible < children.size) {
+                item(key = "more") {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        DialogButton("Показать ещё ${children.size - visible}", { expanded = true }, tint = GlassColors.Aqua)
+                    }
                 }
             }
         }

@@ -61,6 +61,8 @@ import app.glassfm.core.model.StorageAccess
 import app.glassfm.core.model.StoragePage
 import app.glassfm.core.model.ViewKind
 import app.glassfm.core.model.ViewMode
+import app.glassfm.feature.analytics.AnalyticsAction
+import app.glassfm.feature.analytics.AnalyticsScreen
 import app.glassfm.feature.browser.SearchScope
 import app.glassfm.feature.browser.IncomingShare
 import app.glassfm.feature.browser.SearchUi
@@ -646,6 +648,33 @@ private fun duplicateChecks() {
     println("OK • выбор копий, отдельное подтверждение и начальный фокус на отмене с пульта")
 }
 
+private fun analyticsChecks() {
+    val state = manyFolders()
+    val actions = mutableListOf<AnalyticsAction>()
+    Screen {
+        AnalyticsScreen(state, { actions += it })
+    }.use { screen ->
+        screen.settle()
+        check(screen.contains("Хранилище"))
+        screen.jumpTo(62)
+        check(screen.contains("Показать ещё 65"))
+        screen.tap("Показать ещё 65")
+        screen.jumpTo(126)
+        check(screen.contains("Папка 125"))
+        screen.tap("Папка 125")
+        check(actions == listOf(AnalyticsAction.Drill("$HOME/Папка 125"))) { actions }
+        screen.jumpTo(1)
+        screen.tap("Свернуть")
+        screen.jumpTo(62)
+        check(screen.contains("Показать ещё 65"))
+        screen.jumpTo(1)
+        screen.tap("Все (125)")
+        screen.jumpTo(62)
+        check(screen.contains("Папка 61"))
+    }
+    println("OK • показ всех 125 папок, переход в последнюю и сворачивание без нового анализа")
+}
+
 private fun deletionChecks() {
     val base = ui(pane(1, items = homeItems.take(3)))
     val actions = mutableListOf<WsAction>()
@@ -837,6 +866,8 @@ internal fun checkInteractions() {
     reviewChecks()
     duplicateChecks()
     deletionChecks()
+    checkAnalyticsState()
+    analyticsChecks()
     seekChecks()
     pdfChecks()
     animationChecks()

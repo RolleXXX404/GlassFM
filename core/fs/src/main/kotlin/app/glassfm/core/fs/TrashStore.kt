@@ -212,9 +212,28 @@ class TrashStore(
         val info = Paths.join(infoDir(root), "$name.trashinfo")
         val v = vfs(info)
         if (!v.isPlainDirectory(trashDir(root)) || !v.isPlainDirectory(infoDir(root)) || !v.isPlainDirectory(filesDir(root))) return
-        if (v.stat(trashedPath) != null || v.stat(info) == null) return
-        if (expected != null && readInfo(v, info) != expected) return
-        runCatching { v.delete(info) }
+        try {
+            if (v.stat(trashedPath) != null) return
+            val saved = v.stat(info) ?: return
+            if (saved.isDirectory || saved.isSymlink) return
+            val record = FileVersion(saved, v)
+            fun stillFree(): Boolean =
+                v.isPlainDirectory(trashDir(root)) && v.isPlainDirectory(infoDir(root)) && v.isPlainDirectory(filesDir(root)) &&
+                    record.matches(v.stat(info)) && v.stat(trashedPath) == null &&
+                    (v.localFile(trashedPath) == null || vacant(trashedPath))
+            if (expected != null) {
+                var now = readInfo(v, info)
+                // После восстановления могла сорваться только проверка метаданных.
+                // Повторяем одно чтение, если та же запись всё ещё указывает на свободное место.
+                if (now == null && record.key != null && stillFree()) now = readInfo(v, info)
+                if (now != expected) return
+            }
+            if (stillFree()) v.delete(info)
+        } catch (_: IOException) {
+            // При сомнении оставляем запись для обычной проверки осиротевших метаданных.
+        } catch (_: SecurityException) {
+            return
+        }
     }
 
     /** Проверяем и записи с потерянной датой, которые разрешено удалять только вручную. */

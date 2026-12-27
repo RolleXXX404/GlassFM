@@ -11,6 +11,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 
@@ -176,6 +177,66 @@ class TrashMetadataInvariantTest {
         check(File(path).delete())
         store.list()
         assertFalse(info.exists())
+    }
+
+    @Test
+    fun `restore retries a single failed metadata read only for the same unoccupied entry`() = runTest {
+        // fuzz --seed 281031 --faults 0.25 --verify, раунд 59.
+        for (case in listOf("сбой", "недоступно", "смена записи", "новый объект", "нет ключа")) {
+            val root = tmp.newFolder()
+            val base = local(root)
+            val src = File(root, "b").apply { writeText("текст") }
+            val slot = store(root, base).moveToTrash(base.stat(src.path)!!).trashedPath
+            val info = meta(root, "b")
+            var reads = 0
+            val fault = object : Vfs by base {
+                override fun fileKey(path: String) = if (case == "нет ключа") null else base.fileKey(path)
+                override fun openRead(path: String): InputStream {
+                    if (path == info.path && src.exists()) {
+                        reads++
+                        if (reads == 1) {
+                            when (case) {
+                                "смена записи" -> {
+                                    check(info.renameTo(File(root, "первая запись")))
+                                    File(root, "первая запись").copyTo(info)
+                                }
+                                "новый объект" -> File(slot).writeText("новый")
+                            }
+                            throw IOException("не удалось прочитать")
+                        }
+                        if (case == "недоступно") throw IOException("нет доступа")
+                    }
+                    return base.openRead(path)
+                }
+            }
+            val ops = FileOperations(VfsResolver { fault }, store(root, fault))
+            val result = ops.restore(listOf(slot), SilentControl())
+            assertTrue(result.errors.toString(), result.errors.isEmpty())
+            assertEquals(case, "текст", src.readText())
+            assertEquals(case, case != "сбой", info.exists())
+            assertTrue(case, reads in 1..2)
+            if (case == "новый объект") assertEquals("новый", File(slot).readText())
+        }
+    }
+
+    @Test
+    fun `an object arriving during a successful metadata read retains its origin`() {
+        val root = tmp.newFolder()
+        val base = local(root)
+        val src = File(root, "x").apply { writeText("прежде") }
+        val trash = store(root, base)
+        val slot = trash.moveToTrash(base.stat(src.path)!!).trashedPath
+        val info = trash.infoFor(slot)!!
+        base.rename(slot, src.path)
+        val racing = object : Vfs by base {
+            override fun openRead(path: String): InputStream {
+                File(slot).writeText("после")
+                return base.openRead(path)
+            }
+        }
+        store(root, racing).forget(slot, info)
+        assertEquals("после", File(slot).readText())
+        assertEquals(info, trash.infoFor(slot))
     }
 
     @Test

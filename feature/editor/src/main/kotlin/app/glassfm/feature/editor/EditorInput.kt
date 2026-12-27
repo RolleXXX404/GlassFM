@@ -103,7 +103,7 @@ internal fun DocumentField(state: EditorState, text: TextFieldState, editor: Foc
         ),
     ) {
         if (state.prefs.showNumbers) {
-            LineGutter(state.page, text, vertical, size) { layout.value?.invoke() }
+            LineGutter(state.page, text, vertical, size, state.wrap) { layout.value?.invoke() }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val minWidth = maxWidth
@@ -190,7 +190,8 @@ private fun Modifier.highlightMatches(
  * текущий шрифт, переносы, прокрутку и высоту составных символов. */
 @Composable
 private fun LineGutter(
-    page: EditorPage?, text: TextFieldState, scroll: ScrollState, textSize: Int, result: () -> TextLayoutResult?,
+    page: EditorPage?, text: TextFieldState, scroll: ScrollState, textSize: Int, wrap: Boolean,
+    result: () -> TextLayoutResult?,
 ) {
     val digits = (page?.lastLine ?: 1).toString().length.coerceAtLeast(2)
     val measure = rememberTextMeasurer(cacheSize = 100)
@@ -210,7 +211,7 @@ private fun LineGutter(
             val active = layout.getLineForOffset(text.selection.end.coerceAtMost(layout.layoutInput.text.length))
             clipRect {
                 for (line in first..last) {
-                    val label = numbers.label(layout.getLineStart(line)) ?: continue
+                    val label = numbers.label(layout.getLineStart(line)) ?: if (wrap) continue else "↳"
                     val measured = measure.measure(label, numberStyle, maxLines = 1, softWrap = false)
                     val middle = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
                     drawText(measured, color = if (line == active) accent else muted,

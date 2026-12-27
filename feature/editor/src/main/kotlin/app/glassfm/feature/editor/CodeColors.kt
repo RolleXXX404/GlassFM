@@ -36,21 +36,31 @@ internal fun codeColors(): CodeColors {
     return remember(palette) { CodeColors(palette) }
 }
 
-private data class VisibleCode(val start: Int = 0, val end: Int = 1536)
-
-/** Учитываем строки на экране и небольшой запас. Пересчитываем диапазон с шагом
- * 512 символов, чтобы прокрутка на один пиксель не меняла стили всего поля. */
-private fun TextLayoutResult.visibleCode(vertical: ScrollState, horizontal: ScrollState, wrap: Boolean): VisibleCode {
+/** Для обычного переноса хватает одного диапазона. При горизонтальной прокрутке
+ * между видимыми участками двух строк могут лежать тысячи невидимых тегов.
+ * С запасом по краям небольшая прокрутка не требует пересоздавать стили. */
+private fun TextLayoutResult.visibleCode(vertical: ScrollState, horizontal: ScrollState, wrap: Boolean): List<IntRange> {
     val top = vertical.value.toFloat()
     val first = getLineForVerticalPosition(top)
     val last = getLineForVerticalPosition(top + vertical.viewportSize)
+    if (wrap) {
+        val start = (getLineStart(first) / 512 - 1).coerceAtLeast(0) * 512
+        val end = (getLineEnd(last) / 512 + 2) * 512
+        return listOf(start until maxOf(end, start + 1536))
+    }
     val x = horizontal.value.toFloat()
-    fun at(row: Int, left: Float) = getOffsetForPosition(Offset(left, (getLineTop(row) + getLineBottom(row)) / 2f))
-    val from = if (wrap) getLineStart(first) else at(first, x)
-    val to = if (wrap) getLineEnd(last) else at(last, x + horizontal.viewportSize)
-    val start = (minOf(from, to) / 512 - 1).coerceAtLeast(0) * 512
-    val end = (maxOf(from, to) / 512 + 2) * 512
-    return VisibleCode(start, maxOf(end, start + 1536))
+    val width = horizontal.viewportSize
+    return buildList {
+        for (row in first..last) {
+            if (getLineRight(row) < x || getLineLeft(row) > x + width) continue
+            val y = (getLineTop(row) + getLineBottom(row)) / 2f
+            val a = getOffsetForPosition(Offset(x, y))
+            val b = getOffsetForPosition(Offset(x + width, y))
+            val start = maxOf(getLineStart(row), (minOf(a, b) / 64 - 1) * 64)
+            val end = minOf(getLineEnd(row), (maxOf(a, b) / 64 + 2) * 64)
+            if (start < end) add(start until end)
+        }
+    }
 }
 
 @Composable
@@ -64,7 +74,7 @@ internal fun codeTransformation(
 ): OutputTransformation? {
     if (language == null) return null
     val colors = codeColors()
-    val visible = remember(part, wrap) { mutableStateOf(VisibleCode()) }
+    val visible = remember(part, wrap) { mutableStateOf(listOf(0 until 1536)) }
     LaunchedEffect(visible) {
         snapshotFlow { layout.value?.invoke()?.visibleCode(vertical, horizontal, wrap) }
             .collect { if (it != null) visible.value = it }
@@ -73,7 +83,7 @@ internal fun codeTransformation(
     return remember(language, colors, area) {
         OutputTransformation {
             val value = asCharSequence().toString()
-            EditorSyntax.color(value, language, area.start, area.end) { kind, start, end ->
+            EditorSyntax.color(value, language, area) { kind, start, end ->
                 addStyle(colors[kind], start, end)
             }
         }

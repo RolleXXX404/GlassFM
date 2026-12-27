@@ -77,6 +77,27 @@ class EditorSyntaxInvariantTest {
     }
 
     @Test
+    fun hiddenColumnsDoNotSpendTheStyleBudgetAndLongTokensAreEmittedOnce() {
+        val tail = "<h2 id='end'>Финиш</h2>"
+        val source = "<i id='xy'>a</i>".repeat(480) + tail
+        val offset = source.indexOf(tail)
+        val visible = listOf(0 until 70, offset until source.length)
+        val styles = mutableListOf<Int>()
+        EditorSyntax.color(source, CodeLanguage.HTML, visible) { _, start, _ -> styles += start }
+        assertTrue(offset in styles && 0 in styles)
+        assertTrue(styles.all { start -> visible.any { start in it } })
+        val comment = "<!-- " + "x".repeat(9000) + " -->"
+        var count = 0
+        EditorSyntax.color(comment, CodeLanguage.HTML, visible) { kind, start, end ->
+            assertEquals(Ink.COMMENT, kind)
+            assertEquals(0, start)
+            assertEquals(comment.length, end)
+            count++
+        }
+        assertEquals(1, count)
+    }
+
+    @Test
     fun outlineUsesRealTagsOnlyAndNavigatesByExactSourceOffsets() {
         val text = "<!doctype html>\r\n<title>Галерея</title>\n" +
             "<!-- <h1>ложный</h1> --><script>let s = '<h2>скрыто</h2>';</script>\n" +

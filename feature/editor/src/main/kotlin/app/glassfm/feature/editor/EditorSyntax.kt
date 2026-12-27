@@ -45,13 +45,21 @@ internal object EditorSyntax {
         "create", "table", "insert", "update", "set", "delete", "as", "null", "limit", "values", "distinct",
     )
 
-    fun color(source: String, language: CodeLanguage, from: Int = 0, until: Int = source.length, emit: PaintToken) {
+    fun color(source: String, language: CodeLanguage, from: Int = 0, until: Int = source.length, emit: PaintToken) =
+        color(source, language, listOf(from..<until), emit)
+
+    /** Диапазоны и токены идут по порядку. Длинный токен, пересекающий несколько
+     * видимых строк, расходует лимит один раз. */
+    fun color(source: String, language: CodeLanguage, areas: List<IntRange>, emit: PaintToken) {
+        if (areas.isEmpty()) return
         var count = 0
+        var index = 0
         fun paint(ink: Ink, start: Int, end: Int) {
-            if (end > from && start < until && start < end && count < MAX_SPANS) {
-                count++
-                emit(ink, start, end)
-            }
+            if (start >= end || count == MAX_SPANS) return
+            while (index < areas.size && areas[index].last < start) index++
+            if (index == areas.size || areas[index].first >= end) return
+            count++
+            emit(ink, start, end)
         }
         when (language) {
             CodeLanguage.HTML, CodeLanguage.XML -> MarkupScanner(source, language == CodeLanguage.HTML).scan(

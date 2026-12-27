@@ -664,6 +664,16 @@ fun scenarios(): List<Pair<String, Scenario>> {
             )
         },
         "editor-html" to Scenario { htmlEditorExample() },
+        "editor-html-wide" to Scenario(w = 360, h = 640) {
+            val source = remember { "<i id='xy'>a</i>".repeat(480) + "<h2 id='end'>Финиш</h2>" }
+            val input = remember {
+                val at = source.indexOf("Финиш")
+                androidx.compose.foundation.text.input.TextFieldState(source, androidx.compose.ui.text.TextRange(at, at + 5))
+            }
+            val hits = remember { EditorMatches.find(source, "Финиш") }
+            EditorScreen(EditorState("$HOME/Отчёт.html", loading = false, prefs = EditorPrefs(wrap = false),
+                reveal = 1, findOpen = true, find = "Финиш", matches = hits), input, {}, snack())
+        },
         "editor-appearance" to Scenario(w = 320, h = 620, fontScale = 1.3f) {
             htmlEditorExample(prefs = EditorPrefs(textSize = 19, indent = IndentMode.FOUR), appearance = true)
         },

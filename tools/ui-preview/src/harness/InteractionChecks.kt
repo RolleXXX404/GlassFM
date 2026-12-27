@@ -174,10 +174,11 @@ private class Screen(
 
     fun disabled(label: String) = SemanticsProperties.Disabled in button(label).config
 
-    fun editorLayout(): androidx.compose.ui.text.TextLayoutResult {
+    fun editorLayout(source: String? = null): androidx.compose.ui.text.TextLayoutResult {
         val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
         val input = scene.semanticsOwners.flatMap { it.rootSemanticsNode.walk() }.first {
-            it.config.getOrNull(SemanticsActions.SetText) != null && !it.boundsInWindow.isEmpty
+            it.config.getOrNull(SemanticsActions.SetText) != null && !it.boundsInWindow.isEmpty &&
+                (source == null || it.config.getOrNull(SemanticsProperties.EditableText)?.text == source)
         }
         check(input.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts) == true)
         return layouts.single()
@@ -1026,6 +1027,33 @@ private fun codeToolChecks() {
     println("OK • панель кода, ввод с клавиатуры, отключение и управление с пульта")
 }
 
+private fun editorResultChecks() {
+    val source = "<i id='xy'>a</i>".repeat(480) + "<h2 id='end'>Финиш</h2>"
+    val tail = source.indexOf("<h2")
+    val at = source.indexOf("Финиш")
+    for (wrap in listOf(true, false)) {
+        val home = EditorState("index.html", loading = false, prefs = EditorPrefs(wrap = wrap),
+            findOpen = true, find = "Финиш", matches = EditorMatches.find(source, "Финиш"))
+        val input = androidx.compose.foundation.text.input.TextFieldState(source, androidx.compose.ui.text.TextRange(0))
+        val expected = androidx.compose.ui.text.TextRange(at, at + 5)
+        Screen(360, 640) {
+            EditorScreen(home, input, { action ->
+                check(action == EditorAction.FindNext(false)) { action }
+                input.edit { selection = expected }
+            }, snack())
+        }.use { screen ->
+            screen.settle()
+            check(screen.editorLayout(source).layoutInput.text.spanStyles.none { it.start == tail })
+            screen.tap("Следующее совпадение")
+            screen.settle()
+            val rendered = screen.editorLayout(source).layoutInput.text
+            check(rendered.text == source && input.selection == expected)
+            check(rendered.spanStyles.any { it.start == tail }) { "У найденного тега пропала подсветка. Перенос — $wrap" }
+        }
+    }
+    println("OK • найденный тег в конце плотного HTML подсвечен с переносом и без него")
+}
+
 private fun editorCodeChecks() {
     val html = "<h1 id=\"sky\">Небо 🌅</h1>"
     val input = androidx.compose.foundation.text.input.TextFieldState(html)
@@ -1296,6 +1324,7 @@ internal fun checkInteractions() {
     editorPageChecks()
     editorNavigationChecks()
     editorCodeChecks()
+    editorResultChecks()
     codeToolChecks()
     editorAppearanceChecks()
     editorFindChecks()

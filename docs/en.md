@@ -27,7 +27,8 @@
 - **Search by name or content** with wildcards for names, filters for type, size and date, and text search in UTF-8 and Windows-1251 files.
 - **Browse archives** like folders. Open ZIP, 7z, TAR and RAR files and extract just the entries you select.
 - **Connect to servers** over SFTP, SMB 2/3, FTP, FTPS or WebDAV. Discover devices on your local network.
-- **View media and documents** in the built-in players and PDF reader. Edit text while keeping the original encoding.
+- **View media and documents** in the built-in players and PDF reader.
+- [**Edit text and code**](guide.md#большие-файлы-и-код) in files up to 2 MiB. Jump to HTML headings with `Ctrl+Shift+O` or to a line and column with `Ctrl+G`. Search, replace, save and undo work across all parts of the document. Files over 2 MiB and up to 16 MiB open in a searchable read-only view.
 - **Analyze storage** by file type, drill into folders and jump straight to large files.
 - **Free up space** with [collections for manual review](guide.md#освободить-место). Find large files, downloads older than 30 days and screenshots older than four weeks.
 - **Find duplicates** in a local folder and its subfolders. Glass FM keeps one file per group, checks the selected copies again and moves them to the trash only after confirmation.

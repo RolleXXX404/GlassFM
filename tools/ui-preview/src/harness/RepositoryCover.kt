@@ -37,7 +37,8 @@ fun renderReadme(scenarios: Map<String, Scenario>) {
     val destination = File(System.getProperty("project", "."), "docs/images").apply { mkdirs() }
     val names = listOf(
         "cover", "cover-light", "split", "grid-light", "analytics", "tv",
-        "access-tv", "search", "editor-light", "sheet-ops", "review", "review-files-light", "duplicates",
+        "access-tv", "search", "editor-light", "editor-html", "editor-structure", "editor-replace-light",
+        "sheet-ops", "review", "review-files-light", "duplicates",
         "favorites", "favorites-grid-light",
     )
     for (name in names) {

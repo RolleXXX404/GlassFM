@@ -74,6 +74,7 @@ tools/glassfm-debug run all --with-tests --pretty
 ```sh
 ./gradlew :core:fs:test :core:archive:test
 ./gradlew :feature:browser:testDebugUnitTest
+./gradlew :feature:editor:testDebugUnitTest :app:testDebugUnitTest
 ./gradlew :app:lintDebug :feature:browser:lintDebug
 (cd native/fmnative && cargo test --release --locked)
 tools/glassfm-debug native --pretty
@@ -115,6 +116,7 @@ tools/ui-preview/run.sh --no-compile --check
 
 ```sh
 tools/ui-preview/run.sh list grid-light settings settings-no-gyro tv access-tv
+tools/ui-preview/run.sh editor-html editor-html-light editor-structure editor-replace-light editor-appearance-tv
 tools/ui-preview/run.sh --no-compile --motion
 ```
 
@@ -135,7 +137,7 @@ tools/ui-preview/run.sh icons icons-light
 - [core/designsystem](../core/designsystem/) — палитры, стеклянные панели, пиктограммы, темы и анимации.
 - [feature/browser](../feature/browser/) — вкладки, панели, файловые операции, поиск и диалоги.
 - [feature/analytics](../feature/analytics/) — диаграмма хранилища, размеры папок и крупные файлы.
-- [feature/editor](../feature/editor/) — текстовый редактор, кодировки и сохранение изменений.
+- [feature/editor](../feature/editor/) — разбиение текста на части, подсветка кода, структура HTML, поиск и замена, история правок, кодировки и сохранение изменений.
 - [feature/settings](../feature/settings/) — настройки оформления, файловых операций и доступа.
 - [feature/viewer](../feature/viewer/) — изображения, видео, музыка и PDF.
 

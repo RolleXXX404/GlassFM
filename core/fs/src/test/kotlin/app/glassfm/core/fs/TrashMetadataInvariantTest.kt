@@ -61,6 +61,124 @@ class TrashMetadataInvariantTest {
     }
 
     @Test
+    fun `a newly trashed file at a reused path survives an older automatic cleanup`() = runTest {
+        val root = tmp.newFolder()
+        val v = local(root)
+        val resolver = VfsResolver { v }
+        var clock = old
+        val store = TrashStore(resolver, { listOf(root.path) }, { clock })
+        val ops = FileOperations(resolver, store)
+        val before = File(root, "first/a.txt").apply { parentFile.mkdirs(); writeText("old") }
+        val after = File(root, "second/a.txt").apply { parentFile.mkdirs(); writeText("new") }
+        val slot = store.moveToTrash(v.stat(before.path)!!).trashedPath
+        clock = now
+        var moved = false
+        val control = object : OpControl by SilentControl() {
+            override fun update(transform: (OpProgress) -> OpProgress) {
+                if (moved || transform(OpProgress()).phase != OpPhase.RUNNING) return
+                moved = true
+                v.rename(slot, before.path)
+                store.forget(slot)
+                assertEquals(slot, store.moveToTrash(v.stat(after.path)!!).trashedPath)
+            }
+        }
+        val result = ops.purgeExpired(control) { 30 }
+        assertTrue(moved)
+        assertEquals(1L, result.skipped)
+        assertEquals("old", before.readText())
+        assertEquals("new", File(slot).readText())
+        assertEquals(after.path, store.infoFor(slot)?.originalPath)
+        assertTrue(ops.restore(listOf(slot), SilentControl()).errors.isEmpty())
+        assertEquals("new", after.readText())
+    }
+
+    @Test
+    fun `automatic cleanup skips files without an object key`() = runTest {
+        val root = tmp.newFolder()
+        val original = local(root)
+        val v = object : Vfs by original {
+            override fun fileKey(path: String): Any? = null
+        }
+        val store = store(root, v)
+        val saved = File(root, "a").apply { writeText("сохранить") }
+        val path = store.moveToTrash(v.stat(saved.path)!!).trashedPath
+        meta(root, "a").writeText(TrashStore.infoText(saved.path, old))
+        val ops = FileOperations(VfsResolver { v }, store)
+        val result = ops.purgeExpired(SilentControl()) { 30 }
+        assertEquals(1L, result.skipped)
+        assertEquals("сохранить", File(path).readText())
+        assertNotNull(store.infoFor(path))
+    }
+
+    @Test
+    fun `automatic cleanup rechecks the entry the object and the current retention policy`() = runTest {
+        for (change in listOf("нет", "дата", "путь", "нет записи", "файл", "настройка", "срок", "замена каталога")) {
+            val root = tmp.newFolder()
+            val v = local(root)
+            val store = store(root, v)
+            val ops = FileOperations(VfsResolver { v }, store)
+            val src = File(root, "документ").apply { writeText("текст"); check(setLastModified(old)) }
+            val entry = store.moveToTrash(v.stat(src.path)!!)
+            val target = File(entry.trashedPath)
+            val info = meta(root, "документ")
+            info.writeText(TrashStore.infoText(src.path, old))
+            var days = 30
+            var injected = false
+            val ctl = object : OpControl by SilentControl() {
+                override fun update(transform: (OpProgress) -> OpProgress) {
+                    if (injected || transform(OpProgress()).phase != OpPhase.RUNNING) return
+                    injected = true
+                    when (change) {
+                        "дата" -> info.writeText(TrashStore.infoText(src.path, now))
+                        "путь" -> info.writeText(TrashStore.infoText(File(root, "новое").path, old))
+                        "нет записи" -> check(info.delete())
+                        "настройка" -> days = 0
+                        "срок" -> days = 90
+                        "файл" -> {
+                            check(target.renameTo(File(root, "старое")))
+                            target.writeText("книга")
+                            check(target.setLastModified(old))
+                        }
+                        "замена каталога" -> {
+                            check(target.renameTo(File(root, "старое")))
+                            check(target.mkdir())
+                            File(target, "новый").writeText("новый")
+                        }
+                    }
+                }
+            }
+            ops.purgeExpired(ctl) { days }
+            assertTrue(change, injected)
+            assertEquals(change, change != "нет", target.exists())
+            if (change == "файл") assertEquals("книга", target.readText())
+            if (change == "замена каталога") assertEquals("новый", File(target, "новый").readText())
+            assertEquals(change, change !in setOf("нет", "нет записи"), info.exists())
+        }
+    }
+
+    @Test
+    fun `a listing omission cannot erase recovery metadata for an existing object`() {
+        val root = tmp.newFolder()
+        val v = local(root)
+        val store = store(root, v)
+        val source = File(root, "кадр").apply { writeText("день") }
+        val path = store.moveToTrash(v.stat(source.path)!!).trashedPath
+        val info = meta(root, "кадр")
+        check(info.setLastModified(System.currentTimeMillis() - 3_600_000))
+        val incomplete = object : Vfs by v {
+            override fun list(path: String) = if (path.endsWith("/files")) emptyList() else v.list(path)
+        }
+        assertTrue(store(root, incomplete).list().isEmpty())
+        assertEquals(source.path, store.infoFor(path)?.originalPath)
+        store.forget(path)
+        assertTrue(info.exists())
+        assertEquals("день", File(path).readText())
+        check(File(path).delete())
+        store.list()
+        assertFalse(info.exists())
+    }
+
+    @Test
     fun `metadata read is bounded even when stat understates its size`() {
         val root = tmp.newFolder()
         val base = local(root)

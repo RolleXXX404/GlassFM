@@ -203,10 +203,14 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         }
         // Корзина сама забывает старое (как в Files by Google: 30 дней по умолчанию).
         if (limitedHome == null) viewModelScope.launch(Dispatchers.IO) {
-            val expired = runCatching { env.trash.expired(env.settings.value.trashRetentionDays) }.getOrDefault(emptyList())
-            if (expired.isNotEmpty()) {
-                runCatching { env.ops.purge(expired.map { it.path }, app.glassfm.core.fs.SilentControl()) }
-                env.refreshPlaces()
+            val control = app.glassfm.core.fs.SilentControl()
+            try {
+                env.ops.purgeExpired(control) { env.settings.value.trashRetentionDays }
+                if (control.last.doneItems > 0) env.refreshPlaces()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Повтор возможен только после нового чтения корзины при следующем запуске.
             }
         }
     }

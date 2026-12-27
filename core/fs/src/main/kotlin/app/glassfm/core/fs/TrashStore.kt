@@ -162,7 +162,20 @@ class TrashStore(
         for (info in infos) {
             if (!info.isDirectChildOf(dir) || info.isDirectory || info.isSymlink) continue
             if (!info.name.endsWith(".trashinfo") || info.name.removeSuffix(".trashinfo") in present) continue
-            if (info.modifiedMs in 1 until border) runCatching { v.delete(info.path) }
+            if (info.modifiedMs !in 1 until border) continue
+            if (!Names.isSafeEntryName(info.name.removeSuffix(".trashinfo"))) continue
+            // Листинг мог пропустить объект при краткой ошибке или устареть,
+            // пока мы читали второй каталог. Его запись нужна для восстановления.
+            val objectPath = Paths.join(filesDir(root), info.name.removeSuffix(".trashinfo"))
+            try {
+                if (!v.isPlainDirectory(filesDir(root)) || !v.isPlainDirectory(dir)) return
+                if (v.stat(objectPath) != null || v.stat(info.path) != info) continue
+                v.delete(info.path)
+            } catch (_: IOException) {
+                // Сомнительную запись можно проверить при следующем открытии корзины.
+            } catch (_: SecurityException) {
+                return
+            }
         }
     }
 
@@ -194,13 +207,14 @@ class TrashStore(
     }
 
     /** Убрать запись .trashinfo (после восстановления или окончательного удаления). */
-    fun forget(trashedPath: String) {
+    fun forget(trashedPath: String, expected: TrashInfo? = null) {
         val (root, name) = split(trashedPath) ?: return
         val info = Paths.join(infoDir(root), "$name.trashinfo")
         val v = vfs(info)
-        if (v.isPlainDirectory(trashDir(root)) && v.isPlainDirectory(infoDir(root)) && v.stat(info) != null) {
-            runCatching { v.delete(info) }
-        }
+        if (!v.isPlainDirectory(trashDir(root)) || !v.isPlainDirectory(infoDir(root)) || !v.isPlainDirectory(filesDir(root))) return
+        if (v.stat(trashedPath) != null || v.stat(info) == null) return
+        if (expected != null && readInfo(v, info) != expected) return
+        runCatching { v.delete(info) }
     }
 
     /** Объекты, пролежавшие дольше [days] дней. */
@@ -211,6 +225,13 @@ class TrashStore(
             val info = entry.trash ?: return@filter false
             info.deletedMs in 1 until border && isRestorable(entry.path, info.originalPath)
         }
+    }
+
+    /** Лимит хранения и метаданные могли измениться с момента отбора кандидатов. */
+    internal fun stillExpired(entry: FileItem, days: Int): Boolean {
+        val info = entry.trash ?: return false
+        if (days <= 0 || info.deletedMs !in 1 until clock() - days * 86_400_000L) return false
+        return infoFor(entry.path) == info && isRestorable(entry.path, info.originalPath)
     }
 
     /** (корень тома, имя в files/) для пути объекта корзины. */

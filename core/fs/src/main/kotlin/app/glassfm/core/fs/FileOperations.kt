@@ -677,7 +677,7 @@ class FileOperations(
                 mkdirs(Paths.parent(original) ?: "/")
                 // В итог попадает, куда легло на самом деле (могли «оставить оба») — это нужно отмене.
                 place(item.copy(name = Paths.name(original)), original, move = true, run, record = true)
-                if (vfs(path).stat(path) == null) trash.forget(path)
+                if (vfs(path).stat(path) == null) trash.forget(path, info)
             }
         }
         run.summary()
@@ -687,6 +687,40 @@ class FileOperations(
     suspend fun purge(trashedPaths: List<String>, ctl: OpControl): OpSummary = delete(trashedPaths, ctl)
 
     suspend fun emptyTrash(ctl: OpControl): OpSummary = purge(trash.list().map { it.path }, ctl)
+
+    /** Старая запись не даёт разрешения удалить новый объект с тем же именем. */
+    suspend fun purgeExpired(ctl: OpControl, retentionDays: () -> Int): OpSummary = withContext(Dispatchers.IO) {
+        val run = OpRun(ctl)
+        val ctx = currentCoroutineContext()
+        val versions = trash.expired(retentionDays()).mapNotNull { item ->
+            ctx.ensureActive()
+            try {
+                FileVersion(item, vfs(item.path))
+            } catch (_: IOException) {
+                null
+            } catch (_: SecurityException) {
+                null
+            }
+        }
+        run.start(versions.size.toLong(), 0)
+        for (version in versions) {
+            val item = version.item
+            guarded(run, item) {
+                ctx.ensureActive()
+                run.checkpoint()
+                run.current(item.name)
+                if (version.key == null || version.vfs !== vfs(item.path) || !trash.stillExpired(item, retentionDays())) {
+                    run.skipped++
+                    return@guarded
+                }
+                version.requireUnchanged()
+                removeTree(version.vfs, item, null)
+                trash.forget(item.path, item.trash)
+                run.item()
+            }
+        }
+        run.summary()
+    }
 
     /** Обратные переносы (отмена перемещения и переименования): каждый объект — точно по своему пути. */
     suspend fun relocate(pairs: List<Transfer>, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {

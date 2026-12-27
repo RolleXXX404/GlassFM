@@ -65,13 +65,16 @@ class AppGraph(val context: Context) {
     // Сюда можно сохранять и без системного доступа ко всему тому, в том числе из сети.
     val appFolder = (context.getExternalFilesDir(null) ?: context.getDir("workspace", Context.MODE_PRIVATE)).absolutePath
     val homePath: String = Environment.getExternalStorageDirectory().absolutePath
-    val resolver = RoutingResolver(local, privileged, shizuku, network, context.applicationInfo.dataDir, appFolder, homePath)
+    val resolver = RoutingResolver(
+        local, privileged, shizuku, network, context.applicationInfo.dataDir, appFolder, homePath,
+        journalDirectory = File(context.noBackupFilesDir, "operation-journal"),
+    )
 
     val places: PlacesRepository by lazy { PlacesRepository(volumes, settings.settings, shizuku, servers.servers, { trash }, appScope) }
     val trash = TrashStore(resolver, roots = { places.current.map { it.path }.ifEmpty { listOf(homePath) } })
     val ops = FileOperations(resolver, trash, verify = { settings.settings.value.verifyCopies })
     val archives = ArchiveOperations(resolver, File(context.cacheDir, "archives"), NativeRarBackend())
-    val queue = OperationQueue(appScope, sequential = { settings.settings.value.sequentialOps })
+    val queue = OperationQueue(appScope, journal = resolver.journal, sequential = { settings.settings.value.sequentialOps })
     private val native = HybridStorageAnalyzer()
 
     /** Поиск в сетевых папках — обходом через подключение; анализ места — только локально. */

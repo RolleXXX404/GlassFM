@@ -62,6 +62,7 @@ import app.glassfm.core.designsystem.LocalRemoteNav
 import app.glassfm.core.designsystem.LocalThumbnails
 import app.glassfm.core.designsystem.StorageAccessScreen
 import app.glassfm.core.fs.OpKind
+import app.glassfm.core.fs.OperationPlan
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.Location
 import app.glassfm.core.model.Paths
@@ -417,7 +418,10 @@ class MainActivity : ComponentActivity() {
             is WsEvent.SaveIncoming -> {
                 val uris = incomingUris
                 incomingUris = emptyList()
-                graph.queue.start(OpKind.IMPORT, "Сохранение ${objectsLabel(uris.size.toLong())} в «${Paths.name(e.destDir)}»") { ctl ->
+                graph.queue.start(
+                    OpKind.IMPORT, "Сохранение ${objectsLabel(uris.size.toLong())} в «${Paths.name(e.destDir)}»",
+                    OperationPlan.review(folder = e.destDir, count = uris.size),
+                ) { ctl ->
                     graph.importer.import(uris, e.destDir, ctl)
                 }
                 onOperationStarted()

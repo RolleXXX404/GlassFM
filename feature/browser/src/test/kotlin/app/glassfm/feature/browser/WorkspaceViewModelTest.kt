@@ -9,7 +9,12 @@ import app.glassfm.core.fs.FileOperations
 import app.glassfm.core.fs.LocalVfs
 import app.glassfm.core.fs.MediaDetails
 import app.glassfm.core.fs.MediaLibrary
+import app.glassfm.core.fs.OpKind
+import app.glassfm.core.fs.OpPhase
+import app.glassfm.core.fs.OperationJournal
+import app.glassfm.core.fs.OperationPlan
 import app.glassfm.core.fs.OperationQueue
+import app.glassfm.core.fs.RecoveryAction
 import app.glassfm.core.fs.SilentControl
 import app.glassfm.core.fs.StorageAnalyzer
 import app.glassfm.core.fs.Transfer
@@ -72,13 +77,16 @@ class WorkspaceViewModelTest {
         get() = models.last()
         set(value) { models += value }
 
-    private class FakeEnv(root: File, cache: File, scope: CoroutineScope) : BrowserEnv {
+    private class FakeEnv(root: File, cache: File, scope: CoroutineScope, log: File? = null) : BrowserEnv {
         private val vfs = LocalVfs(trashRootFor = { p -> if (Paths.isSameOrInside(p, root.path)) root.path else null })
-        override val resolver = VfsResolver { vfs }
+        override val resolver = object : VfsResolver {
+            override fun vfsFor(path: String) = vfs
+            override val journal = log?.let { OperationJournal(it, this) }
+        }
         override val trash = TrashStore(resolver, { listOf(root.path) })
         override val ops = FileOperations(resolver, trash)
         override val archives = ArchiveOperations(resolver, cache)
-        override val queue = OperationQueue(scope)
+        override val queue = OperationQueue(scope, journal = resolver.journal)
         @Volatile var searchHits: List<FileItem>? = null
         override val analyzer = object : StorageAnalyzer {
             override suspend fun analyze(root: String, topFiles: Int): StorageAnalysis = throw UnsupportedOperationException()
@@ -158,6 +166,90 @@ class WorkspaceViewModelTest {
     private fun ready(ui: WorkspaceUi) = !ui.activePane.loading && ui.activePane.items != null
 
     private fun item(name: String) = vm.state.value.activePane.items.orEmpty().first { it.name == name }
+
+    private fun restartWorkspace(log: File, start: WorkspaceStart = WorkspaceStart()) {
+        env = FakeEnv(root, tmp.newFolder(), appScope, log)
+        vm = runBlocking(main) { WorkspaceViewModel(env, start) }
+        await("начальная папка", ::ready)
+    }
+
+    @Test
+    fun `paste survives restart as an explicit action that keeps occupied names`() {
+        val log = tmp.newFolder()
+        val snapshot = tmp.newFolder()
+        val occupied = File(root, "Music/A.txt").apply { writeText("правка") }
+        val missing = File(root, "Music/b.txt")
+        restartWorkspace(log)
+        act(WsAction.Copy(listOf(p("A.txt"), p("b.txt"))))
+        act(WsAction.Open(Location.Folder(p("Music"))))
+        await("назначение") { it.activePane.location == Location.Folder(p("Music")) && ready(it) }
+        act(WsAction.Paste)
+        val question = await("конфликт") { it.operations.any { op -> op.progress.phase == OpPhase.WAITING } }
+        val record = log.listFiles()!!.single { it.extension == "op" }
+        record.copyTo(File(snapshot, record.name))
+        act(WsAction.CancelOp(question.operations.single().id))
+        runBlocking { withTimeout(5_000) { env.queue.operations.value.singleOrNull()?.result?.await() } }
+        assertFalse(missing.exists())
+        restartWorkspace(snapshot)
+        val notice = await("журнал") { it.interrupted.isNotEmpty() }.interrupted.single()
+        assertEquals(RecoveryAction.COPY_MISSING, notice.action)
+        assertEquals(p("Music"), notice.folder)
+        act(WsAction.RecoverOperation(notice.id)) // закрытый лист
+        assertTrue(env.queue.operations.value.isEmpty())
+        act(WsAction.ShowDialog(WsDialog.Operations))
+        act(WsAction.OpenRecoveryFolder(notice.id))
+        await("папка из журнала") { it.dialog == null && it.activePane.location == Location.Folder(p("Music")) && ready(it) }
+        act(WsAction.ShowDialog(WsDialog.Operations))
+        act(WsAction.RecoverOperation(notice.id))
+        act(WsAction.RecoverOperation(notice.id))
+        await("копия после перезапуска") { it.interrupted.isEmpty() && "b.txt" in names(it) }
+        assertEquals("правка", occupied.readText())
+        assertEquals("b", missing.readText())
+        assertEquals("b", File(root, "b.txt").readText())
+        assertTrue(snapshot.list()!!.isEmpty())
+        assertTrue(env.queue.operations.value.count { it.kind == OpKind.RECOVERY } <= 1)
+    }
+
+    @Test
+    fun `review is hidden outside the workspace and forgetting it preserves the file`() {
+        val log = tmp.newFolder()
+        val snapshot = tmp.newFolder()
+        restartWorkspace(log)
+        val entered = CompletableDeferred<Unit>()
+        val op = env.queue.start(OpKind.DELETE, "удаление", OperationPlan.review(listOf(p("b.txt")))) {
+            entered.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }
+        runBlocking { withTimeout(5_000) { entered.await() } }
+        val record = log.listFiles()!!.single { it.extension == "op" }
+        record.copyTo(File(snapshot, record.name))
+        env.queue.cancel(op.id)
+        runBlocking { withTimeout(5_000) { op.result.await() } }
+        for (start in listOf(
+            WorkspaceStart(pick = PickRequest(false, "*/*")),
+            WorkspaceStart(incoming = IncomingShare(1)),
+            WorkspaceStart(limitedHome = p("Docs"), location = Location.Folder(p("Docs"))),
+        )) {
+            restartWorkspace(snapshot, start)
+            val id = runBlocking { withTimeout(5_000) { env.queue.interrupted.first { it.isNotEmpty() }.single().id } }
+            act(WsAction.ShowDialog(WsDialog.Operations))
+            assertTrue(await("лист операций") { it.dialog == WsDialog.Operations }.interrupted.isEmpty())
+            act(WsAction.ForgetRecovery(id))
+            act(WsAction.RecoverOperation(id))
+            assertTrue(env.queue.operations.value.isEmpty())
+            assertEquals(1, snapshot.list()!!.size)
+        }
+        restartWorkspace(snapshot)
+        val notice = await("проверка удаления") { it.interrupted.isNotEmpty() }.interrupted.single()
+        assertEquals(null, notice.action)
+        act(WsAction.ShowDialog(WsDialog.Operations))
+        act(WsAction.RecoverOperation(notice.id))
+        assertTrue(env.queue.operations.value.isEmpty())
+        act(WsAction.ForgetRecovery(notice.id))
+        await("запись убрана") { it.interrupted.isEmpty() }
+        assertTrue(snapshot.list()!!.isEmpty())
+        assertEquals("b", File(root, "b.txt").readText())
+    }
 
     @Test
     fun `restore opens only the active tab and closing it starts the previously hidden one`() {

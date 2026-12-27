@@ -6,6 +6,7 @@ import app.glassfm.core.fs.Answer
 import app.glassfm.core.fs.DuplicateProgress
 import app.glassfm.core.fs.DuplicateReport
 import app.glassfm.core.fs.OpSnapshot
+import app.glassfm.core.fs.RecoveryNotice
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.Bookmark
 import app.glassfm.core.model.FileCategory
@@ -259,6 +260,7 @@ data class WorkspaceUi(
     val settings: AppSettings = AppSettings(),
     val places: PlacesUi = PlacesUi(),
     val operations: List<OpSnapshot> = emptyList(),
+    val interrupted: List<RecoveryNotice> = emptyList(),
     val dialog: WsDialog? = null,
     val search: SearchUi? = null,
     /** Текст в поле адреса; null — показываются хлебные крошки. */
@@ -369,6 +371,9 @@ sealed interface WsAction {
     data class PauseOp(val opId: Long) : WsAction
     data class ResumeOp(val opId: Long) : WsAction
     data class DismissOp(val opId: Long) : WsAction
+    data class RecoverOperation(val id: String) : WsAction
+    data class OpenRecoveryFolder(val id: String) : WsAction
+    data class ForgetRecovery(val id: String) : WsAction
 
     // диалоги
     data class ShowDialog(val dialog: WsDialog) : WsAction

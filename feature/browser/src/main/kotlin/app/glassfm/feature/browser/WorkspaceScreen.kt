@@ -200,7 +200,7 @@ private fun Workspace(
 private fun BottomBar(ui: WorkspaceUi, onAction: (WsAction) -> Unit, modifier: Modifier) {
     val pane = ui.activePane
     Column(modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
-        OperationsPill(ui.operations, onAction, Modifier.padding(horizontal = Spacing.m))
+        OperationsPill(ui.operations, onAction, Modifier.padding(horizontal = Spacing.m), interrupted = ui.interrupted.size)
         when {
             ui.pick != null -> PickBanner(ui, onAction)
             ui.incoming != null -> IncomingBanner(ui, onAction)

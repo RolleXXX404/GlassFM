@@ -641,6 +641,57 @@ private fun reviewChecks() {
     println("OK • подборки открываются касанием и с пульта без выбора или удаления файлов")
 }
 
+private fun recoveryChecks() {
+    val actions = mutableListOf<WsAction>()
+    val (backup, copy, review) = recoveryExamples()
+    val base = ui(pane(1)).copy(interrupted = listOf(copy))
+    var state by mutableStateOf(base)
+    Screen(412, 892) { WorkspaceScreen(state, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        screen.tap("Незавершённые операции · 1")
+        check(actions.removeLast() == WsAction.ShowDialog(WsDialog.Operations))
+        state = base.copy(dialog = WsDialog.Operations)
+        screen.settle()
+        screen.tap("Открыть папку")
+        check(actions.removeLast() == WsAction.OpenRecoveryFolder(copy.id))
+        screen.tap("Докопировать")
+        check(actions.removeLast() == WsAction.RecoverOperation(copy.id))
+        state = state.copy(interrupted = listOf(copy.copy(busy = true)))
+        screen.settle()
+        check(!screen.contains("Докопировать"))
+        check(screen.disabled("Убрать запись из журнала"))
+        state = state.copy(interrupted = listOf(backup))
+        screen.settle()
+        screen.tap("Вернуть прежнюю версию")
+        check(actions.removeLast() == WsAction.RecoverOperation(backup.id))
+        screen.tap("Убрать запись из журнала")
+        check(screen.contains("Отмена"))
+        state = state.copy(interrupted = listOf(review))
+        screen.settle()
+        check(!screen.contains("Отмена") && !screen.contains("Докопировать") && !screen.contains("Вернуть прежнюю версию"))
+        screen.tap("Убрать запись из журнала")
+        screen.tap("Убрать запись")
+        check(actions == listOf(WsAction.ForgetRecovery(review.id))) { actions }
+    }
+    actions.clear()
+    Screen(960, 540) {
+        CompositionLocalProvider(LocalRemoteNav provides true) {
+            WorkspaceScreen(state, { actions += it }, snack())
+        }
+    }.use { screen ->
+        screen.settle()
+        screen.press(Key.Enter)
+        check(actions == listOf(WsAction.OpenRecoveryFolder(review.id))) { "Первое ОК в журнале должно открыть папку · $actions" }
+        actions.clear()
+        screen.focus("Убрать запись из журнала")
+        screen.press(Key.Enter)
+        check(screen.contains("Отмена"))
+        screen.press(Key.Enter)
+        check(!screen.contains("Отмена") && actions.isEmpty()) { "Первое ОК должно сохранить запись · $actions" }
+    }
+    println("OK • журнал операций, возврат версии, докопирование, смена записи и безопасная отмена с пульта")
+}
+
 private fun duplicateChecks() {
     val actions = mutableListOf<WsAction>()
     val sample = duplicateExample()
@@ -954,6 +1005,7 @@ internal fun checkInteractions() {
     settingsChecks()
     remoteViewChecks()
     browserChecks()
+    recoveryChecks()
     scrollChecks()
     undoChecks()
 }

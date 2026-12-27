@@ -234,18 +234,18 @@ fun ClipboardBar(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
 
 /** Плашка идущих операций; касание — подробности, отмена, ошибки. */
 @Composable
-fun OperationsPill(ops: List<OpSnapshot>, onAction: (WsAction) -> Unit, modifier: Modifier = Modifier) {
+fun OperationsPill(ops: List<OpSnapshot>, onAction: (WsAction) -> Unit, modifier: Modifier = Modifier, interrupted: Int = 0) {
     val first = ops.foregroundOperation()
     val failed = if (first != null) 0 else ops.count {
         it.progress.phase == OpPhase.FAILED || it.progress.phase == OpPhase.DONE && !it.summary?.errors.isNullOrEmpty()
     }
-    if (first == null && failed == 0) return
+    if (first == null && failed == 0 && interrupted == 0) return
     Row(
         modifier
             .padding(Spacing.xs).heightIn(min = 44.dp)
             .glass(RoundedCornerShape(50), fill = 0.14f, scrim = 0.45f)
             .focusRing(RoundedCornerShape(50))
-            .clickable { onAction(WsAction.ShowDialog(WsDialog.Operations)) }
+            .clickable(role = Role.Button) { onAction(WsAction.ShowDialog(WsDialog.Operations)) }
             .padding(horizontal = Spacing.m, vertical = Spacing.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -275,6 +275,11 @@ fun OperationsPill(ops: List<OpSnapshot>, onAction: (WsAction) -> Unit, modifier
                 fontSize = 13.sp,
                 color = if (waiting) GlassColors.Amber else GlassColors.TextHigh,
             )
+        } else if (interrupted > 0) {
+            Icon(GlassIcons.Restore, null, Modifier.size(18.dp), tint = GlassColors.Amber)
+            Spacer(Modifier.width(Spacing.s))
+            val label = if (failed > 0) "Прервано · $interrupted   Ошибок · $failed" else "Незавершённые операции · $interrupted"
+            Text(label, fontSize = 13.sp, color = GlassColors.TextHigh, maxLines = 2, overflow = TextOverflow.Ellipsis)
         } else {
             Icon(GlassIcons.Warning, null, Modifier.size(18.dp), tint = GlassColors.Amber)
             Spacer(Modifier.width(Spacing.s))

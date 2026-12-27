@@ -9,7 +9,11 @@ import app.glassfm.core.fs.DeletionPlan
 import app.glassfm.core.fs.OpControl
 import app.glassfm.core.fs.OpKind
 import app.glassfm.core.fs.OpSummary
+import app.glassfm.core.fs.Operation
+import app.glassfm.core.fs.OperationPlan
 import app.glassfm.core.fs.Prompt
+import app.glassfm.core.fs.RecoveryAction
+import app.glassfm.core.fs.RecoveryNotice
 import app.glassfm.core.fs.Transfer
 import app.glassfm.core.fs.humanMessage
 import app.glassfm.core.model.ArchivePaths
@@ -150,7 +154,14 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
 
     private data class Layout(val tabs: List<TabUi>, val active: Long, val panes: Map<Long, PaneUi>)
     private data class Extras(val clipboard: Clipboard?, val dialog: WsDialog?, val search: SearchUi?, val pathEdit: String?, val undo: List<UndoAction>)
-    private data class Modes(val pick: PickRequest?, val incoming: IncomingShare?)
+    private data class Modes(val pick: PickRequest?, val incoming: IncomingShare?, val interrupted: List<RecoveryNotice>)
+
+    private fun visibleRecords(pick: PickRequest?, incoming: IncomingShare?, records: List<RecoveryNotice>): List<RecoveryNotice> =
+        when {
+            pick != null || incoming != null -> emptyList()
+            limitedHome == null -> records
+            else -> records.filter { it.visibleIn(limitedHome) }
+        }
 
     val state: StateFlow<WorkspaceUi>
 
@@ -169,7 +180,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
 
         val layout = combine(tabs, activeTab, paneStates) { t, a, p -> Layout(t, a, p) }
         val extras = combine(clipboard, dialog, search, pathEdit, undoStack) { c, d, s, e, u -> Extras(c, d, s, e, u) }
-        val modes = combine(pick, incoming) { p, i -> Modes(p, i) }
+        val modes = combine(pick, incoming, env.queue.interrupted) { p, i, records -> Modes(p, i, visibleRecords(p, i, records)) }
         state = combine(layout, extras, env.settings, env.places, operations) { l, x, settings, places, ops ->
             WorkspaceUi(
                 tabs = l.tabs,
@@ -186,7 +197,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
                 undoLabel = x.undo.lastOrNull()?.label,
             )
         }.combine(roots) { ui, r -> ui.copy(roots = r) }
-            .combine(modes) { ui, m -> ui.copy(pick = m.pick, incoming = m.incoming) }
+            .combine(modes) { ui, m -> ui.copy(pick = m.pick, incoming = m.incoming, interrupted = m.interrupted) }
             .stateIn(viewModelScope, SharingStarted.Eagerly, initialUi())
 
         // Смена сетки и миниатюр не меняет порядок строк. Счётчики папок, напротив,
@@ -236,6 +247,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         roots = roots.value,
         pick = pick.value,
         incoming = incoming.value,
+        interrupted = visibleRecords(pick.value, incoming.value, env.queue.interrupted.value),
     )
 
     private fun rootsOf(places: PlacesUi): Map<String, String> = buildMap {
@@ -393,6 +405,9 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             is WsAction.PauseOp -> env.queue.pause(a.opId)
             is WsAction.ResumeOp -> env.queue.resume(a.opId)
             is WsAction.DismissOp -> env.queue.dismiss(a.opId)
+            is WsAction.RecoverOperation -> recoverOperation(a.id)
+            is WsAction.OpenRecoveryFolder -> openRecoveryFolder(a.id)
+            is WsAction.ForgetRecovery -> forgetRecovery(a.id)
 
             is WsAction.ShowDialog -> dialog.value = a.dialog
             WsAction.DismissDialog -> dismissDialog()
@@ -774,15 +789,19 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         title: String,
         undo: ((OpSummary) -> UndoAction?)? = null,
         message: ((OpSummary) -> String?)? = null,
+        plan: OperationPlan = OperationPlan.review(),
         block: suspend (OpControl) -> OpSummary,
     ) {
-        val op = env.queue.start(kind, title, block)
+        observeOperation(env.queue.start(kind, title, plan, block), undo, message)
+    }
+
+    private fun observeOperation(op: Operation, undo: ((OpSummary) -> UndoAction?)?, message: ((OpSummary) -> String?)?) {
         emit(WsEvent.OperationStarted)
         viewModelScope.launch {
             val summary = op.result.await()
             refreshAfterOp()
             if (summary == null) return@launch
-            if (kind == OpKind.MOVE || kind == OpKind.RENAME) updateFavoritePaths(summary.transfers)
+            if (op.kind == OpKind.MOVE || op.kind == OpKind.RENAME) updateFavoritePaths(summary.transfers)
             val u = undo?.invoke(summary)
             if (u != null) pushUndo(u)
             val text = message?.invoke(summary)
@@ -790,6 +809,47 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             when {
                 errors > 0 -> snack(listOfNotNull(text, "ошибок: $errors").joinToString(", "), undo = u != null, details = true)
                 text != null -> snack(text, undo = u != null)
+            }
+        }
+    }
+
+    private fun recoveryRecord(id: String): RecoveryNotice? {
+        if (dialog.value != WsDialog.Operations || pick.value != null || incoming.value != null) return null
+        return env.queue.interrupted.value.firstOrNull { it.id == id && !it.busy && it.visibleIn(limitedHome) }
+    }
+
+    private fun recoverOperation(id: String) {
+        val record = recoveryRecord(id) ?: return
+        val operation = env.queue.recover(id, env.ops) ?: return
+        observeOperation(operation, undo = null) { result ->
+            when {
+                result.errors.isNotEmpty() -> "Проверьте результат"
+                record.action == RecoveryAction.COPY_MISSING ->
+                    "Добавлено ${result.recovered} · пропущено ${result.skipped}"
+                result.transfers.isEmpty() -> "Имена уже на месте"
+                record.action == RecoveryAction.RESTORE_BACKUP ->
+                    "Возвращено «${Paths.name(result.transfers.first().to)}»"
+                else -> "Прежние имена возвращены"
+            }
+        }
+    }
+
+    private fun openRecoveryFolder(id: String) {
+        val folder = recoveryRecord(id)?.folder ?: return
+        closeDialog()
+        closeSearchUi()
+        pane.open(Location.Folder(folder))
+    }
+
+    private fun forgetRecovery(id: String) {
+        recoveryRecord(id) ?: return
+        viewModelScope.launch {
+            try {
+                env.queue.forget(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                snack("Не удалось убрать запись · ${e.humanMessage()}")
             }
         }
     }
@@ -871,6 +931,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         when {
             clip.archive != null -> launchOp(
                 OpKind.EXTRACT, "Распаковка в «$destName»",
+                plan = OperationPlan.review(listOf(clip.archive), dest, clip.paths.size),
                 undo = { s -> s.created.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить распаковку", it) } },
                 message = { s -> "Распаковано: ${count(s.created.size.coerceAtLeast(1))}" },
             ) { env.archives.extract(clip.archive, dest, clip.paths, clip.base, it) }
@@ -878,12 +939,14 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
                 clipboard.value = null
                 launchOp(
                     OpKind.MOVE, "Перемещение ${count(clip.paths.size)} в «$destName»",
+                    plan = OperationPlan.transfer(clip.paths, dest),
                     undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.Relocate("Отменить перемещение", it.map { t -> Transfer(t.to, t.from) }) } },
                     message = { s -> "Перемещено: ${count(s.transfers.size)}" },
                 ) { env.ops.move(clip.paths, dest, it) }
             }
             else -> launchOp(
                 OpKind.COPY, "Копирование ${count(clip.paths.size)} в «$destName»",
+                plan = OperationPlan.transfer(clip.paths, dest),
                 undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить копирование", it.map { t -> t.to }) } },
                 message = { s -> "Скопировано: ${count(s.transfers.size)}" },
             ) { env.ops.copy(clip.paths, dest, it) }
@@ -900,6 +963,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             val inner = paths.mapNotNull { ArchivePaths.split(it)?.second }
             launchOp(
                 OpKind.EXTRACT, "Распаковка в «${Paths.name(target)}»",
+                plan = OperationPlan.review(listOf(loc.archivePath), target, inner.size),
                 undo = { s -> s.created.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить распаковку", it) } },
                 message = { "Распаковано" },
             ) { env.archives.extract(loc.archivePath, target, inner, loc.inner, it) }
@@ -909,12 +973,14 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         if (move) {
             launchOp(
                 OpKind.MOVE, "Перемещение ${count(paths.size)} в «${Paths.name(target)}»",
+                plan = OperationPlan.transfer(paths, target),
                 undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.Relocate("Отменить перемещение", it.map { t -> Transfer(t.to, t.from) }) } },
                 message = { s -> "Перемещено: ${count(s.transfers.size)}" },
             ) { env.ops.move(paths, target, it) }
         } else {
             launchOp(
                 OpKind.COPY, "Копирование ${count(paths.size)} в «${Paths.name(target)}»",
+                plan = OperationPlan.transfer(paths, target),
                 undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить копирование", it.map { t -> t.to }) } },
                 message = { s -> "Скопировано: ${count(s.transfers.size)}" },
             ) { env.ops.copy(paths, target, it) }
@@ -933,7 +999,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             onResult(false)
             return false
         }
-        val op = env.queue.start(OpKind.TRASH, "В корзину · ${Paths.name(path)}") { control ->
+        val op = env.queue.start(OpKind.TRASH, "В корзину · ${Paths.name(path)}", OperationPlan.review(listOf(path))) { control ->
             env.ops.moveToTrash(listOf(path), object : OpControl by control {
                 override suspend fun ask(prompt: Prompt) = Answer(Choice.SKIP)
             })
@@ -961,6 +1027,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
                 pane.clearSelection()
                 launchOp(
                     OpKind.TRASH, "Удаление ${count(paths.size)} в корзину",
+                    plan = OperationPlan.review(paths),
                     undo = { s -> s.trashed.takeIf { it.isNotEmpty() }?.let { UndoAction.RestoreTrashed("Вернуть из корзины", it.map { e -> e.trashedPath }) } },
                     message = { s ->
                         buildList {
@@ -985,7 +1052,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         val known = selectedRows(selection)
         closeDialog()
         pane.clearSelection()
-        launchOp(OpKind.DELETE, "Удаление ${count(selection.size)}", message = ::deletedMessage) { control ->
+        launchOp(OpKind.DELETE, "Удаление ${count(selection.size)}", message = ::deletedMessage, plan = OperationPlan.review(selection)) { control ->
             env.ops.delete(env.ops.planDelete(selection, known), control)
         }
     }
@@ -1032,7 +1099,8 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         pane.clearSelection()
         val kind = if (question.emptyTrash) OpKind.EMPTY_TRASH else OpKind.DELETE
         val title = if (question.emptyTrash) "Очистка корзины" else "Удаление ${count(question.count)}"
-        launchOp(kind, title, message = ::deletedMessage) { env.ops.delete(pending.plan, it) }
+        val hint = OperationPlan.review(folder = (pending.location as? Location.Folder)?.path, count = question.count)
+        launchOp(kind, title, message = ::deletedMessage, plan = hint) { env.ops.delete(pending.plan, it) }
     }
 
     private fun restore(paths: List<String>) {
@@ -1040,6 +1108,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         pane.clearSelection()
         launchOp(
             OpKind.RESTORE, "Восстановление ${count(paths.size)}",
+            plan = OperationPlan.review(count = paths.size),
             undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Снова в корзину", it.map { t -> t.to }) } },
             message = { s -> "Восстановлено: ${count(s.transfers.size)}" },
         ) { env.ops.restore(paths, it) }
@@ -1067,6 +1136,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         pane.clearSelection()
         launchOp(
             OpKind.RENAME, "Переименование ${count(pairs.size)}",
+            plan = OperationPlan.review(pairs.take(1).map { it.first }, count = pairs.size),
             undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.RenameBack("Отменить переименование", it) } },
             message = { s -> "Переименовано: ${count(s.transfers.size)}" },
         ) { env.ops.renameMany(pairs, it) }
@@ -1094,6 +1164,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         pane.clearSelection()
         launchOp(
             OpKind.COPY, "Дублирование ${count(paths.size)}",
+            plan = OperationPlan.review(paths),
             undo = { s -> s.transfers.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить дублирование", it.map { t -> t.to }) } },
             message = { s -> "Создано копий: ${s.transfers.size}" },
         ) { env.ops.duplicate(paths, it) }
@@ -1109,6 +1180,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         pane.clearSelection()
         launchOp(
             OpKind.COMPRESS, "Сжатие в «$name»",
+            plan = OperationPlan.review(a.paths, parent),
             undo = { s -> s.created.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Удалить архив", it) } },
             message = { s -> s.created.firstOrNull()?.let { "Архив «${Paths.name(it)}» готов" } },
         ) { env.archives.compress(a.paths, target, a.format, a.level, a.password?.takeIf { it.isNotEmpty() }, it) }
@@ -1122,10 +1194,10 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         val undo: (OpSummary) -> UndoAction? = { s -> s.created.takeIf { it.isNotEmpty() }?.let { UndoAction.TrashCreated("Отменить распаковку", it) } }
         val message: (OpSummary) -> String? = { s -> if (s.created.size == 1) "Распаковано в «${Paths.name(s.created.single())}»" else "Распаковано" }
         when (a.target) {
-            ExtractTarget.HERE -> launchOp(OpKind.EXTRACT, "Распаковка «${Paths.name(a.archive)}»", undo, message) {
+            ExtractTarget.HERE -> launchOp(OpKind.EXTRACT, "Распаковка «${Paths.name(a.archive)}»", undo, message, OperationPlan.review(listOf(a.archive), here)) {
                 if (a.selection == null) env.archives.extractHere(a.archive, here, it) else env.archives.extract(a.archive, here, a.selection, a.base, it)
             }
-            ExtractTarget.NEW_FOLDER -> launchOp(OpKind.EXTRACT, "Распаковка «${Paths.name(a.archive)}»", undo, message) { ctl ->
+            ExtractTarget.NEW_FOLDER -> launchOp(OpKind.EXTRACT, "Распаковка «${Paths.name(a.archive)}»", undo, message, OperationPlan.review(listOf(a.archive), here)) { ctl ->
                 val base = Names.split(Paths.name(a.archive), isDirectory = false).first
                 val v = env.resolver.vfsFor(here)
                 val folderName = Names.unique(base, isDirectory = true) { v.stat(Paths.join(here, it)) != null }
@@ -1134,7 +1206,9 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
                 s.copy(created = listOf(folder))
             }
             ExtractTarget.OTHER_PANE -> if (other == null) snack("Во второй панели должна быть открыта папка") else
-                launchOp(OpKind.EXTRACT, "Распаковка в «${Paths.name(other)}»", undo, message) { env.archives.extract(a.archive, other, a.selection, a.base, it) }
+                launchOp(OpKind.EXTRACT, "Распаковка в «${Paths.name(other)}»", undo, message, OperationPlan.review(listOf(a.archive), other)) {
+                    env.archives.extract(a.archive, other, a.selection, a.base, it)
+                }
         }
     }
 
@@ -1225,6 +1299,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         closeDialog()
         launchOp(
             OpKind.TRASH, "В корзину · ${count(d.selected.size)}",
+            plan = OperationPlan.review(d.selected.take(1), count = d.selected.size),
             undo = { result ->
                 result.trashed.takeIf { it.isNotEmpty() }?.let { UndoAction.RestoreTrashed("Вернуть копии", it.map { file -> file.trashedPath }) }
             },

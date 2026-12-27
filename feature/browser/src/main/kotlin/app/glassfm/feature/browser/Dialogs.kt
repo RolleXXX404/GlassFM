@@ -75,6 +75,7 @@ import app.glassfm.core.designsystem.icon
 import app.glassfm.core.designsystem.mutedCard
 import app.glassfm.core.fs.Answer
 import app.glassfm.core.fs.Choice
+import app.glassfm.core.fs.OpKind
 import app.glassfm.core.fs.OpPhase
 import app.glassfm.core.fs.OpSnapshot
 import app.glassfm.core.fs.Prompt
@@ -157,7 +158,7 @@ fun WorkspaceDialogs(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
         is WsDialog.ArchivePassword -> key(d) {
             PasswordDialog(Paths.name(d.archive), d.wrong, onDismiss = dismiss) { onAction(WsAction.ArchivePassword(d.archive, it, d.openAfter)) }
         }
-        WsDialog.Operations -> OperationsSheet(ui.operations, onAction)
+        WsDialog.Operations -> OperationsSheet(ui, onAction)
         is WsDialog.ItemMenu -> ItemMenuSheet(ui, d.items, onAction)
         WsDialog.Shortcuts -> ShortcutsDialog(dismiss)
         is WsDialog.ServerEdit -> ServerDialog(d.server, d.draft, d.shares, onAction)
@@ -609,14 +610,23 @@ private fun PropertiesDialog(p: PropertiesUi, onAction: (WsAction) -> Unit) {
 // ------------------------------------------------------------------ операции
 
 @Composable
-private fun OperationsSheet(ops: List<OpSnapshot>, onAction: (WsAction) -> Unit) {
+private fun OperationsSheet(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
+    val (current, finished) = ui.operations.sortedByDescending { it.startedMs }.partition {
+        !it.progress.isFinished || it.kind == OpKind.RECOVERY
+    }
     GlassSheet(
         title = "Операции",
         onDismiss = { onAction(WsAction.DismissDialog) },
         leading = { Icon(GlassIcons.Transfer, null, tint = GlassColors.Aqua) },
     ) {
-        if (ops.isEmpty()) Text("Сейчас ничего не выполняется", Modifier.padding(vertical = Spacing.l), color = GlassColors.TextMid)
-        ops.sortedByDescending { it.startedMs }.forEach { op ->
+        if (ui.operations.isEmpty() && ui.interrupted.isEmpty()) {
+            Text("Сейчас ничего не выполняется", Modifier.padding(vertical = Spacing.l), color = GlassColors.TextMid)
+        }
+        current.forEach { op ->
+            key(op.id) { OperationCard(op, onAction) }
+        }
+        if (ui.interrupted.isNotEmpty()) RecoveryList(ui.interrupted, onAction, focusFirst = current.isEmpty())
+        finished.forEach { op ->
             key(op.id) { OperationCard(op, onAction) }
         }
     }
@@ -635,8 +645,18 @@ fun OperationCard(op: OpSnapshot, onAction: (WsAction) -> Unit) {
                     OpPhase.WAITING -> "Ждёт вашего ответа"
                     OpPhase.PAUSED, OpPhase.RUNNING -> p.transferLabel()
                     OpPhase.DONE -> op.summary?.let { s ->
-                        val outcome = if (s.errors.isEmpty()) "Готово" else "Завершено с ошибками"
-                        listOfNotNull(outcome, s.skipped.takeIf { it > 0 }?.let { "пропущено $it" }).joinToString(" · ")
+                        val outcome = when {
+                            s.errors.isNotEmpty() -> "Завершено с ошибками"
+                            op.kind == OpKind.RECOVERY && s.transfers.size == 1 ->
+                                "Возвращено «${Paths.name(s.transfers.single().to)}»"
+                            op.kind == OpKind.RECOVERY && s.transfers.isNotEmpty() ->
+                                "Возвращены имена · ${s.transfers.size}"
+                            else -> "Готово"
+                        }
+                        listOfNotNull(
+                            outcome, s.recovered.takeIf { it > 0 }?.let { "добавлено $it" },
+                            s.skipped.takeIf { it > 0 }?.let { "пропущено $it" },
+                        ).joinToString(" · ")
                     } ?: "Готово"
                     OpPhase.FAILED -> "не удалось"
                     OpPhase.CANCELLED -> "отменено"

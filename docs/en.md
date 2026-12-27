@@ -41,6 +41,8 @@ Glass FM writes each copy under a temporary name and checks its length. Turn on 
 
 Replacing a folder with a file requires a separate decision, even if you previously chose to replace all conflicting files.
 
+After an unexpected restart, open **Незавершённые операции** (unfinished operations) at the bottom of the browser. You can restore a local backup under a free name, roll back a partial batch rename or copy missing files from the current source folders. Recovery skips existing files and retains the sources of interrupted moves. Deletions, overwrites and network requests require a fresh decision. Removing a journal entry leaves your files in place.
+
 ## Android TV
 
 [![Android TV layout with storage locations on the left and a highlighted folder on the right](images/tv.png)](images/tv.png)

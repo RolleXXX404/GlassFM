@@ -1,6 +1,7 @@
 package app.glassfm
 
 import app.glassfm.core.fs.LocalVfs
+import app.glassfm.core.fs.OperationJournal
 import app.glassfm.core.fs.StorageRouting
 import app.glassfm.core.fs.Vfs
 import app.glassfm.core.fs.VfsResolver
@@ -8,6 +9,7 @@ import app.glassfm.core.model.Paths
 import app.glassfm.core.network.NetworkFileSystems
 import app.glassfm.core.shizuku.PrivilegedVfs
 import app.glassfm.core.shizuku.ShizukuInteractor
+import java.io.File
 
 /**
  * Какая файловая система обслуживает путь. Сетевые адреса — подключениям к серверам;
@@ -23,8 +25,10 @@ class RoutingResolver(
     dataRoot: String,
     appFolder: String,
     home: String,
+    journalDirectory: File,
 ) : VfsResolver {
     private val routing = StorageRouting(dataRoot, appFolder, home)
+    override val journal = OperationJournal(journalDirectory, this)
 
     override fun vfsFor(path: String): Vfs = when {
         Paths.isRemote(path) -> network.vfsFor(path)

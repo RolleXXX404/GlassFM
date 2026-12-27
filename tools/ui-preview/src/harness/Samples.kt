@@ -28,6 +28,9 @@ import app.glassfm.core.fs.OpProgress
 import app.glassfm.core.fs.OpSnapshot
 import app.glassfm.core.fs.OpSummary
 import app.glassfm.core.fs.Prompt
+import app.glassfm.core.fs.RecoveryAction
+import app.glassfm.core.fs.RecoveryNotice
+import app.glassfm.core.fs.Transfer
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.Bookmark
 import app.glassfm.core.model.DateFilter
@@ -205,6 +208,23 @@ private fun UndoPreview(pane: PaneUi) {
     }
     WorkspaceScreen(ui(pane), {}, host)
 }
+
+fun recoveryExamples() = listOf(
+    RecoveryNotice(
+        "backup", now - 4 * MIN, "Замена · Договор аренды.pdf",
+        "Резервная версия · .Договор аренды.pdf.glassfm-old-18235407324\nЕсли имя занято, прежняя версия появится рядом.",
+        RecoveryAction.RESTORE_BACKUP, "$HOME/Documents",
+    ),
+    RecoveryNotice(
+        "copy", now - 5 * MIN, "Прервано · Копирование",
+        "12 объектов\n$HOME/DCIM/Camera …\nДокопируем недостающее из текущего содержимого. Занятые имена пропустим.",
+        RecoveryAction.COPY_MISSING, "/storage/5623-19EF/Фотографии",
+    ),
+    RecoveryNotice(
+        "review", now - 3 * MIN, "В очереди · Удаление",
+        "3 объекта\nЗадача не началась. Запустите её заново, если она ещё нужна.", folder = "$HOME/Download",
+    ),
+)
 
 fun scenarios(): List<Pair<String, Scenario>> {
     val home = pane(10)
@@ -474,6 +494,35 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "dlg-server-small" to Scenario(w = 640, h = 272) { WorkspaceScreen(ui(home).copy(dialog = WsDialog.ServerEdit(null)), {}, snack()) },
         "sheet-view-small" to Scenario(w = 320, h = 480, fontScale = 1.3f) { WorkspaceScreen(ui(home).copy(dialog = WsDialog.ViewOptions), {}, snack()) },
         "dlg-new" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.NewItem(folder = true, suggested = "Новая папка")), {}, snack()) },
+        "recovery-home" to Scenario { WorkspaceScreen(ui(home).copy(interrupted = recoveryExamples()), {}, snack()) },
+        "sheet-recovery" to Scenario {
+            WorkspaceScreen(ui(home).copy(interrupted = recoveryExamples().take(2), dialog = WsDialog.Operations), {}, snack())
+        },
+        "sheet-recovery-small" to Scenario(w = 320, h = 620, fontScale = 1.3f) {
+            WorkspaceScreen(ui(home).copy(interrupted = recoveryExamples().drop(1), dialog = WsDialog.Operations), {}, snack())
+        },
+        "sheet-recovery-tv" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) {
+                WorkspaceScreen(ui(home).copy(interrupted = recoveryExamples(), dialog = WsDialog.Operations), {}, snack())
+            }
+        },
+        "sheet-recovery-long" to Scenario {
+            val record = recoveryExamples().first().copy(
+                title = "Замена · " + "Фотографии-".repeat(11) + "лето.jpg",
+                detail = "Резервная версия · .glassfm-old-18235407324\nЕсли имя занято, прежняя версия появится рядом.",
+            )
+            WorkspaceScreen(ui(home).copy(interrupted = listOf(record), dialog = WsDialog.Operations), {}, snack())
+        },
+        "sheet-recovery-done" to Scenario {
+            val result = op(
+                6, OpKind.RECOVERY, "Вернуть прежнюю версию", OpProgress(OpPhase.DONE),
+                OpSummary(transfers = listOf(Transfer("$HOME/Documents/.glassfm-old-18235407324", "$HOME/Documents/Договор аренды (1).pdf"))),
+            )
+            WorkspaceScreen(
+                ui(home).copy(operations = listOf(result), interrupted = recoveryExamples().drop(2), dialog = WsDialog.Operations),
+                {}, snack(),
+            )
+        },
         "sheet-ops" to Scenario { WorkspaceScreen(ui(home).copy(operations = listOf(copying, paused, queued, failed), dialog = WsDialog.Operations), {}, snack()) },
         "sheet-ops-small" to Scenario(w = 320, h = 640, fontScale = 1.2f) {
             val transfer = copying.copy(progress = copying.progress.copy(totalBytes = 0))

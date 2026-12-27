@@ -2,6 +2,7 @@ package app.glassfm.debug
 
 import app.glassfm.core.fs.TrashStore
 import app.glassfm.core.fs.Vfs
+import app.glassfm.core.model.FileItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -16,6 +17,30 @@ class FuzzInvariantTest {
 
     init {
         Out.enabled = false
+    }
+
+    @Test
+    fun reversingDirectoryListingsDoesNotChangeTheSeededReplay() {
+        fun run(reverse: Boolean): List<String> {
+            val root = File(tmp.newFolder(), "vol")
+            val world = FuzzWorld(root, seed = 272310, rate = 0.25, verify = true, wrap = { inner ->
+                object : Vfs by inner {
+                    override fun list(path: String): List<FileItem> =
+                        inner.list(path).let { if (reverse) it.reversed() else it }
+                }
+            })
+            world.populate()
+            val check = Check("fuzz", "порядок выдачи")
+            for (round in 1..45) world.step(round, check)
+            world.finish(check)
+            assertEquals(check.findings.toString(), 0, check.errors)
+            assertTrue(world.faultsInjected > 0)
+            val temp = Regex("""(\.glassfm-(?:part|old|rename)-)\d+""")
+            return world.log.map { line ->
+                temp.replace(line.replace(root.path, "<том>")) { it.groupValues[1] + "N" }
+            }
+        }
+        assertEquals(run(false), run(true))
     }
 
     @Test

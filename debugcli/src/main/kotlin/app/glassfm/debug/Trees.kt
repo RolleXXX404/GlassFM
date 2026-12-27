@@ -1,8 +1,13 @@
 package app.glassfm.debug
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.FileVisitResult
 import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import kotlin.random.Random
 
@@ -48,36 +53,67 @@ object Trees {
         return root
     }
 
+    /** Атрибуты уже есть у обходчика. Ссылку учитываем, но никогда не заходим в её цель. */
+    private fun walk(root: Path, visit: (Path, BasicFileAttributes) -> Unit) {
+        if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS)) return
+        Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                visit(dir, attrs)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (!attrs.isRegularFile && !attrs.isSymbolicLink) throw IOException("Необычный тип файла: $file")
+                visit(file, attrs)
+                return FileVisitResult.CONTINUE
+            }
+        })
+    }
+
     /** Все папки дерева, без захода по ссылкам. */
-    fun dirs(root: File): List<File> =
-        root.walkTopDown().onEnter { it == root || !Files.isSymbolicLink(it.toPath()) }.filter { it.isDirectory && !Files.isSymbolicLink(it.toPath()) }.toList()
+    fun dirs(root: File): List<File> = buildList {
+        walk(root.toPath()) { path, attrs -> if (attrs.isDirectory) add(path.toFile()) }
+    }
 
-    class Node(val dir: Boolean, val hash: String?, val link: Boolean)
+    data class Node(val dir: Boolean, val hash: String?, val linkTarget: String?) {
+        val link: Boolean get() = linkTarget != null
+    }
 
-    /** Снимок: относительный путь → тип и хеш содержимого. По ссылкам не ходит. */
+    /** Снимок: относительный путь → тип и полный SHA-256 каждого обычного файла. */
     fun snapshot(root: File): Map<String, Node> {
         val out = sortedMapOf<String, Node>()
-        if (!root.exists()) return out
-        root.walkTopDown().onEnter { it == root || !Files.isSymbolicLink(it.toPath()) }.forEach { f ->
-            if (f == root) return@forEach
-            val p = f.toPath()
-            val link = Files.isSymbolicLink(p)
-            val dir = !link && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
-            out[f.relativeTo(root).path] = Node(dir, if (!dir && !link) hash(f) else null, link)
+        val base = root.toPath()
+        val contents = Contents()
+        walk(base) { path, attrs ->
+            if (path != base) {
+                val hash = if (attrs.isRegularFile) contents.hash(path) else null
+                val target = if (attrs.isSymbolicLink) Files.readSymbolicLink(path).toString() else null
+                out[base.relativize(path).toString()] = Node(attrs.isDirectory, hash, target)
+            }
         }
         return out
     }
 
-    fun hash(f: File): String {
-        val md = MessageDigest.getInstance("SHA-1")
-        f.inputStream().use { input ->
-            val buf = ByteArray(1 shl 16)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                md.update(buf, 0, n)
+    /** Учитываем содержимое заменяемого файла или папки с теми же правилами, что в снимке. */
+    fun forEachHash(root: File, action: (String) -> Unit) {
+        val contents = Contents()
+        walk(root.toPath()) { path, attrs -> if (attrs.isRegularFile) action(contents.hash(path)) }
+    }
+
+    /** Один буфер на обход. После digest() можно сразу обрабатывать следующий файл. */
+    private class Contents {
+        private val buffer = ByteArray(64 * 1024)
+        private val digest = MessageDigest.getInstance("SHA-256")
+
+        fun hash(path: Path): String {
+            Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    digest.update(buffer, 0, n)
+                }
             }
+            return digest.digest().toHexString()
         }
-        return md.digest().take(8).joinToString("") { "%02x".format(it) }
     }
 }

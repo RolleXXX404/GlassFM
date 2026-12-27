@@ -14,6 +14,7 @@ import app.glassfm.core.fs.TrashStore
 import app.glassfm.core.fs.Vfs
 import app.glassfm.core.fs.VfsResolver
 import app.glassfm.core.fs.isLeftover
+import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Paths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -97,7 +98,10 @@ internal class FuzzWorld(
     private val rnd = Random(seed)
     val io = FaultyVfs(wrap(LocalVfs(trashRootFor = { p -> if (Paths.isSameOrInside(p, vol.path)) vol.path else null })), Random(seed * 7919 + 1), rate)
     private val resolver = VfsResolver { io }
-    private val trash = TrashStore(resolver, roots = { listOf(vol.path) })
+    // У .trashinfo точность до секунды. Скорость диска не должна менять
+    // порядок восстановления, поэтому каждому раунду соответствует одна секунда.
+    private var now = 1_600_000_000_000L
+    private val trash = TrashStore(resolver, roots = { listOf(vol.path) }, clock = { now })
     private val ops = FileOperations(resolver, trash, verify = { verify })
     val log = ArrayList<String>()
     val stats = sortedMapOf<String, Int>()
@@ -133,25 +137,37 @@ internal class FuzzWorld(
 
     fun populate() {
         listOf("a", "b", "c", "a/x", "b/y/z").forEach { File(vol, it).mkdirs() }
-        repeat(16) { writeRandomFile() }
+        val dirs = Trees.dirs(vol).map { it.path }.sorted()
+        repeat(16) { writeRandomFile(dirs) }
         log += "мир: ${Trees.snapshot(vol).size} объектов"
     }
 
-    private fun writeRandomFile(): String? {
-        val f = File(userDirs().random(rnd), names.random(rnd))
+    private fun writeRandomFile(dirs: List<String>): String? {
+        val f = File(dirs.random(rnd), names.random(rnd))
         if (f.exists()) return null
         serial++
         f.writeBytes("#$serial ".toByteArray() + ByteArray(rnd.nextInt(0, 6000)) { rnd.nextInt().toByte() })
         return f.path
     }
 
-    private fun isTrash(f: File) = f.name == TrashStore.DIR && f.parentFile == vol
-    private fun userDirs(): List<File> = vol.walkTopDown().onEnter { !isTrash(it) }.filter { it.isDirectory && !isTrash(it) }.toList()
-    private fun userItems(): List<File> = vol.walkTopDown().onEnter { !isTrash(it) }.filter { it != vol && !isTrash(it) }.toList()
+    /** Выбор целей из уже проверенного и упорядоченного снимка. Не зависим от порядка readdir. */
+    private class Targets(root: File, before: Map<String, Trees.Node>) {
+        val directories = arrayListOf(root.path)
+        val items = ArrayList<String>(before.size)
+
+        init {
+            for ((relative, node) in before) {
+                if (relative == TrashStore.DIR || relative.startsWith("${TrashStore.DIR}/")) continue
+                val path = File(root, relative).path
+                items += path
+                if (node.dir) directories += path
+            }
+        }
+    }
 
     /** 1..[max] объектов; обычно без вложенных друг в друга (как в одной панели), иногда — с ними (как в поиске). */
-    private fun pick(max: Int): List<String> {
-        val all = userItems().map { it.path }
+    private fun Targets.pick(max: Int): List<String> {
+        val all = items
         if (all.isEmpty()) return emptyList()
         val chosen = all.shuffled(rnd).take(rnd.nextInt(1, max + 1))
         if (rnd.nextInt(5) == 0) return chosen
@@ -186,11 +202,11 @@ internal class FuzzWorld(
         }
     }
 
-    private suspend fun execute(kind: Kind, ctl: RandomControl): Applied? = when (kind) {
+    private suspend fun Targets.execute(kind: Kind, ctl: RandomControl): Applied? = when (kind) {
         Kind.COPY, Kind.MOVE -> {
             val src = pick(3)
             if (src.isEmpty()) null else {
-                val dest = userDirs().random(rnd).path
+                val dest = directories.random(rnd)
                 val label = label("${kind.name.lowercase()} ${src.map(::rel)} → /${rel(dest)}")
                 val s = if (kind == Kind.COPY) ops.copy(src, dest, ctl) else ops.move(src, dest, ctl)
                 Applied(kind, label, summary = s, sources = src)
@@ -202,9 +218,9 @@ internal class FuzzWorld(
             Applied(kind, label, transfer = ops.rename(p, name), sources = listOf(p), mustFail = name in invalid)
         }
         Kind.RENAME_MANY -> {
-            val dir = userDirs().filter { (it.list()?.size ?: 0) >= 2 }.randomOrNull(rnd)
-            if (dir == null) null else {
-                val items = dir.listFiles()!!.filter { !isTrash(it) }.shuffled(rnd).take(rnd.nextInt(2, 4)).map { it.path }
+            val siblings = items.groupBy(Paths::parent).values.filter { it.size >= 2 }.randomOrNull(rnd)
+            if (siblings == null) null else {
+                val items = siblings.shuffled(rnd).take(rnd.nextInt(2, 4))
                 // Половина — перестановка своих же имён (обмен a↔b), половина — имена из общего набора.
                 val targets = if (rnd.nextBoolean()) items.map(Paths::name).let { it.drop(1) + it.first() } else items.map { names.random(rnd) }
                 val pairs = items.zip(targets)
@@ -234,7 +250,7 @@ internal class FuzzWorld(
             Applied(kind, label, summary = ops.duplicate(src, ctl), sources = src)
         }
         Kind.CREATE_DIR, Kind.CREATE_FILE -> {
-            val parent = userDirs().random(rnd).path
+            val parent = directories.random(rnd)
             val name = if (rnd.nextInt(10) == 0) invalid.random(rnd) else names.random(rnd)
             val label = label("${kind.name.lowercase()} /${rel(parent)} «${name.replace("\u0000", "\\0")}»")
             val made = if (kind == Kind.CREATE_DIR) ops.createFolder(parent, name) else ops.createFile(parent, name)
@@ -242,7 +258,7 @@ internal class FuzzWorld(
         }
         Kind.WRITE -> {
             attempt = "write"
-            writeRandomFile()?.let { Applied(kind, "write ${rel(it)}") }
+            writeRandomFile(directories)?.let { Applied(kind, "write ${rel(it)}") }
         }
     }
 
@@ -254,6 +270,7 @@ internal class FuzzWorld(
     }
 
     fun step(round: Int, c: Check) {
+        now = 1_600_000_000_000L + round * 1000L
         val before = Trees.snapshot(vol)
         val (trashFilesBefore, trashInfosBefore) = trashState()
         val kind = choose(before.count { !it.value.dir })
@@ -264,7 +281,8 @@ internal class FuzzWorld(
         var thrown: Throwable? = null
         var cancelled = false
         try {
-            applied = runBlocking { withTimeout(30_000) { execute(kind, ctl) } }
+            val targets = Targets(vol, before)
+            applied = runBlocking { withTimeout(30_000) { targets.execute(kind, ctl) } }
         } catch (e: TimeoutCancellationException) {
             thrown = e
         } catch (e: CancellationException) {
@@ -359,7 +377,7 @@ internal class FuzzWorld(
         val allowed = ((applied?.erased ?: emptyList()) + ctl.deletedForever).map(::rel)
         fun mayVanish(p: String) = allowed.any { a -> p == a || p.startsWith("$a/") }
         fun contents(s: Map<String, Trees.Node>, skip: (String) -> Boolean) =
-            s.filter { (k, v) -> !v.dir && !v.link && !skip(k) }.values.groupingBy { it.hash!! }.eachCount()
+            s.asSequence().filter { (k, v) -> !v.dir && !v.link && !skip(k) }.groupingBy { it.value.hash!! }.eachCount()
         val had = contents(before) { isTrashInfo(it) || mayVanish(it) }.toMutableMap()
         // Заменённое по ответу «заменить» — по содержимому, снятому в момент вопроса: заменяемое
         // могло появиться в этой же операции (два источника с одним именем).
@@ -374,27 +392,25 @@ internal class FuzzWorld(
     private fun sub(s: Map<String, Trees.Node>, rel: String): Map<String, Trees.Node> =
         s.filterKeys { it == rel || it.startsWith("$rel/") }.mapKeys { it.key.removePrefix(rel) }
 
-    private fun same(a: Map<String, Trees.Node>, b: Map<String, Trees.Node>) =
-        a.size == b.size && a.all { (k, v) -> b[k]?.let { it.dir == v.dir && it.hash == v.hash && it.link == v.link } == true }
-
-    private fun contains(big: Map<String, Trees.Node>, small: Map<String, Trees.Node>) =
-        small.all { (k, v) -> big[k]?.let { it.dir == v.dir && it.hash == v.hash } == true }
+    private fun same(a: Map<String, Trees.Node>, b: Map<String, Trees.Node>) = a == b
 
     /** Чем [got] отличается от [want]: нет, лишнее, другое содержимое (для контекста находки). */
     private fun diff(want: Map<String, Trees.Node>, got: Map<String, Trees.Node>): List<String> =
         (want.keys - got.keys).map { "нет «$it»" } + (got.keys - want.keys).map { "лишнее «$it»" } +
-            (want.keys intersect got.keys).filter { got[it]?.hash != want[it]?.hash || got[it]?.dir != want[it]?.dir }.map { "другое «$it»" }
+            (want.keys intersect got.keys).filter { got[it] != want[it] }.map { "другое «$it»" }
 
     private fun postconditions(round: Int, before: Map<String, Trees.Node>, after: Map<String, Trees.Node>, a: Applied, ctl: RandomControl, c: Check, where: Map<String, Any?>) {
         var detail: List<String> = emptyList()
         fun fail(what: String) = c.error("FS-003", "Раунд $round: $what", context = where + ("diff" to detail.take(8)))
         fun contains(big: Map<String, Trees.Node>, small: Map<String, Trees.Node>): Boolean {
+            if (small.all { (k, v) -> big[k] == v }) return true
             detail = diff(small, big).filter { !it.startsWith("лишнее") }
-            return detail.isEmpty()
+            return false
         }
         fun same(x: Map<String, Trees.Node>, y: Map<String, Trees.Node>): Boolean {
+            if (x == y) return true
             detail = diff(y, x)
-            return detail.isEmpty()
+            return false
         }
         // Вложенные друг в друга источники (так бывает в результатах поиска) меняют друг друга по ходу
         // операции: «до» уже не равно «после» по каждому в отдельности. Там проверяются только
@@ -507,7 +523,7 @@ internal class RandomControl(private val rnd: Random) : OpControl {
         }
         answers += prompt to a
         if (prompt is Prompt.Conflict && a.choice == Choice.REPLACE && !(prompt.source.isDirectory && prompt.target.isDirectory)) {
-            File(prompt.target.path).walkTopDown().filter { it.isFile && !Files.isSymbolicLink(it.toPath()) }.forEach { replacedContents += Trees.hash(it) }
+            Trees.forEachHash(File(prompt.target.path)) { replacedContents += it }
         }
         return a
     }
@@ -568,6 +584,8 @@ internal class FaultyVfs(private val inner: Vfs, private val rnd: Random, privat
 
     private fun n(p: String) = Paths.name(p)
     private fun boom(what: String): Nothing = throw IOException("Сбой ввода-вывода (fuzz): $what")
+
+    override fun list(path: String): List<FileItem> = inner.list(path).sortedBy { it.name }
 
     override fun mkdir(path: String) {
         if (fault("mkdir ${n(path)}")) boom("mkdir")

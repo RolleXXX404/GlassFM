@@ -85,8 +85,7 @@ object ArchiveCheck {
         }
     }
 
-    private fun same(a: Map<String, Trees.Node>, b: Map<String, Trees.Node>) =
-        a.keys == b.keys && a.all { (k, v) -> b[k]?.let { it.dir == v.dir && it.hash == v.hash } == true }
+    private fun same(a: Map<String, Trees.Node>, b: Map<String, Trees.Node>) = a == b
 
     private class Passwords(vararg answers: String) : OpControl {
         private val queue = ArrayDeque(answers.toList())

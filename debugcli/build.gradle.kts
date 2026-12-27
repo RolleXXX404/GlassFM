@@ -34,8 +34,11 @@ val editorSrc = rootProject.layout.projectDirectory.dir("feature/editor/src/main
 sourceSets {
     main {
         kotlin.srcDirs(bridgeSrc, editorSrc)
-        // Из редактора — только работа с файлом и кодировками: экран и модель требуют Android.
-        kotlin.exclude("**/EditorViewModel.kt", "**/EditorScreen.kt")
+        // Новые компоненты Compose не должны становиться исходниками консольной утилиты.
+        kotlin.exclude {
+            !it.isDirectory && it.path.startsWith("app/glassfm/feature/editor/") &&
+                it.name != "EditorFiles.kt" && it.name != "TextCodec.kt"
+        }
     }
 }
 

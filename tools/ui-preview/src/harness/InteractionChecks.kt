@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 
 package harness
 
@@ -61,23 +61,23 @@ import app.glassfm.feature.browser.WsAction
 import app.glassfm.feature.browser.WsDialog
 import app.glassfm.feature.settings.SettingsInfo
 import app.glassfm.feature.settings.SettingsScreen
-import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.jetbrains.skia.EncodedImageFormat
-import java.util.concurrent.ConcurrentLinkedQueue
-import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
-/** Возобновления после delay приходят между кадрами на поток сцены. */
-private class FrameDispatcher : CoroutineDispatcher() {
+/** Таймеры и события работают на одном потоке и по тем же часам, что и кадры сцены. */
+private class FrameDispatcher {
     private val owner = Thread.currentThread()
-    private val pending = ConcurrentLinkedQueue<Runnable>()
+    val dispatcher = StandardTestDispatcher()
 
-    override fun isDispatchNeeded(context: CoroutineContext) = Thread.currentThread() !== owner
-    override fun dispatch(context: CoroutineContext, block: Runnable) { pending.add(block) }
-
-    fun flush() {
+    fun flush(timeMs: Long = dispatcher.scheduler.currentTime) {
         check(Thread.currentThread() === owner)
-        while (true) (pending.poll() ?: return).run()
+        val clock = dispatcher.scheduler
+        clock.advanceTimeBy(timeMs - clock.currentTime)
+        clock.runCurrent()
     }
 }
 
@@ -88,14 +88,14 @@ private class Screen(
     content: @Composable () -> Unit,
 ) : AutoCloseable {
     private val ui = FrameDispatcher()
-    private val scene = ImageComposeScene(width = width, height = height, density = Density(1f), coroutineContext = ui) {
+    private val scene = ImageComposeScene(width = width, height = height, density = Density(1f), coroutineContext = ui.dispatcher) {
         GlassTheme { GlassBackground(animated = false) { content() } }
     }
     private var time = 0L
 
     fun settle() {
         repeat(6) {
-            ui.flush()
+            ui.flush(time)
             scene.render(time * 1_000_000L).close()
             time += 250
         }
@@ -163,6 +163,7 @@ private class Screen(
     fun tap(position: Offset) {
         scene.sendPointerEvent(PointerEventType.Press, position)
         time += 32
+        ui.flush(time)
         scene.render(time * 1_000_000L).close()
         scene.sendPointerEvent(PointerEventType.Release, position)
         time += 32
@@ -521,7 +522,7 @@ private fun frameDispatcherChecks() {
     val ui = FrameDispatcher()
     val events = mutableListOf<Thread>()
     val timer = Thread {
-        ui.dispatch(EmptyCoroutineContext) { events += Thread.currentThread() }
+        ui.dispatcher.dispatch(EmptyCoroutineContext) { events += Thread.currentThread() }
     }
     timer.start()
     timer.join()
@@ -529,6 +530,16 @@ private fun frameDispatcherChecks() {
     ui.flush()
     ui.flush()
     check(events == listOf(owner))
+    val scope = CoroutineScope(ui.dispatcher)
+    val cancelled = scope.launch { delay(10); error("Отменённый таймер сработал") }
+    scope.launch { delay(25); events += Thread.currentThread() }
+    ui.flush()
+    cancelled.cancel()
+    ui.flush(24)
+    check(events == listOf(owner))
+    ui.flush(25)
+    ui.flush(100)
+    check(events == listOf(owner, owner))
     println("OK • отложенное действие выполняется один раз на потоке отрисовки")
 }
 

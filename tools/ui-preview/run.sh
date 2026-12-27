@@ -20,20 +20,21 @@ export UI_PREVIEW_CACHE=$C
 mkdir -p "$C"
 
 # 1. Compose Desktop — один раз; кеш загрузок берётся у стенда FabCalc, если он есть.
-if [ ! -f "$C/cp.final" ]; then
+if [ ! -f "$C/cp.final" ] || ! grep -q 'kotlinx-coroutines-test-jvm-' "$C/cp.final"; then
   FAB=${FABCALC_PREVIEW_CACHE:-$HOME/projects/FabCalc/tools/ui-preview/.cache}
   if [ -d "$FAB/http" ] && [ ! -d "$C/http" ]; then cp -r "$FAB/http" "$C/http"; fi
   python3 "$H/resolve.py" \
     org.jetbrains.compose.ui:ui-desktop:1.12.1 org.jetbrains.compose.foundation:foundation-desktop:1.12.1 \
     org.jetbrains.compose.material3:material3-desktop:1.9.0 org.jetbrains.compose.runtime:runtime-desktop:1.12.1 \
-    org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2 org.jetbrains.skiko:skiko-awt-runtime-linux-arm64:0.150.1 \
+    org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2 org.jetbrains.kotlinx:kotlinx-coroutines-test-jvm:1.10.2 \
+    org.jetbrains.skiko:skiko-awt-runtime-linux-arm64:0.150.1 \
     > "$C/resolved.txt" 2>/dev/null
   python3 - "$C" <<'PY'
 import os, re, sys
 C = sys.argv[1]
 junk = ('guava', 'failureaccess', 'listenablefuture', 'reactor', 'rxjava', 'byte-buddy', 'config-', 'jna-platform',
         'kotlinx-coroutines-android', 'kotlinx-coroutines-debug', 'kotlinx-coroutines-guava', 'javafx', 'jdk8', 'jdk9',
-        'play-services', 'reactive', 'rx2', 'rx3', 'slf4j', 'kotlinx-coroutines-test', 'serialization', 'okio',
+        'play-services', 'reactive', 'rx2', 'rx3', 'slf4j', 'serialization', 'okio',
         'kotlinx-datetime', 'kotlinx-io', 'support-annotations', 'jspecify', 'kotlin-stdlib')
 best = {}
 for p in open(os.path.join(C, 'resolved.txt')).read().split():

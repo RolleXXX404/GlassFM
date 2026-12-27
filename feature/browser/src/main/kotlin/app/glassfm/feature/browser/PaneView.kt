@@ -163,7 +163,7 @@ fun PaneView(
 ) {
     val location = pane.location
     val cb = remember(pane.id, location, onAction) {
-        val writable = location is Location.Folder || location is Location.Search || location == Location.Recent || location is Location.Category
+        val writable = location !is Location.Archive && location != Location.Trash
         ItemCallbacks(
             onTap = { onAction(WsAction.Tap(pane.id, it)) },
             onDoubleTap = { onAction(WsAction.DoubleTap(pane.id, it)) },
@@ -368,6 +368,7 @@ private fun PaneHeader(pane: PaneUi, roots: Map<String, String>, active: Boolean
             is Location.Folder -> GlassIcons.Folder
             is Location.Archive -> GlassIcons.Archive
             is Location.Category -> categoryIcon(loc.category) ?: GlassIcons.File
+            is Location.Review -> loc.kind.icon
             Location.Recent -> GlassIcons.Clock
             Location.Trash -> GlassIcons.Trash
             is Location.Search -> GlassIcons.Search
@@ -430,6 +431,7 @@ private fun EmptyBox(pane: PaneUi) {
         Location.Trash -> GlassIcons.Trash
         Location.Recent -> GlassIcons.Clock
         is Location.Category -> categoryIcon(loc.category) ?: GlassIcons.File
+        is Location.Review -> loc.kind.icon
         else -> null
     }
     val (title, hint) = when (val loc = pane.location) {
@@ -437,6 +439,7 @@ private fun EmptyBox(pane: PaneUi) {
         Location.Trash -> "Корзина пуста" to "Здесь можно восстановить удалённые файлы"
         Location.Recent -> "Недавних файлов нет" to null
         is Location.Category -> "Нет файлов: ${loc.category.label.lowercase()}" to null
+        is Location.Review -> "Подборка пуста" to "В медиатеке нет подходящих файлов"
         else -> when {
             pane.hidden > 0 -> "Здесь только скрытые объекты" to "Откройте меню и выберите «Показывать скрытые»"
             loc is Location.Archive -> "В архиве нет объектов" to null

@@ -385,7 +385,7 @@ fun ItemMenuContent(ui: WorkspaceUi, items: List<app.glassfm.core.model.FileItem
             SheetAction("Редактировать как текст", { act(WsAction.Edit(single.path)) }, GlassIcons.Code)
         }
     }
-    if (loc is Location.Search || loc == Location.Recent || loc is Location.Category) {
+    if (loc is Location.Search || loc == Location.Recent || loc is Location.Category || loc is Location.Review) {
         single?.let { SheetAction("Показать в папке", { act(WsAction.ShowInFolder(it.path)) }, GlassIcons.Locate) }
     }
     if (items.any { !it.isDirectory }) SheetAction("Поделиться", { act(WsAction.Share(paths)) }, GlassIcons.Share)

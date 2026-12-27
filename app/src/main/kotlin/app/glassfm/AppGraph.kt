@@ -81,7 +81,7 @@ class AppGraph(val context: Context) {
         override suspend fun search(root: String, query: SearchQuery, limit: Int) =
             if (Paths.isRemote(root)) network.search(root, query, limit) else native.search(root, query, limit)
     }
-    val media = MediaStoreLibrary(context)
+    val media = MediaStoreLibrary(context, local)
     val details = MediaDetailsReader(context)
     val thumbnails = ThumbnailLoader(context)
     val watcher = FileObserverWatcher(thumbnails::onChange)

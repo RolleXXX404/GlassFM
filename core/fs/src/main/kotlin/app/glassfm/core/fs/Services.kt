@@ -2,6 +2,7 @@ package app.glassfm.core.fs
 
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.FileItem
+import app.glassfm.core.model.ReviewKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -18,6 +19,7 @@ fun interface DirectoryWatcher {
 interface MediaLibrary {
     suspend fun recent(limit: Int = 300): List<FileItem>
     suspend fun category(category: FileCategory, limit: Int = 3000): List<FileItem>
+    suspend fun review(kind: ReviewKind, limit: Int = 3000): List<FileItem>
 }
 
 /** Сведения о содержимом файла для «Свойств»: размеры снимка, длительность, версия приложения… */

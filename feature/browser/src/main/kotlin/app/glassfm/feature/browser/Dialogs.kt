@@ -136,6 +136,7 @@ fun WorkspaceDialogs(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
         is WsDialog.Extract -> ExtractDialog(d, ui, onAction)
         is WsDialog.OpenAs -> OpenAsDialog(d.item, onAction)
         WsDialog.ViewOptions -> ViewOptionsSheet(ui, onAction)
+        WsDialog.StorageReview -> StorageReviewSheet(onAction)
         is WsDialog.ArchivePassword -> key(d) {
             PasswordDialog(Paths.name(d.archive), d.wrong, onDismiss = dismiss) { onAction(WsAction.ArchivePassword(d.archive, it, d.openAfter)) }
         }

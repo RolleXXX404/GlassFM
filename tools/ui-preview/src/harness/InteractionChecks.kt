@@ -543,12 +543,38 @@ private fun frameDispatcherChecks() {
     println("OK • отложенное действие выполняется один раз на потоке отрисовки")
 }
 
+private fun reviewChecks() {
+    val actions = mutableListOf<WsAction>()
+    val state = ui(pane(1)).copy(dialog = WsDialog.StorageReview)
+    Screen { WorkspaceScreen(state, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        for (kind in app.glassfm.core.model.ReviewKind.entries) {
+            actions.clear()
+            screen.tap(kind.label)
+            check(actions == listOf(WsAction.DismissDialog, WsAction.Open(Location.Review(kind)))) { actions }
+        }
+    }
+    Screen(960, 540) {
+        CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(state, { actions += it }, snack()) }
+    }.use { screen ->
+        screen.settle()
+        for ((i, kind) in app.glassfm.core.model.ReviewKind.entries.withIndex()) {
+            actions.clear()
+            if (i > 0) screen.press(Key.DirectionDown)
+            screen.press(Key.Enter)
+            check(actions == listOf(WsAction.DismissDialog, WsAction.Open(Location.Review(kind)))) { actions }
+        }
+    }
+    println("OK • подборки открываются касанием и с пульта без выбора или удаления файлов")
+}
+
 internal fun checkInteractions() {
     frameDispatcherChecks()
     storageChecks()
     conflictChecks()
     filterChecks()
     incomingChecks()
+    reviewChecks()
     serverChecks()
     passwordChecks()
     reflectionChecks()

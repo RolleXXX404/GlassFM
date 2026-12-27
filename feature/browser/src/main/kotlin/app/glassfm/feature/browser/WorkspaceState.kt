@@ -185,6 +185,7 @@ sealed interface WsDialog {
     data class Extract(val archive: String, val selection: List<String>?, val base: String, val otherPane: String?) : WsDialog
     data class OpenAs(val item: FileItem) : WsDialog
     data object ViewOptions : WsDialog
+    data object StorageReview : WsDialog
     /** [openAfter] — запись, которую открыть, когда пароль введут (иначе архив просто перечитывается). */
     data class ArchivePassword(
         val archive: String,

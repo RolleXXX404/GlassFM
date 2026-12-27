@@ -109,11 +109,11 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
                     env.resolver.vfsFor(location.path).listForDisplay(location.path, env.settings.value.folderCounts),
                 )
                 is Location.Search -> {
-                    val found = env.analyzer.search(location.root, location.query, SEARCH_LIMIT + 1)
-                    if (found.size > SEARCH_LIMIT) Listing(found.take(SEARCH_LIMIT), truncated = true) else Listing(found)
+                    capped(env.analyzer.search(location.root, location.query, SEARCH_LIMIT + 1), SEARCH_LIMIT)
                 }
-                Location.Recent -> Listing(env.media.recent())
-                is Location.Category -> Listing(env.media.category(location.category))
+                Location.Recent -> capped(env.media.recent(RECENT_LIMIT + 1), RECENT_LIMIT)
+                is Location.Category -> capped(env.media.category(location.category, COLLECTION_LIMIT + 1), COLLECTION_LIMIT)
+                is Location.Review -> capped(env.media.review(location.kind, COLLECTION_LIMIT + 1), COLLECTION_LIMIT)
                 Location.Trash -> Listing(env.trash.list())
                 is Location.Archive -> Listing(env.archives.list(location.archivePath, location.inner))
             }
@@ -946,7 +946,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     private fun delete(paths: List<String>, confirmed: Boolean) {
         if (paths.isEmpty()) return
         if (pane.location is Location.Archive) return snack("Архив открыт только для чтения")
-        if (!confirmed && env.settings.value.confirmPermanentDelete) {
+        if (!confirmed && (env.settings.value.confirmPermanentDelete || pane.location is Location.Review)) {
             val known = selectedRows(paths)
             dialog.value = WsDialog.ConfirmDelete(paths, paths.map { known[it]?.name ?: Paths.name(it) })
             return
@@ -1263,6 +1263,10 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
 
     companion object {
         const val SEARCH_LIMIT = 2000
+        private const val RECENT_LIMIT = 300
+        private const val COLLECTION_LIMIT = 3000
+        private fun capped(rows: List<FileItem>, limit: Int) =
+            if (rows.size > limit) Listing(rows.take(limit), truncated = true) else Listing(rows)
         private val LAN_SUFFIXES = listOf(".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa")
     }
 }

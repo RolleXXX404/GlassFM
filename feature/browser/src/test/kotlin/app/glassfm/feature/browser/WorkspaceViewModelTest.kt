@@ -20,6 +20,7 @@ import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Location
 import app.glassfm.core.model.NameMatcher
 import app.glassfm.core.model.Paths
+import app.glassfm.core.model.ReviewKind
 import app.glassfm.core.model.SavedTabs
 import app.glassfm.core.model.SearchQuery
 import app.glassfm.core.model.StorageAnalysis
@@ -82,9 +83,11 @@ class WorkspaceViewModelTest {
                     .map { FileItem(it.path, it.name, it.isDirectory, it.length(), it.lastModified()) }.toList()
             }
         }
+        @Volatile var reviewRows = emptyList<FileItem>()
         override val media = object : MediaLibrary {
             override suspend fun recent(limit: Int) = emptyList<FileItem>()
             override suspend fun category(category: FileCategory, limit: Int) = emptyList<FileItem>()
+            override suspend fun review(kind: ReviewKind, limit: Int) = reviewRows.take(limit)
         }
         override val details = MediaDetails.None
         override val watcher = DirectoryWatcher.None
@@ -247,6 +250,43 @@ class WorkspaceViewModelTest {
             assertFalse(share.persistTabs)
         }
         assertTrue(WorkspaceStart().persistTabs)
+    }
+
+    @Test
+    fun `a review never selects files automatically or bypasses permanent delete confirmation`() {
+        val path = p("A.txt")
+        val row = env.resolver.vfsFor(path).stat(path)!!
+        env.reviewRows = listOf(row)
+        env.updateSettings { it.copy(useTrash = false, confirmPermanentDelete = false) }
+        for (kind in ReviewKind.entries) {
+            val loc = Location.Review(kind)
+            act(WsAction.Open(loc))
+            val review = await("подборка ${kind.label}") { ready(it) && it.activePane.location == loc }
+            assertEquals(listOf(row), review.activePane.items)
+            assertTrue(review.activePane.selected.isEmpty())
+            act(WsAction.Trash(listOf(path)))
+            await("отдельное подтверждение") { it.dialog is WsDialog.ConfirmDelete }
+            act(WsAction.DismissDialog)
+            assertEquals("a", File(path).readText())
+            act(WsAction.ShowInFolder(path))
+            await("возврат к файлу") { ready(it) && it.activePane.selected == setOf(path) }
+        }
+    }
+
+    @Test
+    fun `a review distinguishes a complete index page from a truncated one`() {
+        val rows = List(3001) { FileItem("/Download/$it", "$it", false, 1, 1) }
+        env.reviewRows = rows.take(3000)
+        val loc = Location.Review(ReviewKind.DOWNLOADS)
+        act(WsAction.Open(loc))
+        val all = await("ровно 3000") { ready(it) && it.activePane.location == loc }
+        assertEquals(3000, all.activePane.total)
+        assertFalse(all.activePane.truncated)
+        env.reviewRows = rows
+        act(WsAction.Refresh)
+        val more = await("есть продолжение") { ready(it) && it.activePane.truncated }
+        assertEquals(3000, more.activePane.total)
+        assertTrue(more.activePane.items!!.none { it.path == "/Download/3000" })
     }
 
     @Test

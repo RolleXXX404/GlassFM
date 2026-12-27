@@ -137,6 +137,12 @@ fun PlacesPanel(ui: WorkspaceUi, onAction: (WsAction) -> Unit, onNavigate: () ->
                     GlassIcons.Trash, "Корзина", selected = current == Location.Trash,
                     badge = places.trashCount, tint = GlassColors.Danger,
                 ) { go(Location.Trash) }
+                if (ui.pick == null && ui.incoming == null) {
+                    PlaceRow(GlassIcons.Sparkles, "Освободить место", selected = current is Location.Review, tint = GlassColors.Aqua) {
+                        onAction(WsAction.ShowDialog(WsDialog.StorageReview))
+                        onNavigate()
+                    }
+                }
             }
 
             if (places.folders.isNotEmpty()) {

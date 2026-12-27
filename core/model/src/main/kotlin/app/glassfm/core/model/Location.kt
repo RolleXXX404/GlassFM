@@ -21,6 +21,10 @@ sealed interface Location {
         override val key get() = "category:${category.name}"
     }
 
+    data class Review(val kind: ReviewKind) : Location {
+        override val key get() = "review:${kind.name}"
+    }
+
     data object Trash : Location {
         override val key get() = "trash"
     }

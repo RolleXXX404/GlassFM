@@ -279,6 +279,24 @@ fun scenarios(): List<Pair<String, Scenario>> {
                 WorkspaceScreen(ui(home), {}, snack())
             }
         },
+        "review" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.StorageReview), {}, snack()) },
+        "review-small" to Scenario(w = 320, h = 620, fontScale = 1.35f) {
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.StorageReview), {}, snack())
+        },
+        "review-tv" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) {
+                WorkspaceScreen(ui(home).copy(dialog = WsDialog.StorageReview), {}, snack())
+            }
+        },
+        "review-files" to Scenario {
+            val files = listOf(
+                file("Схема метро.pdf", 1_042_000, 44 * DAY, "$HOME/Download"),
+                file("Снимок гор.jpg", 4_510_200, 39 * DAY, "$HOME/Download"),
+                file("Путеводитель.zip", 419_155_300, 63 * DAY, "$HOME/Download/Поездка"),
+            )
+            val loc = Location.Review(app.glassfm.core.model.ReviewKind.DOWNLOADS)
+            WorkspaceScreen(ui(pane(12, loc, files).copy(canUp = false, space = null)), {}, snack())
+        },
         "grid" to Scenario { WorkspaceScreen(ui(home, mode = ViewMode.GRID), {}, snack()) },
         "grid-selection" to Scenario { WorkspaceScreen(ui(pane(10, selected = selected).copy(selectionMode = true), mode = ViewMode.GRID), {}, snack()) },
         "loading" to Scenario { WorkspaceScreen(ui(pane(10).copy(items = null, loading = true), mode = ViewMode.GRID), {}, snack()) },

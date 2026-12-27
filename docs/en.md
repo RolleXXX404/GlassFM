@@ -28,6 +28,7 @@
 - **Connect to servers** over SFTP, SMB 2/3, FTP, FTPS or WebDAV. Discover devices on your local network.
 - **View media and documents** in the built-in players and PDF reader. Edit text while keeping the original encoding.
 - **Analyze storage** by file type, drill into folders and jump straight to large files.
+- **Free up space** with [collections for manual review](guide.md#освободить-место). Find large files, downloads older than 30 days and screenshots older than four weeks.
 
 > [!TIP]
 > The interface is in Russian. Tap once to select and twice to open. To switch to single-tap opening, go to **Настройки → Открытие**.

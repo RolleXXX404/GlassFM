@@ -17,6 +17,7 @@ fun Location.title(roots: Map<String, String>): String = when (this) {
     is Location.Search -> if (query.text.isBlank()) "Поиск" else "Поиск: «${query.text.trim()}»"
     Location.Recent -> "Недавние"
     is Location.Category -> category.label
+    is Location.Review -> kind.label
     Location.Trash -> "Корзина"
     is Location.Archive -> if (inner.isEmpty()) Paths.name(archivePath) else inner.substringAfterLast('/')
 }
@@ -63,7 +64,7 @@ fun subtitleOf(item: FileItem, location: Location, showFolderCounts: Boolean = t
     }
     val date = formatDate(item.modifiedMs)
     val where = when (location) {
-        is Location.Search, Location.Recent, is Location.Category -> Paths.parent(item.path)?.let { folderLabel(it, roots) }
+        is Location.Search, Location.Recent, is Location.Category, is Location.Review -> Paths.parent(item.path)?.let { folderLabel(it, roots) }
         else -> null
     }
     return listOfNotNull(main, date, where?.let { "в «$it»" }).joinToString(" · ")

@@ -14,8 +14,12 @@ class Project(val root: File) {
     /** Модули из settings.gradle.kts: ":core:fs" → папка core/fs. */
     val modules: List<String> by lazy {
         val settings = file("settings.gradle.kts").takeIf { it.isFile }?.readText() ?: return@lazy emptyList()
-        val block = settings.substringAfter("include(", "").substringBefore(")")
-        Regex("\"(:[^\"]+)\"").findAll(block).map { it.groupValues[1] }.toList()
+        // В комментарии перед :debugcli есть скобки. Они не закрывают вызов include.
+        val code = Regex("""(?s)/\*.*?\*/|//[^\r\n]*""").replace(settings, " ")
+        val literal = Regex("\"(:[^\"]+)\"")
+        Regex("""\binclude\s*\(([^)]*)\)""").findAll(code)
+            .flatMap { literal.findAll(it.groupValues[1]) }
+            .map { it.groupValues[1] }.distinct().toList()
     }
 
     fun dirOf(module: String): File = File(root, module.trim(':').replace(':', '/'))

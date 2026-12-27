@@ -10,6 +10,7 @@ dependencies {
     api(project(":core:fs"))
     implementation(project(":core:designsystem"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
 }

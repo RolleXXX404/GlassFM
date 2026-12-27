@@ -10,7 +10,6 @@ import android.graphics.drawable.Animatable
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import android.media.ExifInterface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -26,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.exifinterface.media.ExifInterface
 import app.glassfm.feature.viewer.AnimatedPainter
 import app.glassfm.feature.viewer.ImageContent
 import app.glassfm.feature.viewer.RasterBudget

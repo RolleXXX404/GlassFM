@@ -3,10 +3,9 @@ package app.glassfm.core.media
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
-import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
-import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.exifinterface.media.ExifInterface
 import app.glassfm.core.fs.MediaDetails
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.FileItem
@@ -15,6 +14,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+
+/** EXIF 5–8 меняют местами ширину и высоту. Для больших панорам перемножаем в Long. */
+internal fun imageDescription(width: Int, height: Int, orientation: Int, locale: Locale): String? {
+    if (width <= 0 || height <= 0) return null
+    val rotated = orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
+    val w = if (rotated) height else width
+    val h = if (rotated) width else height
+    val megapixels = String.format(locale, "%.1f", w.toLong() * h / 1_000_000.0)
+    return "$w × $h ($megapixels Мп)"
+}
 
 /** «Свойства → Подробно»: как вкладка «Подробно» в Проводнике. */
 class MediaDetailsReader(private val context: Context) : MediaDetails {
@@ -36,11 +45,9 @@ class MediaDetailsReader(private val context: Context) : MediaDetails {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, opts)
         val exif = runCatching { ExifInterface(path) }.getOrNull()
-        val rotated = exif?.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) in setOf(5, 6, 7, 8)
-        if (opts.outWidth > 0) {
-            val (w, h) = if (rotated) opts.outHeight to opts.outWidth else opts.outWidth to opts.outHeight
-            out += "Размеры" to "$w × $h (${String.format(Locale.getDefault(), "%.1f", w * h / 1_000_000.0)} Мп)"
-        }
+        val orientation = exif?.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            ?: ExifInterface.ORIENTATION_NORMAL
+        imageDescription(opts.outWidth, opts.outHeight, orientation, Locale.getDefault())?.let { out += "Размеры" to it }
         if (exif != null) {
             val camera = listOfNotNull(exif.getAttribute(ExifInterface.TAG_MAKE), exif.getAttribute(ExifInterface.TAG_MODEL)).joinToString(" ").trim()
             if (camera.isNotEmpty()) out += "Камера" to camera
@@ -48,13 +55,11 @@ class MediaDetailsReader(private val context: Context) : MediaDetails {
             val shot = listOfNotNull(
                 exif.getAttribute(ExifInterface.TAG_F_NUMBER)?.let { "f/$it" },
                 exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0).takeIf { it > 0 }?.let { if (it < 1) "1/${(1 / it).toInt()} с" else "$it с" },
-                exif.getAttribute(ExifInterface.TAG_ISO_SPEED_RATINGS)?.let { "ISO $it" },
+                exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)?.let { "ISO $it" },
                 exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, 0.0).takeIf { it > 0 }?.let { "${it.toInt()} мм" },
             )
             if (shot.isNotEmpty()) out += "Съёмка" to shot.joinToString(" · ")
-            val latLong = FloatArray(2)
-            @Suppress("DEPRECATION")
-            if (exif.getLatLong(latLong)) out += "Место" to String.format(Locale.ROOT, "%.5f, %.5f", latLong[0], latLong[1])
+            exif.latLong?.let { out += "Место" to String.format(Locale.ROOT, "%.5f, %.5f", it[0], it[1]) }
         }
         return out
     }
@@ -91,8 +96,7 @@ class MediaDetailsReader(private val context: Context) : MediaDetails {
         val out = ArrayList<Pair<String, String>>()
         app?.loadLabel(pm)?.toString()?.let { out += "Приложение" to it }
         out += "Пакет" to info.packageName
-        @Suppress("DEPRECATION")
-        val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        val code = info.longVersionCode
         out += "Версия" to "${info.versionName ?: "?"} ($code)"
         app?.let { out += "Android" to "от ${it.minSdkVersion}, цель ${it.targetSdkVersion}" }
         val installed = runCatching { pm.getPackageInfo(info.packageName, 0) }.getOrNull()

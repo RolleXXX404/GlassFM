@@ -36,7 +36,9 @@ class TrashStore(
 
     fun isInTrash(path: String): Boolean = "/$DIR/" in path
 
-    fun moveToTrash(item: FileItem): TrashedEntry {
+    fun moveToTrash(item: FileItem): TrashedEntry = moveToTrash(item) {}
+
+    internal fun moveToTrash(item: FileItem, beforeMove: () -> Unit): TrashedEntry {
         val v = vfs(item.path)
         val root = v.trashRoot(item.path) ?: throw TrashUnavailableException("Для этого места корзины нет")
         if (Paths.isSameOrInside(item.path, trashDir(root))) throw TrashUnavailableException("Объект уже в корзине")
@@ -79,7 +81,8 @@ class TrashStore(
             val saved = v.openRead(infoPath).use { it.readAtMost(metadata.size + 1) }
             if (!metadata.contentEquals(saved)) throw IOException("Не удалось проверить запись корзины — файл оставлен на месте")
             source.requireUnchanged()
-        } catch (e: IOException) {
+            beforeMove()
+        } catch (e: Exception) {
             runCatching { v.delete(infoPath) }
             throw e
         }

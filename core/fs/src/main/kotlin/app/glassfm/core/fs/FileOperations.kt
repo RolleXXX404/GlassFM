@@ -582,6 +582,49 @@ class FileOperations(
         run?.advance(1, item.sizeBytes)
     }
 
+    /** Только явный запрос для выбранной локальной папки. Никаких фоновых индексов. */
+    suspend fun findDuplicates(root: String, onProgress: (DuplicateProgress) -> Unit = {}): DuplicateReport =
+        withContext(Dispatchers.IO) {
+            if (Paths.isRemote(root)) throw IOException("Выберите локальную папку")
+            val local = vfs(root) as? LocalVfs ?: throw IOException("Выберите папку в общей памяти или на карте")
+            DuplicateFinder(local).find(root, onProgress)
+        }
+
+    /** Пути допустимы только из списка копий того же отчёта. Безвозвратного удаления здесь нет. */
+    suspend fun trashCopies(report: DuplicateReport, paths: Collection<String>, ctl: OpControl): OpSummary =
+        withContext(Dispatchers.IO) {
+            val run = OpRun(ctl)
+            val selection = paths.distinct().map { path ->
+                report.checks[path] ?: throw IOException("Файл вне списка копий — обновите результаты")
+            }
+            val bytes = selection.fold(0L) { total, pair -> addByteCount(total, pair.copy.item.sizeBytes) }
+            run.start(selection.size.toLong(), bytes)
+            val verifier = DuplicateVerifier()
+            val ctx = currentCoroutineContext()
+            for (pair in selection) {
+                ctx.ensureActive()
+                run.checkpoint()
+                val item = pair.copy.item
+                run.current(item.name)
+                try {
+                    if (vfs(item.path) !== pair.copy.vfs || vfs(pair.keep.item.path) !== pair.keep.vfs) {
+                        throw IOException("Хранилище изменилось — повторите поиск")
+                    }
+                    verifier.compare(pair, run)
+                    run.trashed += trash.moveToTrash(item) {
+                        ctx.ensureActive()
+                        pair.validate()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    run.error("${item.name}: ${e.humanMessage()}")
+                }
+                run.item()
+            }
+            run.summary()
+        }
+
     /** В корзину; где корзины нет — спрашиваем, удалить ли безвозвратно. */
     suspend fun moveToTrash(paths: List<String>, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
         val run = OpRun(ctl)

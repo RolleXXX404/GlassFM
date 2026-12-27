@@ -181,6 +181,10 @@ class LocalVfs(
         throw IOException(openError(path, e), e)
     }
 
+    /** Сравнение дубликатов не должно открывать цель подставленной ссылки. */
+    internal fun openRegular(path: String): InputStream =
+        Files.newInputStream(File(path).toPath(), java.nio.file.StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+
     override fun openWrite(path: String, size: Long): OutputStream = try {
         FileOutputStream(path)
     } catch (e: FileNotFoundException) {

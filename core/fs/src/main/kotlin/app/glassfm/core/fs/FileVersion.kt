@@ -10,7 +10,7 @@ import java.security.MessageDigest
  * Между проверкой и изменением всё ещё возможна гонка с другим процессом.
  */
 class FileVersion(internal val item: FileItem, internal val vfs: Vfs) {
-    private val key = vfs.fileKey(item.path)
+    internal val key = vfs.fileKey(item.path)
 
     fun requireUnchanged() = checkVersion(afterChildren = false)
 

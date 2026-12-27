@@ -71,6 +71,11 @@ fun WorkspaceScreen(
     val memory = scrollState.panes
     // Закрытые панели и вкладки свою прокрутку больше не держат.
     SideEffect { memory.keys.retainAll(ui.panes.keys) }
+    val duplicates = ui.dialog as? WsDialog.Duplicates
+    if (duplicates != null) {
+        DuplicateScreen(duplicates, ui.settings, onAction, modifier)
+        return
+    }
     // Корень держит фокус, чтобы сочетания клавиш работали сразу. На ТВ — нет: «назад» сначала уводил бы
     // фокус с элемента на невидимый корень (FocusDirection.Exit), а стрелки из корня никуда не ведут.
     val remote = LocalRemoteNav.current

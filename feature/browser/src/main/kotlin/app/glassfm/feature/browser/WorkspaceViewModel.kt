@@ -94,6 +94,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     private var searchJob: Job? = null
     private var propertiesJob: Job? = null
     private var checksumJob: Job? = null
+    private var duplicateJob: Job? = null
 
     private val operations = env.queue.snapshots.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -277,7 +278,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     fun handleBack(): Boolean {
         val ui = paneUi
         when {
-            dialog.value != null -> closeDialog()
+            dialog.value != null -> dismissDialog()
             pathEdit.value != null -> pathEdit.value = null
             ui.selected.isNotEmpty() -> pane.clearSelection()
             search.value?.showFilters == true -> search.update { it?.copy(showFilters = false) }
@@ -378,7 +379,10 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             is WsAction.DismissOp -> env.queue.dismiss(a.opId)
 
             is WsAction.ShowDialog -> dialog.value = a.dialog
-            WsAction.DismissDialog -> closeDialog()
+            WsAction.DismissDialog -> dismissDialog()
+            is WsAction.FindDuplicates -> findDuplicates(a.root)
+            is WsAction.SelectCopies -> selectCopies(a)
+            is WsAction.TrashCopies -> trashCopies(a)
             is WsAction.ShowProperties -> showProperties(selection(a.paths).ifEmpty { listOfNotNull(currentFolder()) })
             WsAction.ComputeChecksums -> computeChecksums()
             is WsAction.AskRename -> askRename(selection(a.paths))
@@ -683,6 +687,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
 
     private fun showInFolder(path: String) {
         val parent = Paths.parent(path) ?: return
+        if (dialog.value is WsDialog.Duplicates) closeDialog()
         closeSearchUi()
         pane.openAndSelect(Location.Folder(parent), path)
     }
@@ -1082,12 +1087,78 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
 
     // ------------------------------------------------------------------ диалоги
 
+    private fun dismissDialog() {
+        val d = dialog.value
+        if (d is WsDialog.Duplicates && d.confirmation != null) dialog.value = d.copy(confirmation = null)
+        else closeDialog()
+    }
+
     private fun closeDialog() {
+        duplicateJob?.cancel()
+        duplicateJob = null
         propertiesJob?.cancel()
         checksumJob?.cancel()
         discoverJob?.cancel()
         sharesJob?.cancel()
         dialog.value = null
+    }
+
+    private fun findDuplicates(root: String) {
+        if (root != state.value.duplicateRoot) return
+        closeDialog()
+        val request = ids.getAndIncrement()
+        dialog.value = WsDialog.Duplicates(request, root)
+        fun update(change: (WsDialog.Duplicates) -> WsDialog.Duplicates) {
+            dialog.update { d -> if (d is WsDialog.Duplicates && d.request == request) change(d) else d }
+        }
+        duplicateJob = viewModelScope.launch {
+            try {
+                val report = env.ops.findDuplicates(root) { progress -> update { it.copy(progress = progress) } }
+                ensureActive()
+                update { it.copy(report = report, progress = report.progress) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                update { it.copy(error = e.humanMessage()) }
+            }
+        }
+    }
+
+    private fun selectCopies(action: WsAction.SelectCopies) {
+        val d = dialog.value as? WsDialog.Duplicates ?: return
+        if (d.request != action.request || d.confirmation != null || !env.settings.value.useTrash) return
+        val report = d.report ?: return
+        val path = action.path
+        val selected = when {
+            path == null -> {
+                val all = report.groups.flatMap { it.copies }.mapTo(LinkedHashSet()) { it.path }
+                if (all == d.selected) emptySet() else all
+            }
+            path in d.selected -> d.selected - path
+            report.groups.any { group -> group.copies.any { it.path == path } } -> d.selected + path
+            else -> return
+        }
+        dialog.value = d.copy(selected = selected)
+    }
+
+    private fun trashCopies(action: WsAction.TrashCopies) {
+        val d = dialog.value as? WsDialog.Duplicates ?: return
+        val report = d.report ?: return
+        if (d.request != action.request || d.selected.isEmpty() || !env.settings.value.useTrash) return
+        if (action.confirmation == null) {
+            if (d.confirmation == null) dialog.value = d.copy(confirmation = ids.getAndIncrement())
+            return
+        }
+        if (d.confirmation != action.confirmation) return
+        closeDialog()
+        launchOp(
+            OpKind.TRASH, "В корзину · ${count(d.selected.size)}",
+            undo = { result ->
+                result.trashed.takeIf { it.isNotEmpty() }?.let { UndoAction.RestoreTrashed("Вернуть копии", it.map { file -> file.trashedPath }) }
+            },
+            message = { result -> "В корзине: ${count(result.trashed.size)}" },
+        ) { ctl -> env.ops.trashCopies(report, d.selected, ctl) }
     }
 
     private fun askRename(paths: List<String>) {

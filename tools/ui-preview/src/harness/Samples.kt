@@ -19,6 +19,9 @@ import app.glassfm.core.designsystem.LocalGlassTilt
 import app.glassfm.core.designsystem.LocalRemoteNav
 import app.glassfm.core.designsystem.StorageAccessScreen
 import app.glassfm.core.designsystem.glass
+import app.glassfm.core.fs.DuplicateGroup
+import app.glassfm.core.fs.DuplicateProgress
+import app.glassfm.core.fs.DuplicateReport
 import app.glassfm.core.fs.OpKind
 import app.glassfm.core.fs.OpPhase
 import app.glassfm.core.fs.OpProgress
@@ -147,6 +150,30 @@ fun ui(
 )
 
 fun op(id: Long, kind: OpKind, title: String, p: OpProgress, summary: OpSummary? = null) = OpSnapshot(id, kind, title, p, summary, now - id * 1000)
+
+fun duplicateExample(): WsDialog.Duplicates {
+    val video = 728_514_000L
+    val photo = 7_009_102L
+    val groups = listOf(
+        DuplicateGroup(
+            file("Путешествие.mp4", video, 104 * DAY, "$HOME/DCIM/Camera"),
+            listOf(
+                file("Путешествие (1).mp4", video, 57 * DAY, "$HOME/Download"),
+                file("Поездка.mp4", video, 33 * DAY, "$HOME/Movies"),
+            ),
+        ),
+        DuplicateGroup(
+            file("Море.jpg", photo, 70 * DAY, "$HOME/Pictures"),
+            listOf(file("Море.jpg", photo, 41 * DAY, "$HOME/Download/Фото")),
+        ),
+    )
+    val progress = DuplicateProgress(3_872, 324, 2_104_628_100)
+    return WsDialog.Duplicates(
+        request = 77, root = HOME, progress = progress,
+        report = DuplicateReport(HOME, groups, video * 2 + photo, progress, 0, false, emptyMap()),
+        selected = setOf(groups.first().copies.first().path),
+    )
+}
 
 fun folderConflict(archive: Boolean = false): WorkspaceUi {
     val name = "Копия важных документов за декабрь 2026 года.zip"
@@ -278,6 +305,26 @@ fun scenarios(): List<Pair<String, Scenario>> {
             CompositionLocalProvider(LocalGlassTilt provides remember { mutableStateOf(Offset(0.45f, 0.48f)) }) {
                 WorkspaceScreen(ui(home), {}, snack())
             }
+        },
+        "duplicates" to Scenario { WorkspaceScreen(ui(home).copy(dialog = duplicateExample()), {}, snack()) },
+        "duplicates-small" to Scenario(w = 320, h = 620, fontScale = 1.35f) {
+            WorkspaceScreen(ui(home).copy(dialog = duplicateExample()), {}, snack())
+        },
+        "duplicates-tv" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) {
+                WorkspaceScreen(ui(home).copy(dialog = duplicateExample()), {}, snack())
+            }
+        },
+        "duplicates-confirm" to Scenario {
+            WorkspaceScreen(ui(home).copy(dialog = duplicateExample().copy(confirmation = 78)), {}, snack())
+        },
+        "duplicates-progress" to Scenario {
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.Duplicates(1, HOME, DuplicateProgress(883, 40, 35_000_000))), {}, snack())
+        },
+        "duplicates-partial" to Scenario {
+            val progress = DuplicateProgress(3_810, 48, 218_000_000)
+            val report = DuplicateReport(HOME, emptyList(), 0, progress, 3, true, emptyMap())
+            WorkspaceScreen(ui(home).copy(dialog = WsDialog.Duplicates(1, HOME, progress, report)), {}, snack())
         },
         "review" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.StorageReview), {}, snack()) },
         "review-small" to Scenario(w = 320, h = 620, fontScale = 1.35f) {

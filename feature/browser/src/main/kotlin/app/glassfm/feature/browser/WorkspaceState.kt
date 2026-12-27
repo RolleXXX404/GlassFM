@@ -3,6 +3,8 @@ package app.glassfm.feature.browser
 import app.glassfm.core.archive.ArchiveFormat
 import app.glassfm.core.archive.CompressionLevel
 import app.glassfm.core.fs.Answer
+import app.glassfm.core.fs.DuplicateProgress
+import app.glassfm.core.fs.DuplicateReport
 import app.glassfm.core.fs.OpSnapshot
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.Bookmark
@@ -186,6 +188,21 @@ sealed interface WsDialog {
     data class OpenAs(val item: FileItem) : WsDialog
     data object ViewOptions : WsDialog
     data object StorageReview : WsDialog
+    data class Duplicates(
+        val request: Long,
+        val root: String,
+        val progress: DuplicateProgress = DuplicateProgress(),
+        val report: DuplicateReport? = null,
+        val error: String? = null,
+        val selected: Set<String> = emptySet(),
+        val confirmation: Long? = null,
+    ) : WsDialog {
+        val selectedBytes: Long by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            report?.groups.orEmpty().sumOf { group ->
+                group.copies.sumOf { if (it.path in selected) it.sizeBytes else 0L }
+            }
+        }
+    }
     /** [openAfter] — запись, которую открыть, когда пароль введут (иначе архив просто перечитывается). */
     data class ArchivePassword(
         val archive: String,
@@ -253,6 +270,16 @@ data class WorkspaceUi(
     val activePane: PaneUi get() = panes[activeTab.activePane] ?: activeTab.panes.firstNotNullOfOrNull { panes[it] } ?: panes.values.first()
     val split: Boolean get() = activeTab.panes.size > 1
 
+    /** Из обычной папки сравниваем только её дерево. Из подборки предлагаем основной том. */
+    val duplicateRoot: String?
+        get() {
+            if (limitedHome != null || pick != null || incoming != null) return null
+            val path = (activePane.location as? Location.Folder)?.path
+            val volumes = places.volumes.filter { it.kind != app.glassfm.core.model.VolumeKind.ROOT }
+            if (path != null && volumes.any { app.glassfm.core.model.Paths.isSameOrInside(path, it.path) }) return path
+            return volumes.firstOrNull()?.path
+        }
+
     /** Вторая панель вкладки (для «в другую панель»). */
     val otherPane: PaneUi? get() = activeTab.panes.firstOrNull { it != activeTab.activePane }?.let { panes[it] }
 }
@@ -316,6 +343,10 @@ sealed interface WsAction {
     data class RenameMany(val pairs: List<Pair<String, String>>) : WsAction
     data class Create(val folder: Boolean, val name: String) : WsAction
     data class Duplicate(val paths: List<String>? = null) : WsAction
+    data class FindDuplicates(val root: String) : WsAction
+    /** null переключает выбор всех копий, кроме оставляемой в каждой группе. */
+    data class SelectCopies(val request: Long, val path: String? = null) : WsAction
+    data class TrashCopies(val request: Long, val confirmation: Long? = null) : WsAction
     data class Compress(val paths: List<String>, val name: String, val format: ArchiveFormat, val level: CompressionLevel, val password: String?) : WsAction {
         override fun toString() = "Compress(count=${paths.size}, format=$format, level=$level)"
     }

@@ -37,7 +37,7 @@ fun renderReadme(scenarios: Map<String, Scenario>) {
     val destination = File(System.getProperty("project", "."), "docs/images").apply { mkdirs() }
     val names = listOf(
         "cover", "cover-light", "split", "grid-light", "analytics", "tv",
-        "access-tv", "search", "editor-light", "sheet-ops",
+        "access-tv", "search", "editor-light", "sheet-ops", "review", "review-files-light", "duplicates",
     )
     for (name in names) {
         val original = scenarios.getValue(name.removeSuffix("-light"))

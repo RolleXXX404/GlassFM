@@ -52,7 +52,7 @@ internal val ReviewKind.icon: ImageVector
     }
 
 @Composable
-internal fun StorageReviewSheet(onAction: (WsAction) -> Unit) {
+internal fun StorageReviewSheet(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
     fun close() = onAction(WsAction.DismissDialog)
     GlassSheet(
         title = "Освободить место",
@@ -88,6 +88,11 @@ internal fun StorageReviewSheet(onAction: (WsAction) -> Unit) {
                 ReviewRow(kind.icon, color, kind.label, kind.hint, modifier) {
                     close()
                     onAction(WsAction.Open(Location.Review(kind)))
+                }
+            }
+            ui.duplicateRoot?.let { root ->
+                ReviewRow(GlassIcons.Copy, GlassColors.Success, "Дубликаты", "Сравнить в «${folderLabel(root, ui.roots)}» и подпапках") {
+                    onAction(WsAction.FindDuplicates(root))
                 }
             }
         }

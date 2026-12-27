@@ -253,6 +253,88 @@ class WorkspaceViewModelTest {
     }
 
     @Test
+    fun `duplicates protect the keeper bind confirmation to this selection and support undo`() {
+        val source = File(root, "A.txt").apply { check(setLastModified(1_650_000_000_000L)) }
+        val copy = File(root, "Docs/a2.txt").apply { writeText("a") }
+        await("папка", ::ready)
+        fun report(ui: WorkspaceUi) = ui.dialog as? WsDialog.Duplicates
+        fun selection() = report(vm.state.value)!!
+        act(WsAction.FindDuplicates(root.path))
+        await("подборка дубликатов") { report(it)?.report != null }
+        val first = selection()
+        val group = first.report!!.groups.single()
+        assertEquals(source.path, group.keep.path)
+        assertTrue(first.selected.isEmpty())
+        act(WsAction.SelectCopies(first.request, group.keep.path))
+        assertTrue(selection().selected.isEmpty())
+        act(WsAction.SelectCopies(first.request))
+        await("выделена только копия") { report(it)?.selected == setOf(copy.path) }
+        assertEquals(1L, selection().selectedBytes)
+        act(WsAction.TrashCopies(first.request))
+        await("первое подтверждение") { report(it)?.confirmation != null }
+        val old = selection().confirmation!!
+        act(WsAction.DismissDialog)
+        await("отменили перенос") { report(it)?.confirmation == null }
+        assertTrue(copy.exists())
+        act(WsAction.TrashCopies(first.request))
+        await("повторное подтверждение") { report(it)?.confirmation != null }
+        val current = selection().confirmation!!
+        assertTrue(current != old)
+        act(WsAction.TrashCopies(first.request, old))
+        act(WsAction.SelectCopies(first.request, copy.path))
+        assertTrue(copy.exists())
+        assertEquals(setOf(copy.path), selection().selected)
+        act(WsAction.TrashCopies(first.request, current))
+        act(WsAction.TrashCopies(first.request, current))
+        await("копия в корзине") { it.dialog == null && it.undoLabel == "Вернуть копии" }
+        assertTrue(source.exists() && !copy.exists())
+        assertEquals(1, env.trash.list().size)
+        act(WsAction.Undo)
+        await("копия восстановлена") { it.undoLabel == null && copy.exists() }
+        assertEquals(source.readText(), copy.readText())
+    }
+
+    @Test
+    fun `a different folder or a stale scan cannot supply duplicate actions`() {
+        fileForDuplicate()
+        await("папка", ::ready)
+        act(WsAction.FindDuplicates(p("Music")))
+        assertEquals(null, vm.state.value.dialog)
+        act(WsAction.FindDuplicates(root.path))
+        fun session(ui: WorkspaceUi) = ui.dialog as? WsDialog.Duplicates
+        val a = session(await("первый запрос") { session(it)?.report != null })!!
+        act(WsAction.FindDuplicates(root.path))
+        val b = session(await("обновлённый запрос") { session(it)?.let { s -> s.report != null && s.request != a.request } == true })!!
+        act(WsAction.SelectCopies(a.request))
+        act(WsAction.TrashCopies(a.request))
+        assertTrue(session(vm.state.value)!!.selected.isEmpty())
+        val file = b.report!!.groups.single().copies.single()
+        act(WsAction.ShowInFolder(file.path))
+        await("показать совпадение") { it.dialog == null && ready(it) && it.activePane.selected == setOf(file.path) }
+        assertTrue(File(file.path).exists())
+        assertTrue(env.trash.list().isEmpty())
+    }
+
+    @Test
+    fun `the duplicate screen cannot permanently delete with trash disabled`() {
+        fileForDuplicate()
+        env.updateSettings { it.copy(useTrash = false, confirmPermanentDelete = false) }
+        await("папка", ::ready)
+        act(WsAction.FindDuplicates(root.path))
+        val d = await("совпадение") { (it.dialog as? WsDialog.Duplicates)?.report != null }.dialog as WsDialog.Duplicates
+        act(WsAction.SelectCopies(d.request))
+        act(WsAction.TrashCopies(d.request))
+        assertEquals(null, (vm.state.value.dialog as WsDialog.Duplicates).confirmation)
+        assertTrue(runBlocking(main) { vm.handleBack() })
+        await("выход") { it.dialog == null }
+        assertTrue(File(p("A.txt")).exists() && File(p("Docs/a2.txt")).exists())
+    }
+
+    private fun fileForDuplicate() {
+        File(root, "Docs/a2.txt").writeText("a")
+    }
+
+    @Test
     fun `a review never selects files automatically or bypasses permanent delete confirmation`() {
         val path = p("A.txt")
         val row = env.resolver.vfsFor(path).stat(path)!!

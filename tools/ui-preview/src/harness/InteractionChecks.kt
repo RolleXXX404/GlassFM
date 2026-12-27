@@ -69,7 +69,7 @@ import org.jetbrains.skia.EncodedImageFormat
 import kotlin.coroutines.EmptyCoroutineContext
 
 /** Таймеры и события работают на одном потоке и по тем же часам, что и кадры сцены. */
-private class FrameDispatcher {
+internal class FrameDispatcher {
     private val owner = Thread.currentThread()
     val dispatcher = StandardTestDispatcher()
 
@@ -564,8 +564,49 @@ private fun reviewChecks() {
             screen.press(Key.Enter)
             check(actions == listOf(WsAction.DismissDialog, WsAction.Open(Location.Review(kind)))) { actions }
         }
+        actions.clear()
+        screen.press(Key.DirectionDown)
+        screen.press(Key.Enter)
+        check(actions == listOf(WsAction.FindDuplicates(HOME))) { actions }
     }
     println("OK • подборки открываются касанием и с пульта без выбора или удаления файлов")
+}
+
+private fun duplicateChecks() {
+    val actions = mutableListOf<WsAction>()
+    val sample = duplicateExample()
+    var review by mutableStateOf(sample.copy(selected = emptySet()))
+    val home = ui(pane(1))
+    Screen(412, 892) { WorkspaceScreen(home.copy(dialog = review), { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        check(!screen.contains("В корзину"))
+        screen.tap("Выбрать все копии")
+        check(actions == listOf(WsAction.SelectCopies(77))) { actions }
+        actions.clear()
+        screen.tap("Путешествие (1).mp4")
+        check(actions == listOf(WsAction.SelectCopies(77, sample.selected.single()))) { actions }
+        actions.clear()
+        review = sample
+        screen.settle()
+        screen.tap("В корзину")
+        check(actions == listOf(WsAction.TrashCopies(77))) { actions }
+        actions.clear()
+        review = sample.copy(confirmation = 78)
+        screen.settle()
+        screen.tap("Переместить")
+        check(actions == listOf(WsAction.TrashCopies(77, 78))) { actions }
+    }
+    actions.clear()
+    Screen(960, 540) {
+        CompositionLocalProvider(LocalRemoteNav provides true) {
+            WorkspaceScreen(home.copy(dialog = review), { actions += it }, snack())
+        }
+    }.use { screen ->
+        screen.settle()
+        screen.press(Key.Enter)
+        check(actions == listOf(WsAction.DismissDialog)) { "Первое ОК должно отменять перенос: $actions" }
+    }
+    println("OK • выбор копий, отдельное подтверждение и начальный фокус на отмене с пульта")
 }
 
 internal fun checkInteractions() {
@@ -575,6 +616,7 @@ internal fun checkInteractions() {
     filterChecks()
     incomingChecks()
     reviewChecks()
+    duplicateChecks()
     serverChecks()
     passwordChecks()
     reflectionChecks()

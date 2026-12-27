@@ -79,27 +79,36 @@ val fakeThumbs = Thumbnails { item, px ->
 }
 
 fun render(file: File, sc: Scenario, light: Boolean = false, atMs: Long? = null) {
-    val scene = ImageComposeScene(width = (sc.w * sc.density).toInt(), height = (sc.h * sc.density).toInt(), density = Density(sc.density, sc.fontScale)) {
+    val clock = FrameDispatcher()
+    val scene = ImageComposeScene(
+        width = (sc.w * sc.density).toInt(), height = (sc.h * sc.density).toInt(),
+        density = Density(sc.density, sc.fontScale), coroutineContext = clock.dispatcher,
+    ) {
         GlassTheme(dark = !light) {
             CompositionLocalProvider(LocalThumbnails provides fakeThumbs) {
                 GlassBackground { sc.content() }
             }
         }
     }
-    var img = scene.render(0)
+    // Время мигания курсора и других таймеров не зависит от скорости компьютера.
+    fun frame(ms: Long): org.jetbrains.skia.Image {
+        clock.flush(ms)
+        return scene.render(ms * 1_000_000L)
+    }
+    var img = frame(0)
     if (atMs != null) {
         // Кадры через 16 мс до нужного момента — как на экране, чтобы анимации шли своим ходом.
         var t = 16L
         while (t < atMs) {
-            scene.render(t * 1_000_000L).close()
+            frame(t).close()
             t += 16
         }
         img.close()
-        img = scene.render(atMs * 1_000_000L)
+        img = frame(atMs.coerceAtLeast(0L))
     } else {
         for (i in 1..6) {
             img.close()
-            img = scene.render(i * 400_000_000L)
+            img = frame(i * 400L)
         }
     }
     img.use { image -> image.encodeToData(EncodedImageFormat.PNG)!!.use { file.writeBytes(it.bytes) } }

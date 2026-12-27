@@ -23,7 +23,7 @@ class FileVersion(internal val item: FileItem, internal val vfs: Vfs) {
 
     /** У опустевшей папки меняется время. Сверяем ключ и отдельно проверяем пустоту:
      * некоторые серверы исполняют DELETE каталога рекурсивно. */
-    internal fun deleteAfterCopy(keepNonEmpty: Boolean = false) {
+    internal fun deleteIfUnchanged(keepNonEmpty: Boolean = false) {
         checkVersion(afterChildren = item.isDirectory)
         if (item.isDirectory && vfs.list(item.path).isNotEmpty()) {
             if (keepNonEmpty) return

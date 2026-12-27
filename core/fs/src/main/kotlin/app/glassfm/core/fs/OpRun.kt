@@ -37,6 +37,7 @@ class OpRun internal constructor(private val ctl: OpControl, private val clock: 
     val created = ArrayList<String>()
     val errors = ArrayList<String>()
     var skipped = 0L
+    internal var permanentlyDeleted = 0
 
     /** Известная часть объёма нужна для проверки свободного места даже при неполной оценке. */
     var plannedBytes = 0L
@@ -183,7 +184,7 @@ class OpRun internal constructor(private val ctl: OpControl, private val clock: 
 
     fun summary(): OpSummary {
         ctl.update { it.copy(doneItems = doneItems, doneBytes = doneBytes, current = null, bytesPerSecond = 0) }
-        return OpSummary(transfers.toList(), trashed.toList(), created.toList(), skipped, errors.toList())
+        return OpSummary(transfers.toList(), trashed.toList(), created.toList(), skipped, errors.toList(), permanentlyDeleted)
     }
 
     private companion object {

@@ -300,7 +300,7 @@ class FileOperations(
             place(child, Paths.join(target, child.name), move, run, record = record && merge)
         }
         // Пропущенные объекты остаются на месте даже на сервере с рекурсивным DELETE.
-        source?.deleteAfterCopy(keepNonEmpty = true)
+        source?.deleteIfUnchanged(keepNonEmpty = true)
         run.item()
     }
 
@@ -324,7 +324,7 @@ class FileOperations(
         copyFile(source, dstVfs, target, replacing, run)
         if (move) {
             // Пока сервер подтверждал публикацию, по исходному пути мог появиться новый файл.
-            source.deleteAfterCopy()
+            source.deleteIfUnchanged()
         }
         if (record) run.transfers += Transfer(src.path, target)
         run.item()
@@ -368,7 +368,7 @@ class FileOperations(
         for (entry in toDelete.orEmpty()) {
             currentCoroutineContext().ensureActive()
             run.checkpoint()
-            entry.deleteAfterCopy()
+            entry.deleteIfUnchanged()
         }
         if (record) run.transfers += Transfer(src.path, target)
     }
@@ -553,32 +553,66 @@ class FileOperations(
         throw IOException("«${src.name}»: копия не совпала с оригиналом (${formatBytes(length)} записано) — повторите копирование")
     }
 
-    /** Безвозвратное удаление. */
-    suspend fun delete(paths: List<String>, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
+    /** Состав и версии выбираются до вопроса и ожидания в очереди. */
+    suspend fun planDelete(paths: List<String>, shown: Map<String, FileItem> = emptyMap()): DeletionPlan =
+        withContext(Dispatchers.IO) { prepareDeletion(resolver, paths, shown) }
+
+    suspend fun planEmptyTrash(): DeletionPlan = withContext(Dispatchers.IO) {
+        val entries = trash.list().associateBy { it.path }
+        prepareDeletion(resolver, entries.keys, entries)
+    }
+
+    suspend fun delete(paths: List<String>, ctl: OpControl): OpSummary = delete(planDelete(paths), ctl)
+
+    suspend fun delete(plan: DeletionPlan, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
+        plan.claim()
         val run = OpRun(ctl)
-        val items = statAll(paths, run)
-        measureAll(items, run) { false }
-        for (item in items) {
+        run.errors += plan.errors
+        val selected = ArrayList<FileVersion>(plan.count)
+        for (version in plan.versions) {
+            val item = version.item
             guarded(run, item) {
-                removeTree(vfs(item.path), item, run)
-                trash.forget(item.path)
+                if (item.isDirectory && !item.isSymlink) {
+                    if (version.vfs !== vfs(item.path)) throw IOException("Хранилище изменилось — обновите список")
+                    version.requireUnchanged()
+                }
+                selected += version
+            }
+        }
+        measureAll(selected.map { it.item }, run) { false }
+        for (version in selected) {
+            val item = version.item
+            guarded(run, item) {
+                removeTree(version.vfs, item, run, version)
+                run.permanentlyDeleted++
+                trash.forget(item.path, item.trash)
             }
         }
         run.summary()
     }
 
-    private suspend fun removeTree(v: Vfs, item: FileItem, run: OpRun?) {
+    private suspend fun removeTree(v: Vfs, item: FileItem, run: OpRun?, selected: FileVersion? = null) {
         currentCoroutineContext().ensureActive()
         run?.checkpoint()
         run?.current(item.name)
+        if (selected != null && (v !== vfs(item.path) || !trash.sameEntry(item))) {
+            throw IOException("С момента выбора объект изменился — обновите список")
+        }
         if (item.isDirectory && !item.isSymlink) {
-            for (child in v.list(item.path)) {
+            val directory = selected ?: FileVersion(item, v)
+            directory.requireUnchanged()
+            val children = v.list(item.path)
+            directory.requireUnchanged()
+            for (child in children) {
                 // Нельзя удалять и родителя с некорректным листингом: DELETE сервера бывает рекурсивным.
                 if (!child.isDirectChildOf(item.path)) throw IOException("Некорректный путь «${child.name}» — удаление остановлено")
                 removeTree(v, child, run)
             }
+            directory.deleteIfUnchanged()
+        } else {
+            selected?.requireUnchanged()
+            v.delete(item.path)
         }
-        v.delete(item.path)
         run?.advance(1, item.sizeBytes)
     }
 
@@ -640,8 +674,8 @@ class FileOperations(
                 guarded(run, item) {
                     val version = FileVersion(item, vfs(item.path))
                     if (run.resolve(Prompt.NoTrash(item, e.humanMessage())) == Choice.DELETE) {
-                        version.requireUnchanged()
-                        removeTree(version.vfs, item, null)
+                        removeTree(version.vfs, item, null, version)
+                        run.permanentlyDeleted++
                     } else {
                         run.skipped++
                     }
@@ -686,7 +720,7 @@ class FileOperations(
     /** Окончательно стереть объекты корзины. */
     suspend fun purge(trashedPaths: List<String>, ctl: OpControl): OpSummary = delete(trashedPaths, ctl)
 
-    suspend fun emptyTrash(ctl: OpControl): OpSummary = purge(trash.list().map { it.path }, ctl)
+    suspend fun emptyTrash(ctl: OpControl): OpSummary = delete(planEmptyTrash(), ctl)
 
     /** Старая запись не даёт разрешения удалить новый объект с тем же именем. */
     suspend fun purgeExpired(ctl: OpControl, retentionDays: () -> Int): OpSummary = withContext(Dispatchers.IO) {
@@ -713,8 +747,8 @@ class FileOperations(
                     run.skipped++
                     return@guarded
                 }
-                version.requireUnchanged()
-                removeTree(version.vfs, item, null)
+                removeTree(version.vfs, item, null, version)
+                run.permanentlyDeleted++
                 trash.forget(item.path, item.trash)
                 run.item()
             }

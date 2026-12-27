@@ -122,6 +122,8 @@ data class OpSummary(
     val created: List<String> = emptyList(),
     val skipped: Long = 0,
     val errors: List<String> = emptyList(),
+    /** Успешные удаления верхнего уровня, без вложенных объектов и перемещений в корзину. */
+    val permanentlyDeleted: Int = 0,
 )
 
 /** Связь операции с миром: прогресс, вопросы и пауза. Отмена — отменой корутины. */

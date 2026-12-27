@@ -217,6 +217,15 @@ class TrashStore(
         runCatching { v.delete(info) }
     }
 
+    /** Проверяем и записи с потерянной датой, которые разрешено удалять только вручную. */
+    internal fun sameEntry(item: FileItem): Boolean {
+        val expected = item.trash ?: return true
+        val (root, _) = split(item.path) ?: return false
+        val v = vfs(item.path)
+        if (!v.isPlainDirectory(trashDir(root)) || !v.isPlainDirectory(filesDir(root))) return false
+        return (infoFor(item.path) ?: TrashInfo("", 0)) == expected
+    }
+
     /** Объекты, пролежавшие дольше [days] дней. */
     fun expired(days: Int): List<FileItem> {
         if (days <= 0) return emptyList()

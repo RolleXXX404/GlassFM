@@ -513,6 +513,11 @@ class MainActivity : ComponentActivity() {
                 EditorAction.Undo -> vm.undo()
                 EditorAction.Redo -> vm.redo()
                 EditorAction.ToggleFind -> vm.toggleFind()
+                EditorAction.ToggleReplace -> vm.toggleReplace()
+                is EditorAction.Options -> vm.setOptions(a.options)
+                is EditorAction.Replacement -> vm.setReplacement(a.value)
+                EditorAction.ReplaceNext -> vm.replaceNext()
+                EditorAction.ReplaceAll -> vm.replaceAll()
                 is EditorAction.Find -> vm.setFind(a.query)
                 is EditorAction.FindNext -> vm.findNext(a.backward)
             }

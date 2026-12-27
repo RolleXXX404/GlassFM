@@ -9,28 +9,28 @@ import app.glassfm.core.fs.VfsResolver
 import app.glassfm.core.fs.humanMessage
 import app.glassfm.core.model.Paths
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-enum class EditorQuestion { SAVE_CHANGES, USE_UTF8, OVERWRITE, RECREATE }
+enum class EditorQuestion { SAVE_CHANGES, USE_UTF8, OVERWRITE, RECREATE, REPLACE_ALL }
 enum class EditorReply { CONFIRM, CANCEL, DISCARD }
 
 /** Каждый показ вопроса создаёт новый объект. Ответ проверяем по ссылке. */
-class EditorPrompt(val question: EditorQuestion)
+class EditorPrompt(val question: EditorQuestion, val count: Int = 0)
+
+class ReadTarget(val offset: Int, val row: Int)
 
 data class EditorState(
     val path: String,
@@ -47,6 +47,10 @@ data class EditorState(
     val findOpen: Boolean = false,
     val find: String = "",
     val matches: EditorMatches? = null,
+    val options: MatchOptions = MatchOptions(),
+    val replaceOpen: Boolean = false,
+    val replacement: String = "",
+    val readTarget: ReadTarget? = null,
     /** Строки для просмотра больших файлов (вместо поля ввода). */
     val lines: List<String>? = null,
     val page: EditorPage? = null,
@@ -71,7 +75,10 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
     private val _events = Channel<EditorEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
     private var session: EditorSession? = null
-    private val documents = MutableStateFlow<EditorDocument?>(null)
+    private var published: EditorDocument? = null
+    private var searchJob: Job? = null
+    private class ReplaceRequest(val doc: EditorDocument, val hits: EditorMatches, val value: String)
+    private var pendingReplace: ReplaceRequest? = null
 
     private val files = EditorFiles(resolver)
     private var stamp: EditorFiles.Stamp? = null
@@ -82,20 +89,6 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
         load()
         viewModelScope.launch {
             snapshotFlow { text.text to text.selection }.collect { syncInput() }
-        }
-        viewModelScope.launch {
-            val query = state.map { if (it.findOpen) it.find else "" }.distinctUntilChanged()
-            documents.combine(query) { doc, term -> doc to term }.collectLatest { (doc, term) ->
-                if (doc == null || term.isEmpty()) return@collectLatest
-                delay(90)
-                val matches = withContext(Dispatchers.Default) {
-                    val source = doc.fullText { ensureActive() }
-                    EditorMatches.find(source, term) { ensureActive() }
-                }
-                if (session?.document === doc) {
-                    _state.update { if (it.findOpen && it.find == term) it.copy(matches = matches) else it }
-                }
-            }
         }
     }
 
@@ -116,7 +109,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
                 this.selection = selection
             }
         }
-        val changed = documents.value !== current.document
+        val changed = published !== current.document
         _state.update {
             it.copy(
                 page = current.page, modified = current.modified,
@@ -124,7 +117,10 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
                 matches = if (changed) null else it.matches,
             )
         }
-        if (changed) documents.value = current.document
+        if (changed) {
+            published = current.document
+            search()
+        }
     }
 
     fun goToPage(index: Int) {
@@ -156,20 +152,34 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
             _events.trySend(EditorEvent.Message("Текст изменился — повторите вставку"))
             return
         }
+        transform(current) {
+            val next = before.replace(page, action.value) { ensureActive() }
+            val cursor = page.offset + action.cursor.coerceIn(0, action.value.length)
+            Change(next, cursor, page.length + action.value.length)
+        }
+    }
+
+    private class Change(val doc: EditorDocument, val cursor: Int, val changedUnits: Int)
+
+    /** Пока готовится массовая правка, ввод остаётся доступен. Чужую редакцию не затираем. */
+    private fun transform(current: EditorSession, prepare: suspend CoroutineScope.() -> Change) {
+        val before = current.document
+        val page = current.page
         _state.update { it.copy(processing = true) }
         viewModelScope.launch {
             try {
-                val next = withContext(Dispatchers.Default) {
-                    before.replace(page, action.value) { ensureActive() }
-                }
+                val result = withContext(Dispatchers.Default, prepare)
                 syncInput()
                 if (current.document !== before || current.page != page) {
-                    _events.trySend(EditorEvent.Message("Текст изменился — повторите вставку"))
-                } else if (next !== before) {
-                    val cursor = page.offset + action.cursor.coerceIn(0, action.value.length)
-                    current.applyDocument(next, cursor, page.length + action.value.length)
+                    _events.trySend(EditorEvent.Message("Текст изменился — повторите действие"))
+                } else if (result.doc !== before) {
+                    current.applyDocument(result.doc, result.cursor, result.changedUnits)
                     publish(current)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _events.trySend(EditorEvent.Message(e.humanMessage()))
             } finally {
                 _state.update { it.copy(processing = false) }
             }
@@ -266,11 +276,13 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
                 dismissAsk()
                 _events.trySend(EditorEvent.Close)
             }
-            EditorReply.CONFIRM -> if (prompt.question == EditorQuestion.SAVE_CHANGES) {
-                dismissAsk()
-                save(thenClose = true)
-            } else {
-                pendingSave?.let { save(it) }
+            EditorReply.CONFIRM -> when (prompt.question) {
+                EditorQuestion.SAVE_CHANGES -> {
+                    dismissAsk()
+                    save(thenClose = true)
+                }
+                EditorQuestion.REPLACE_ALL -> confirmReplaceAll()
+                else -> pendingSave?.let { save(it) }
             }
         }
     }
@@ -290,6 +302,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
     }
 
     private fun dismissAsk() {
+        pendingReplace = null
         pendingSave = null
         _state.update { it.copy(prompt = null) }
     }
@@ -297,22 +310,118 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
     fun toggleWrap() = _state.update { it.copy(wrap = !it.wrap) }
 
     fun toggleFind() {
-        if (session != null) _state.update { it.copy(findOpen = !it.findOpen, matches = null) }
+        val s = state.value
+        if (s.loading || s.error != null) return
+        _state.update { it.copy(findOpen = !it.findOpen, replaceOpen = false) }
+        search()
+    }
+
+    fun toggleReplace() {
+        if (session == null) return
+        val wasOpen = state.value.findOpen
+        _state.update { it.copy(findOpen = true, replaceOpen = !it.replaceOpen) }
+        if (!wasOpen) search()
     }
 
     fun setFind(query: String) {
-        if (query.length <= EditorDocument.FIND_LIMIT) {
-            _state.update { if (it.find == query) it else it.copy(find = query, matches = null) }
+        if (query == state.value.find || !validTerm(query)) return
+        _state.update { it.copy(find = query) }
+        search()
+    }
+
+    fun setOptions(options: MatchOptions) {
+        if (options == state.value.options) return
+        _state.update { it.copy(options = options) }
+        search()
+    }
+
+    fun setReplacement(value: String) {
+        if (validTerm(value)) _state.update { it.copy(replacement = value) }
+    }
+
+    private fun validTerm(value: String): Boolean {
+        if (value.length <= EditorDocument.FIND_LIMIT) return true
+        _events.trySend(EditorEvent.Message("В поле поиска или замены помещается до ${EditorDocument.FIND_LIMIT} символов"))
+        return false
+    }
+
+    private fun search() {
+        searchJob?.cancel()
+        _state.update { it.copy(matches = null, readTarget = null) }
+        val s = state.value
+        if (!s.findOpen || s.find.isEmpty()) return
+        val doc = published
+        val lines = s.lines as? IndexedLines
+        searchJob = viewModelScope.launch {
+            delay(90)
+            val hits = withContext(Dispatchers.Default) {
+                val source = doc?.fullText { ensureActive() } ?: lines?.source ?: return@withContext null
+                EditorMatches.find(source, s.find, s.options) { ensureActive() }
+            }
+            ensureActive()
+            _state.update { it.copy(matches = hits) }
         }
     }
 
     fun findNext(backward: Boolean = false) {
+        val current = syncInput()
+        val s = state.value
+        val hits = s.matches ?: return
+        if (current == null) {
+            val rows = s.lines as? IndexedLines ?: return
+            val start = s.readTarget?.offset
+            val index = hits.next(start ?: 0, if (start == null) 0 else start + s.find.length, backward) ?: return
+            _state.update { it.copy(readTarget = ReadTarget(index, rows.rowAt(index))) }
+        } else {
+            val offset = current.page.offset
+            val index = hits.next(offset + text.selection.min, offset + text.selection.max, backward) ?: return
+            current.select(index, index + s.find.length)
+            publish(current)
+        }
+    }
+
+    fun replaceNext() {
         val current = syncInput() ?: return
         val s = state.value
-        val offset = current.page.offset
-        val index = s.matches?.next(offset + text.selection.min, offset + text.selection.max, backward) ?: return
-        current.select(index, index + s.find.length)
+        if (!s.replaceOpen || s.prompt != null || s.processing || s.saving) return
+        val hits = s.matches ?: return
+        val offset = current.page.offset + text.selection.min
+        if (text.selection.length != s.find.length || hits.number(offset) == 0) {
+            val index = hits.next(offset, offset, false) ?: return
+            current.select(index, index + s.find.length)
+        }
+        val start = minOf(current.start, current.end)
+        val value = current.visible.replaceRange(start, start + s.find.length, s.replacement)
+        val cursor = start + s.replacement.length
+        current.input(value, cursor, cursor)
         publish(current)
+    }
+
+    fun replaceAll() {
+        val current = syncInput() ?: return
+        val s = state.value
+        if (!s.replaceOpen || s.prompt != null || s.processing || s.saving) return
+        val hits = s.matches?.takeIf { it.count > 0 } ?: return
+        pendingReplace = ReplaceRequest(current.document, hits, s.replacement)
+        _state.update { it.copy(prompt = EditorPrompt(EditorQuestion.REPLACE_ALL, hits.count)) }
+    }
+
+    private fun confirmReplaceAll() {
+        val request = pendingReplace ?: return
+        dismissAsk()
+        val current = syncInput() ?: return
+        val s = state.value
+        if (current.document !== request.doc || s.matches !== request.hits || s.replacement != request.value) {
+            _events.trySend(EditorEvent.Message("Текст или запрос изменился — повторите замену"))
+            return
+        }
+        val first = request.hits.next(0, 0, false) ?: return
+        transform(current) {
+            val source = request.doc.fullText { ensureActive() }
+            val result = request.hits.replaceAll(source, request.value) { ensureActive() }
+            val next = if (result == source) request.doc else EditorDocument.build(result) { ensureActive() }
+            Change(next, first, source.length + result.length)
+        }
     }
 
     companion object {

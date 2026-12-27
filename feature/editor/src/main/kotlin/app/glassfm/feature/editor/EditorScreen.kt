@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,17 +15,12 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.selection.DisableSelection
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,12 +50,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,12 +65,13 @@ import app.glassfm.core.designsystem.GlassDialog
 import app.glassfm.core.designsystem.GlassIconButton
 import app.glassfm.core.designsystem.GlassIcons
 import app.glassfm.core.designsystem.GlassSnackbarHost
-import app.glassfm.core.designsystem.GlassTextField
+import app.glassfm.core.designsystem.LocalRemoteNav
 import app.glassfm.core.designsystem.Radius
 import app.glassfm.core.designsystem.Spacing
 import app.glassfm.core.designsystem.ToolbarDivider
 import app.glassfm.core.designsystem.glass
 import app.glassfm.core.designsystem.loadingSpinner
+import app.glassfm.core.model.textBoundary
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
@@ -90,6 +82,11 @@ sealed interface EditorAction {
     data class Answer(val prompt: EditorPrompt, val reply: EditorReply) : EditorAction
     data object ToggleWrap : EditorAction
     data object ToggleFind : EditorAction
+    data object ToggleReplace : EditorAction
+    data object ReplaceNext : EditorAction
+    data object ReplaceAll : EditorAction
+    data class Options(val options: MatchOptions) : EditorAction
+    data class Replacement(val value: String) : EditorAction
     data class Page(val index: Int) : EditorAction
     class LargeInput(val part: Int, val original: String, val value: String?, val cursor: Int) : EditorAction
     data object Undo : EditorAction
@@ -107,13 +104,13 @@ fun EditorScreen(
     modifier: Modifier = Modifier,
 ) {
     val ready = !state.loading && state.error == null
-    val canFind = ready && state.lines == null
+    val canFind = ready && (state.lines == null || state.lines is IndexedLines)
     val canSave = ready && state.modified && !state.saving && !state.readOnly && !state.processing
     val editor = remember { FocusRequester() }
     fun move(backward: Boolean) {
         if ((state.matches?.count ?: 0) == 0) return
         onAction(EditorAction.FindNext(backward))
-        editor.requestFocus()
+        if (!state.readOnly) editor.requestFocus()
     }
     BoxWithConstraints(
         modifier.fillMaxSize().imePadding().onPreviewKeyEvent { event ->
@@ -123,6 +120,7 @@ fun EditorScreen(
                 event.key == Key.Escape -> onAction(EditorAction.Back)
                 event.isCtrlPressed && event.key == Key.S && canSave -> onAction(EditorAction.Save)
                 event.isCtrlPressed && event.key == Key.F && canFind -> onAction(EditorAction.ToggleFind)
+                event.isCtrlPressed && event.key == Key.H && ready && !state.readOnly -> onAction(EditorAction.ToggleReplace)
                 event.isCtrlPressed && event.key == Key.PageDown && page != null && page.last + 1 < page.count ->
                     onAction(EditorAction.Page(page.last + 1))
                 event.isCtrlPressed && event.key == Key.PageUp && page != null && page.index > 0 ->
@@ -134,6 +132,7 @@ fun EditorScreen(
         },
     ) {
         val short = maxHeight < 280.dp
+        val narrow = maxWidth < 350.dp * LocalDensity.current.fontScale
         Column(Modifier.fillMaxSize()) {
             BackHeading(
                 state.name, { onAction(EditorAction.Back) },
@@ -167,8 +166,8 @@ fun EditorScreen(
                     }
                 },
             )
-            AnimatedVisibility(state.findOpen && canFind) { FindBar(state, text, onAction, ::move) }
-            if (ready && state.page != null && state.page.count > 1) {
+            AnimatedVisibility(state.findOpen && canFind) { FindBar(state, text, short, narrow, onAction, ::move) }
+            if (ready && state.page != null && state.page.count > 1 && (!short || !state.findOpen)) {
                 EditorPaging(state.page) { onAction(EditorAction.Page(it)) }
             }
             Column(
@@ -187,7 +186,7 @@ fun EditorScreen(
                             Text(state.error, textAlign = TextAlign.Center)
                             DialogButton("Повторить", { onAction(EditorAction.Retry) }, accent = true)
                         }
-                        state.lines != null -> LineViewer(state.lines, state.wrap)
+                        state.lines != null -> LineViewer(state.lines, state)
                         else -> DocumentField(state, text, editor, onAction)
                     }
                     GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
@@ -196,48 +195,6 @@ fun EditorScreen(
             }
         }
         EditorPrompts(state, onAction)
-    }
-}
-
-@Composable
-private fun FindBar(
-    state: EditorState,
-    text: TextFieldState,
-    onAction: (EditorAction) -> Unit,
-    move: (Boolean) -> Unit,
-) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    val matches = state.matches
-    val count = matches?.count
-    val selected = text.selection
-    val current = if (selected.length == state.find.length) matches?.number((state.page?.offset ?: 0) + selected.min) ?: 0 else 0
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Spacing.m).padding(bottom = Spacing.s)
-            .glass(RoundedCornerShape(Radius.l), fill = 0.12f, scrim = 0.17f).padding(end = Spacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlassTextField(
-            state.find, { onAction(EditorAction.Find(it)) }, Modifier.weight(1f).focusRequester(focus),
-            placeholder = "Найти в тексте", transparent = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
-            keyboardActions = KeyboardActions(onSearch = { move(false) }),
-        )
-        if (state.find.isNotEmpty()) {
-            val label = when {
-                count == null -> "…"
-                count == 0 -> "Нет"
-                current > 0 -> "$current / $count"
-                else -> count.toString()
-            }
-            Text(
-                label, Modifier.padding(end = Spacing.s).semantics { contentDescription = "Совпадения $label" },
-                color = if (count == 0) GlassColors.Amber else GlassColors.TextMid, fontSize = 13.sp, maxLines = 1,
-            )
-        }
-        val enabled = (count ?: 0) > 0
-        GlassIconButton(GlassIcons.Collapse, "Предыдущее совпадение", { move(true) }, enabled = enabled)
-        GlassIconButton(GlassIcons.Expand, "Следующее совпадение", { move(false) }, enabled = enabled)
     }
 }
 
@@ -317,13 +274,10 @@ private fun Modifier.highlightMatches(
         val first = text.getLineForVerticalPosition(top)
         val last = text.getLineForVerticalPosition(top + size.height)
         val path = Path()
-        val length = state.find.length
         val base = state.page?.offset ?: 0
         fun add(start: Int, end: Int) {
-            matches.forEachIn(base + start - length + 1, base + end) { global ->
-                val a = (global - base).coerceAtLeast(0)
-                val b = minOf(global - base + length, text.layoutInput.text.length)
-                if (a < b) path.addPath(text.getPathForRange(a, b))
+            matches.highlights(base + start, base + end) { a, b ->
+                path.addPath(text.getPathForRange(a - base, b - base))
             }
         }
         if (state.wrap) {
@@ -385,18 +339,26 @@ private fun EditorPrompts(state: EditorState, onAction: (EditorAction) -> Unit) 
         EditorQuestion.USE_UTF8 -> "Сохранить в UTF-8?"
         EditorQuestion.OVERWRITE -> "Файл изменён"
         EditorQuestion.RECREATE -> "Создать файл заново?"
+        EditorQuestion.REPLACE_ALL -> if (state.replacement.isEmpty()) "Убрать все совпадения?" else "Заменить все совпадения?"
     }
     val label = when (question) {
         EditorQuestion.SAVE_CHANGES -> "Сохранить"
         EditorQuestion.USE_UTF8 -> "Сохранить в UTF-8"
         EditorQuestion.OVERWRITE -> "Перезаписать"
         EditorQuestion.RECREATE -> "Создать"
+        EditorQuestion.REPLACE_ALL -> if (state.replacement.isEmpty()) "Убрать все" else "Заменить все"
     }
     val message = when (question) {
         EditorQuestion.SAVE_CHANGES -> "В «${state.name}» есть несохранённые правки."
         EditorQuestion.USE_UTF8 -> "В Windows-1251 нет некоторых символов из текста. В UTF-8 они сохранятся. Старые программы могут прочитать файл неверно."
         EditorQuestion.OVERWRITE -> "«${state.name}» изменили в другой программе. Если сохранить вашу версию, те правки пропадут."
         EditorQuestion.RECREATE -> "Файла «${state.name}» больше нет в этой папке. Сохранить здесь вашу версию?"
+        EditorQuestion.REPLACE_ALL -> {
+            fun preview(value: String) = if (value.length <= 80) value else value.take(textBoundary(value, 0, 80)) + "…"
+            val old = preview(state.find)
+            val change = if (state.replacement.isEmpty()) "Убрать «$old»" else "«$old» → «${preview(state.replacement)}»"
+            "$change\n\nСовпадений во всём документе — ${prompt.count}. Правку можно отменить одним действием."
+        }
     }
     GlassDialog(
         title = title,
@@ -406,38 +368,12 @@ private fun EditorPrompts(state: EditorState, onAction: (EditorAction) -> Unit) 
             DialogButton(label, confirm, accent = !replacing, danger = replacing)
         },
         dismiss = {
-            DialogButton("Отмена", dismiss)
+            val cancel = remember { FocusRequester() }
+            if (LocalRemoteNav.current) LaunchedEffect(prompt) { cancel.requestFocus() }
+            Box(Modifier.focusRequester(cancel)) { DialogButton("Отмена", dismiss) }
             if (question == EditorQuestion.SAVE_CHANGES) {
                 DialogButton("Не сохранять", { onAction(EditorAction.Answer(prompt, EditorReply.DISCARD)) }, danger = true)
             }
         },
     ) { Text(message, color = GlassColors.TextMid) }
-}
-
-/** Большой файл просматривается построчно. Нумерация не попадает в буфер обмена. */
-@Composable
-private fun LineViewer(lines: List<String>, wrap: Boolean) {
-    val digits = lines.size.toString().length
-    val indexed = lines as? IndexedLines
-    val scroll = rememberScrollState()
-    Box(if (wrap) Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(scroll)) {
-        SelectionContainer {
-            LazyColumn(contentPadding = PaddingValues(Spacing.m)) {
-                items(indexed?.rowCount ?: lines.size) { index ->
-                    val row = indexed?.row(index)
-                    val line = row?.text ?: lines[index]
-                    val number = if (row?.continued == true) "↳" else ((row?.line ?: index) + 1).toString()
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                        DisableSelection {
-                            Text(
-                                number.padStart(digits), fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp, lineHeight = 21.sp, color = GlassColors.TextLow,
-                            )
-                        }
-                        Text(line, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 21.sp, softWrap = wrap)
-                    }
-                }
-            }
-        }
-    }
 }

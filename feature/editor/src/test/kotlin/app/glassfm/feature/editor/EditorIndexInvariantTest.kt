@@ -8,6 +8,22 @@ import kotlin.random.Random
 
 class EditorIndexInvariantTest {
     @Test
+    fun sourceOffsetsLocateVisibleFragmentsWithoutChangingLogicalLines() {
+        val source = "head\r\n" + "а".repeat(2047) + "🌅" + "x".repeat(51000) + "\r\n\n" + "z\r".repeat(501)
+        val table = IndexedLines.build(source)
+        for (i in 0 until table.rowCount) {
+            val row = table.row(i)
+            assertEquals(i, table.rowAt(row.start))
+            assertEquals(row.text, source.substring(row.start, row.start + row.text.length))
+            val until = if (i == table.rowCount - 1) source.length + 1 else table.row(i + 1).start
+            assertEquals(i, table.rowAt(until - 1))
+        }
+        assertEquals(0, IndexedLines.build("").rowAt(0))
+        assertTrue(runCatching { table.rowAt(-1) }.isFailure)
+        assertTrue(runCatching { table.rowAt(source.length + 1) }.isFailure)
+    }
+
+    @Test
     fun `sparse line index agrees with Kotlin lines forwards backwards and across anchors`() {
         val rng = Random(271400)
         val rows = listOf("", "a", "🌇", "текст", "объект\t4", "\r", "\r\n", "\n\r", "\n", "абв\n")

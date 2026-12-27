@@ -68,12 +68,15 @@ import app.glassfm.feature.browser.IncomingShare
 import app.glassfm.feature.browser.WorkspaceScreen
 import app.glassfm.feature.browser.WorkspaceUi
 import app.glassfm.feature.browser.WsDialog
-import app.glassfm.feature.editor.EditorMatches
 import app.glassfm.feature.editor.EditorDocument
+import app.glassfm.feature.editor.EditorMatches
 import app.glassfm.feature.editor.EditorPrompt
 import app.glassfm.feature.editor.EditorQuestion
 import app.glassfm.feature.editor.EditorScreen
 import app.glassfm.feature.editor.EditorState
+import app.glassfm.feature.editor.IndexedLines
+import app.glassfm.feature.editor.MatchOptions
+import app.glassfm.feature.editor.ReadTarget
 import app.glassfm.feature.editor.TextFormat
 import app.glassfm.feature.settings.SettingsInfo
 import app.glassfm.feature.settings.SettingsScreen
@@ -242,7 +245,7 @@ fun recoveryFilesExample(rename: Boolean = true, count: Int = 6): WorkspaceUi {
 }
 
 @androidx.compose.runtime.Composable
-private fun htmlEditorExample() {
+private fun htmlEditorExample(replace: Boolean = false, confirm: Boolean = false) {
     val doc = remember {
         val source = """
             <!doctype html>
@@ -261,7 +264,11 @@ private fun htmlEditorExample() {
     }
     val page = doc.page(0)
     val text = remember { androidx.compose.foundation.text.input.TextFieldState(doc.text(page), androidx.compose.ui.text.TextRange(0)) }
-    EditorScreen(EditorState("$HOME/Галерея.html", loading = false, format = TextFormat("UTF-8", false, "\n"), page = page), text, {}, snack())
+    val hits = remember(replace) { if (replace) EditorMatches.find(doc.fullText(), "sky.jpg") else null }
+    val prompt = remember(confirm) { if (confirm) EditorPrompt(EditorQuestion.REPLACE_ALL, hits!!.count) else null }
+    EditorScreen(EditorState("$HOME/Галерея.html", loading = false, format = TextFormat("UTF-8", false, "\n"), page = page,
+        findOpen = replace, find = if (replace) "sky.jpg" else "", matches = hits, options = MatchOptions(matchCase = replace),
+        replaceOpen = replace, replacement = "aurora.webp", prompt = prompt), text, {}, snack())
 }
 
 fun scenarios(): List<Pair<String, Scenario>> {
@@ -634,6 +641,20 @@ fun scenarios(): List<Pair<String, Scenario>> {
             )
         },
         "editor-html" to Scenario { htmlEditorExample() },
+        "editor-replace" to Scenario { htmlEditorExample(replace = true) },
+        "editor-replace-small" to Scenario(w = 320, h = 620, fontScale = 1.3f) { htmlEditorExample(replace = true) },
+        "editor-replace-confirm" to Scenario(w = 768, h = 500) {
+            CompositionLocalProvider(LocalRemoteNav provides true) { htmlEditorExample(replace = true, confirm = true) }
+        },
+        "editor-search-log" to Scenario {
+            val log = remember { (1..200).joinToString("\n") { if (it % 5 == 0) "Обновление · Документы" else "Проверка файла №$it" } }
+            val lines = remember { IndexedLines.build(log) }
+            val matches = remember { EditorMatches.find(log, "Обновление") }
+            val hit = remember { matches.next(0, 0, false)!!.let { ReadTarget(it, lines.rowAt(it)) } }
+            EditorScreen(EditorState("$HOME/События.log", loading = false, readOnly = true, lines = lines,
+                format = TextFormat("UTF-8", false, "\n"), findOpen = true, find = "Обновление", matches = matches,
+                readTarget = hit), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
+        },
         "editor-html-small" to Scenario(w = 320, h = 620, fontScale = 1.3f) { htmlEditorExample() },
         "editor-html-tv" to Scenario(w = 1024, h = 576) {
             CompositionLocalProvider(LocalRemoteNav provides true) { htmlEditorExample() }

@@ -73,11 +73,14 @@ import app.glassfm.feature.browser.WorkspaceScrollState
 import app.glassfm.feature.browser.WsAction
 import app.glassfm.feature.browser.WsDialog
 import app.glassfm.feature.editor.EditorAction
+import app.glassfm.feature.editor.EditorMatches
 import app.glassfm.feature.editor.EditorPrompt
 import app.glassfm.feature.editor.EditorQuestion
 import app.glassfm.feature.editor.EditorReply
 import app.glassfm.feature.editor.EditorScreen
 import app.glassfm.feature.editor.EditorState
+import app.glassfm.feature.editor.MatchOptions
+import app.glassfm.feature.editor.ReadTarget
 import app.glassfm.feature.editor.TextFormat
 import app.glassfm.feature.settings.SettingsInfo
 import app.glassfm.feature.settings.SettingsScreen
@@ -874,6 +877,50 @@ private fun encodingChecks() {
     println("OK • смена Windows-1251 на UTF-8 требует отдельного согласия")
 }
 
+private fun editorFindChecks() {
+    val home = EditorState("search.html", loading = false, findOpen = true, find = "href", matches = EditorMatches.find("href", "href"))
+    var state by mutableStateOf(home)
+    val actions = mutableListOf<EditorAction>()
+    Screen(360, 720) {
+        EditorScreen(state, androidx.compose.runtime.remember { androidx.compose.foundation.text.input.TextFieldState("href") },
+            { actions += it }, snack())
+    }.use { screen ->
+        screen.settle()
+        screen.tap("Учитывать регистр")
+        check(actions.removeLast() == EditorAction.Options(MatchOptions(matchCase = true)))
+        screen.tap("Слово целиком")
+        check(actions.removeLast() == EditorAction.Options(MatchOptions(wholeWords = true)))
+        screen.tap("Заменить")
+        check(actions.removeLast() == EditorAction.ToggleReplace)
+        state = home.copy(replaceOpen = true, replacement = "src")
+        screen.settle()
+        screen.tap("Заменить совпадение")
+        check(actions.removeLast() == EditorAction.ReplaceNext)
+        screen.tap("Все")
+        check(actions.removeLast() == EditorAction.ReplaceAll)
+        val source = "a\n".repeat(700) + "хвост"
+        val rows = app.glassfm.feature.editor.IndexedLines.build(source)
+        state = home.copy(readOnly = true, lines = rows, find = "хвост",
+            matches = EditorMatches.find(source, "хвост"), readTarget = ReadTarget(1400, 700))
+        screen.settle()
+        check(!screen.contains("Заменить") && !screen.contains("Сохранить"))
+        check(screen.contains("хвост") && screen.contains("Совпадения 1 / 1"))
+    }
+    val prompt = EditorPrompt(EditorQuestion.REPLACE_ALL, 25)
+    Screen(1024, 576) {
+        CompositionLocalProvider(LocalRemoteNav provides true) {
+            EditorScreen(home.copy(replaceOpen = true, prompt = prompt), androidx.compose.runtime.remember {
+                androidx.compose.foundation.text.input.TextFieldState("href")
+            }, { actions += it }, snack())
+        }
+    }.use { screen ->
+        screen.settle()
+        screen.press(Key.Enter)
+        check(actions == listOf(EditorAction.Answer(prompt, EditorReply.CANCEL))) { actions }
+    }
+    println("OK • регистр, целые слова, просмотр хвоста, выбор замены и отмена с пульта")
+}
+
 private fun editorPageChecks() {
     val doc = app.glassfm.feature.editor.EditorDocument.build("x".repeat(8192) + "вторая")
     val actions = mutableListOf<EditorAction>()
@@ -1047,8 +1094,10 @@ internal fun checkInteractions() {
     animationChecks()
     lineViewerChecks()
     editorPageChecks()
+    editorFindChecks()
     encodingChecks()
     editorSaveChecks()
+    editorSearchChecks()
     largeEditorChecks()
     serverChecks()
     passwordChecks()

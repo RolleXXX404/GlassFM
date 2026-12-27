@@ -8,7 +8,7 @@ import java.util.RandomAccess
  * (номер строки, позиция в UTF-16), а подстроки создаём только при показе.
  */
 internal class IndexedLines private constructor(
-    private val source: String,
+    internal val source: String,
     override val size: Int,
     private val anchors: IntArray,
     private val breaks: List<Continuation>,
@@ -16,22 +16,39 @@ internal class IndexedLines private constructor(
     internal val anchorCount: Int get() = anchors.size / 2
 
     private class Continuation(val row: Int, val start: Int)
-    class Row(val line: Int, val continued: Boolean, val text: String)
+    class Row(val line: Int, val continued: Boolean, val text: String, val start: Int)
 
     val rowCount: Int get() = size + breaks.size
 
     /** В очень длинной строке Compose измеряет только видимые фрагменты.
      * Номер и исходные символы остаются теми же, разрыв не режет пару UTF-16. */
-    fun row(index: Int): Row {
+    fun row(index: Int): Row = locate(index) { line, continued, from, until ->
+        val end = until ?: lineEnd(source, from)
+        Row(line, continued, source.substring(from, end), from)
+    }
+
+    /** Поиск и переходы оперируют абсолютными позициями, список — видимыми строками. */
+    fun rowAt(offset: Int): Int {
+        require(offset in 0..source.length)
+        var low = 0
+        var high = rowCount
+        while (low + 1 < high) {
+            val mid = (low + high) ushr 1
+            val position = locate(mid) { _, _, start, _ -> start }
+            if (position <= offset) low = mid else high = mid
+        }
+        return low
+    }
+
+    private inline fun <T> locate(index: Int, block: (Int, Boolean, Int, Int?) -> T): T {
         if (index !in 0 until rowCount) throw IndexOutOfBoundsException(index.toString())
-        if (breaks.isEmpty()) return Row(index, false, get(index))
+        if (breaks.isEmpty()) return block(index, false, lineStart(index), null)
         val at = breaks.binarySearchBy(index) { it.row }
         val count = if (at >= 0) at + 1 else -at - 1
         val line = index - count
         val from = if (at >= 0) breaks[at].start else lineStart(line)
         val next = breaks.getOrNull(count)
-        val end = if (next != null && next.row == index + 1) next.start else lineEnd(source, from)
-        return Row(line, at >= 0, source.substring(from, end))
+        return block(line, at >= 0, from, next?.takeIf { it.row == index + 1 }?.start)
     }
 
     override fun get(index: Int): String {

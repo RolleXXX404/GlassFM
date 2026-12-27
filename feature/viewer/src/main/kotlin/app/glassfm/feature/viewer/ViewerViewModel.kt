@@ -10,6 +10,9 @@ import app.glassfm.core.model.formatBytes
 import app.glassfm.core.model.formatFullDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +53,7 @@ class ViewerViewModel(private val env: ViewerEnv, items: List<ViewerItem>, start
             ViewerAction.Info -> loadInfo()
             ViewerAction.CloseInfo -> closeInfo()
             ViewerAction.Retry -> current?.let {
+                if (jobs[it.path]?.isActive == true) return
                 _state.update { s -> s.copy(pages = s.pages - it.path) }
                 prepare(it)
             }
@@ -90,14 +94,18 @@ class ViewerViewModel(private val env: ViewerEnv, items: List<ViewerItem>, start
     private fun prepareAround() {
         val s = _state.value
         val near = listOfNotNull(s.items.getOrNull(s.index), s.items.getOrNull(s.index + 1), s.items.getOrNull(s.index - 1))
-        near.forEach(::prepare)
         val keep = near.mapTo(HashSet()) { it.path }
-        for (path in jobs.keys.filter { it !in keep }) {
-            jobs.remove(path)?.takeIf { it.isActive }?.let { job ->
-                job.cancel()
-                _state.update { st -> if (st.pages[path] is PageState.Preparing) st.copy(pages = st.pages - path) else st }
+        for (path in jobs.keys.filter { it !in keep }) jobs.remove(path)?.cancel()
+        // На каждом обновлении прогресса копируется карта страниц. Оставляем
+        // небольшой запас для обратного движения, независимо от длины альбома.
+        val window = (s.index - 4..s.index + 4).mapNotNullTo(HashSet()) { s.items.getOrNull(it)?.path }
+        _state.update { state ->
+            val retained = state.pages.filter { (path, page) ->
+                if (page is PageState.Preparing) path in keep else path in window
             }
+            if (retained.size == state.pages.size) state else state.copy(pages = retained)
         }
+        near.forEach(::prepare)
     }
 
     private fun prepare(item: ViewerItem) {
@@ -105,18 +113,23 @@ class ViewerViewModel(private val env: ViewerEnv, items: List<ViewerItem>, start
         if (page is PageState.Ready || page is PageState.Failed || jobs[item.path]?.isActive == true) return
         setPage(item.path, PageState.Preparing(null))
         jobs[item.path] = viewModelScope.launch {
+            val owner = currentCoroutineContext().job
             val result = try {
-                PageState.Ready(env.localFile(item.path) { p -> setPage(item.path, PageState.Preparing(p.coerceIn(0f, 1f))) })
+                PageState.Ready(env.localFile(item.path) { p ->
+                    setPage(item.path, PageState.Preparing(p.takeIf { it.isFinite() }?.coerceIn(0f, 1f)), owner)
+                })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 PageState.Failed(e.humanMessage())
             }
-            setPage(item.path, result)
+            setPage(item.path, result, owner)
         }
     }
 
-    private fun setPage(path: String, page: PageState) = _state.update {
+    private fun setPage(path: String, page: PageState, owner: Job? = null) = _state.update {
+        if (owner != null && (!owner.isActive || it.pages[path] !is PageState.Preparing)) return@update it
+        if (it.pages[path] == page) return@update it
         it.copy(
             pages = it.pages + (path to page),
             chrome = it.chrome || (page is PageState.Failed && it.current?.path == path),
@@ -143,11 +156,13 @@ class ViewerViewModel(private val env: ViewerEnv, items: List<ViewerItem>, start
             return
         }
         val rest = s.items - item
+        jobs.remove(path)?.cancel()
         if (rest.isEmpty()) {
+            closeInfo()
+            _state.update { caps(it.copy(items = emptyList(), index = 0, pages = emptyMap())) }
             emit(ViewerEvent.Close)
             return
         }
-        jobs.remove(path)?.cancel()
         val current = s.current
         val index = if (current == item || current == null) {
             closeInfo()
@@ -174,9 +189,10 @@ class ViewerViewModel(private val env: ViewerEnv, items: List<ViewerItem>, start
             } catch (_: Exception) {
                 null
             }
+            ensureActive()
             val rows = buildList {
                 if (stat != null) {
-                    add("Размер" to formatBytes(stat.sizeBytes))
+                    add("Размер" to if (stat.sizeKnown && stat.sizeBytes >= 0) formatBytes(stat.sizeBytes) else "Неизвестен")
                     if (stat.modifiedMs > 0) add("Изменён" to formatFullDate(stat.modifiedMs))
                 }
                 Paths.parent(item.path)?.let { add("Папка" to it) }
@@ -194,6 +210,7 @@ class ViewerViewModel(private val env: ViewerEnv, items: List<ViewerItem>, start
             } else {
                 emptyList()
             }
+            ensureActive()
             if (_state.value.current == item) _state.update { it.copy(info = FileInfo(item.name, media + rows)) }
         }
     }

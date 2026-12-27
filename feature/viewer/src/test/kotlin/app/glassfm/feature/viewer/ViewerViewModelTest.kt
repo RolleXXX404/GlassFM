@@ -19,6 +19,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViewerViewModelTest {
@@ -82,6 +85,74 @@ class ViewerViewModelTest {
     }
 
     @Test
+    fun `ready pages stay within a fixed window even after visiting a long album`() = runTest(main) {
+        val items = List(1_000) { item("/sdcard/$it.jpg", ViewKind.IMAGE) }
+        val env = FakeEnv()
+        val vm = ViewerViewModel(env, items, 0)
+        for (index in items.indices) {
+            vm.onAction(ViewerAction.Page(index))
+            val pages = vm.state.value.pages
+            assertTrue(pages.size <= 9)
+            for (near in (index - 1).coerceAtLeast(0)..(index + 1).coerceAtMost(items.lastIndex)) {
+                assertEquals(PageState.Ready(items[near].path), pages[items[near].path])
+            }
+        }
+        assertEquals(1_000, env.asked.size)
+        vm.onAction(ViewerAction.Page(0))
+        assertEquals(setOf(items[0].path, items[1].path), vm.state.value.pages.keys)
+    }
+
+    @Test
+    fun `late callbacks from an old download cannot replace a newer page or its progress`() = runTest(main) {
+        val first = "/photo0"
+        val items = List(5) { item("/photo$it", ViewKind.IMAGE) }
+        val callbacks = mutableListOf<(Float) -> Unit>()
+        val requests = mutableListOf<Continuation<String>>()
+        val env = object : ViewerEnv by FakeEnv() {
+            override suspend fun localFile(path: String, progress: (Float) -> Unit): String {
+                if (path != first) return path
+                callbacks.add(progress)
+                return suspendCoroutine { requests += it }
+            }
+        }
+        val vm = ViewerViewModel(env, items, 0)
+        callbacks[0](0.1f)
+        vm.onAction(ViewerAction.Retry)
+        assertEquals(PageState.Preparing(0.1f), vm.state.value.pages[first])
+        vm.onAction(ViewerAction.Page(4))
+        callbacks[0](0.4f)
+        assertFalse(vm.state.value.pages.containsKey(first))
+        vm.onAction(ViewerAction.Page(0))
+        callbacks[1](Float.NaN)
+        assertEquals(PageState.Preparing(null), vm.state.value.pages[first])
+        callbacks[1](0.7f)
+        callbacks[0](0.2f)
+        requests[0].resume("old")
+        assertEquals(PageState.Preparing(0.7f), vm.state.value.pages[first])
+        requests[1].resume("new")
+        callbacks[0](1f)
+        callbacks[1](1f)
+        assertEquals(PageState.Ready("new"), vm.state.value.pages[first])
+    }
+
+    @Test
+    fun `closing details cancels late responses and unknown sizes are not shown as zero`() = runTest(main) {
+        val pending = ArrayList<Continuation<FileItem?>>()
+        val env = object : ViewerEnv by FakeEnv() {
+            override suspend fun stat(path: String): FileItem? = suspendCoroutine { pending.add(it) }
+        }
+        val vm = ViewerViewModel(env, listOf(item("/a.jpg", ViewKind.IMAGE)), 0)
+        val row = FileItem("/a.jpg", "a.jpg", false, 0, 0, sizeKnown = false)
+        vm.onAction(ViewerAction.Info)
+        vm.onAction(ViewerAction.CloseInfo)
+        pending.single().resume(row)
+        assertNull(vm.state.value.info)
+        vm.onAction(ViewerAction.Info)
+        pending.last().resume(row)
+        assertEquals("Неизвестен", vm.state.value.info!!.rows.toMap()["Размер"])
+    }
+
+    @Test
     fun `failure is explained and retry prepares again`() = runTest(main) {
         val env = FakeEnv().apply { failures["/sdcard/a.mp4"] = "Нет доступа к файлу" }
         val vm = ViewerViewModel(env, listOf(item("/sdcard/a.mp4", ViewKind.VIDEO)), 0)
@@ -130,6 +201,10 @@ class ViewerViewModelTest {
         assertEquals(ViewerEvent.Trash("/sdcard/a.jpg"), vm.events.first())
         vm.onTrashResult("/sdcard/a.jpg", true)
         assertEquals(ViewerEvent.Close, vm.events.first())
+        assertNull(vm.state.value.current)
+        assertTrue(vm.state.value.pages.isEmpty())
+        assertFalse(vm.state.value.canTrash)
+        assertFalse(vm.state.value.canLocate)
 
         // Корзина выключена — кнопки нет, и действие ничего не делает.
         env.trashable = false

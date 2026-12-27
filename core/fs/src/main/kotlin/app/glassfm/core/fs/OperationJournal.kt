@@ -30,6 +30,7 @@ data class RecoveryNotice(
     val folder: String? = null,
     val busy: Boolean = false,
     internal val order: Long = 0,
+    internal val checksum: Long? = null,
     private val commonRoot: String? = folder,
 ) {
     /** В режиме одной папки не показываем даже имена из остальных хранилищ. */
@@ -73,7 +74,7 @@ private fun JournalEntry.notice(): RecoveryNotice = when (val item = change) {
             commonRoot = commonRoot(item.steps.asSequence().map { it.original }),
         )
     }
-}
+}.copy(checksum = checksum)
 
 /**
  * Один экземпляр на процесс. В закрытом каталоге остаются только незавершённые
@@ -100,15 +101,15 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
     @Synchronized
     private fun loadOnce() {
         if (loaded) return
-        val entries = store.ids(cleanTemps = true).map { id ->
-            try {
-                store.read(id).notice()
-            } catch (_: Exception) {
-                RecoveryNotice(id, 0, "Не удалось прочитать запись", "Проверьте файлы вручную. Удаление записи сохранит файлы.")
-            }
-        }
+        val entries = store.ids(cleanTemps = true).map(::readNotice)
         loaded = true
         notices.value = entries.sortedWith(compareBy<RecoveryNotice> { it.order > 0 }.thenBy { it.createdMs }.thenBy { it.order })
+    }
+
+    private fun readNotice(id: String): RecoveryNotice = try {
+        store.read(id).notice()
+    } catch (_: Exception) {
+        RecoveryNotice(id, 0, "Не удалось прочитать запись", "Проверьте файлы вручную. Удаление записи сохранит файлы.")
     }
 
     /** Сначала загружаем остатки прежнего процесса. Собственные активные записи
@@ -116,8 +117,7 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
     internal fun begin(change: JournalChange, createdMs: Long = System.currentTimeMillis()): Ticket {
         loadOnce()
         val entry = JournalEntry(UUID.randomUUID().toString(), createdMs, change)
-        store.save(entry)
-        return Ticket(entry)
+        return Ticket(entry, store.save(entry))
     }
 
     internal suspend fun submit(op: Operation, plan: OperationPlan): Ticket {
@@ -131,7 +131,7 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
         try {
             val work = selection.withLock { plan.capture(resolver, hint) }
             if (early == null) return submission.withLock { begin(work, op.startedMs) }
-            early.update(work.copy(waiting = !op.turn.isCompleted))
+            if (work.sources.isNotEmpty() || op.turn.isCompleted) early.update(work.copy(waiting = !op.turn.isCompleted))
             return early
         } catch (e: Throwable) {
             early?.finish()
@@ -140,30 +140,40 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
         }
     }
 
-    internal inner class Ticket(private var entry: JournalEntry) : Closeable {
+    /** В очереди до 64 ожидающих задач. Списки версий могут занимать мегабайты,
+     * поэтому после записи сохраняем только ссылку на неё и контрольную сумму. */
+    internal inner class Ticket(entry: JournalEntry, private var checksum: Long) : Closeable {
+        private val id = entry.id
+        private val createdMs = entry.createdMs
+        private var waiting = (entry.change as? JournalChange.Work)?.waiting == true
         private var done = false
 
         fun started() {
-            val work = entry.change as? JournalChange.Work ?: return
-            if (!work.waiting) return
+            if (!waiting) return
+            val work = try {
+                store.read(id, checksum).change as? JournalChange.Work
+            } catch (e: Exception) {
+                throw IOException("Не удалось проверить запись очереди — повторите операцию", e)
+            }
+            if (work == null || !work.waiting) throw IOException("Запись очереди изменилась — повторите операцию")
             update(work.copy(waiting = false))
         }
 
         fun update(work: JournalChange.Work) {
-            if (work == entry.change) return
-            val next = entry.copy(change = work)
-            store.save(next)
-            entry = next
+            checksum = store.save(JournalEntry(id, createdMs, work))
+            waiting = work.waiting
         }
 
         /** Только после заведомого завершения или успешного отката. */
         fun finish() {
-            done = runCatching { store.remove(entry.id) }.isSuccess
+            done = runCatching { store.remove(id) }.isSuccess
         }
 
         /** При втором сбое предлагаем восстановление уже в текущем сеансе. */
         override fun close() {
-            if (!done) notices.update { it + entry.notice() }
+            if (done) return
+            val notice = readNotice(id)
+            notices.update { it + notice }
         }
     }
 
@@ -218,6 +228,11 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
         notices.update { list -> list.filterNot { it.id == id } }
     }
 
+    private fun savePending(entry: JournalEntry) {
+        val updated = entry.copy(checksum = store.save(entry)).notice().copy(busy = true)
+        notices.update { list -> list.map { if (it.id == entry.id) updated else it } }
+    }
+
     internal suspend fun recover(id: String, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
         val notice = reserve(id) ?: throw IOException("Запись больше недоступна — проверьте список операций")
         try {
@@ -231,7 +246,8 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
         mutex.withLock {
             val id = notice.id
             val entry = try {
-                store.read(id)
+                // В карточке виден только первый путь. Сверяем запись целиком.
+                store.read(id, notice.checksum)
             } catch (e: Exception) {
                 throw IOException("Не удалось прочитать запись — проверьте файлы вручную", e)
             }
@@ -239,18 +255,13 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
             ctl.checkpoint()
             val result = when (val change = entry.change) {
                 is JournalChange.Backup -> resolver.restoreBackup(change) { name ->
-                    store.save(entry.copy(change = change.copy(restoredAs = name)))
+                    savePending(entry.copy(change = change.copy(restoredAs = name)))
                 }
                 is JournalChange.Renames -> resolver.rollbackRenames(change, ctl)
                 is JournalChange.Work -> {
                     if (ops == null) throw IOException("Запустите восстановление из очереди операций")
                     val running = change.copy(waiting = false)
-                    if (change.waiting) {
-                        val active = entry.copy(change = running)
-                        store.save(active)
-                        val progress = active.notice().copy(busy = true)
-                        notices.update { list -> list.map { if (it.id == id) progress else it } }
-                    }
+                    if (change.waiting) savePending(entry.copy(change = running))
                     ops.copyMissing(running, ctl)
                 }
             }

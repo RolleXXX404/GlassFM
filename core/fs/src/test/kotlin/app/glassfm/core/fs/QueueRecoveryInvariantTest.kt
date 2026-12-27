@@ -116,6 +116,70 @@ class QueueRecoveryInvariantTest {
     }
 
     @Test
+    fun queuedWorkRechecksItsOwnReceiptBeforeEnteringTheEngine() = runBlocking {
+        withTimeout(20_000) {
+            val source = tmp.newFile().apply { writeText("источник") }
+            val dest = tmp.newFolder()
+            val starts = AtomicInteger()
+            for (case in listOf("нет", "обрыв", "другая запись", "без изменений")) {
+                val queue = queue()
+                val entered = CompletableDeferred<Unit>()
+                val hold = queue.start(OpKind.MOVE, "ожидание") {
+                    entered.complete(Unit)
+                    awaitCancellation()
+                }
+                entered.await()
+                val task = queue.start(OpKind.COPY, "копия", OperationPlan.transfer(listOf(source.path), dest.path)) {
+                    starts.incrementAndGet()
+                    OpSummary()
+                }
+                fun planned() = store.ids().map { store.read(it) }.firstOrNull {
+                    (it.change as? JournalChange.Work)?.sources?.isNotEmpty() == true
+                }
+                while (planned() == null) delay(10)
+                val entry = planned()!!
+                val file = File(log, "${entry.id}.op")
+                when (case) {
+                    "нет" -> assertTrue(file.delete())
+                    "обрыв" -> file.writeBytes(file.readBytes().copyOf(10))
+                    "другая запись" -> store.save(entry.copy(change = (entry.change as JournalChange.Work).copy(destination = tmp.newFolder().path)))
+                }
+                queue.cancel(hold.id)
+                assertNull(hold.result.await())
+                val result = task.result.await()!!
+                assertEquals(case, case == "без изменений", result.errors.isEmpty())
+                assertEquals(case, if (case == "без изменений") 1 else 0, starts.get())
+                assertTrue(store.ids().isEmpty())
+                assertEquals("источник", source.readText())
+                assertTrue(dest.list()!!.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun hiddenPartsOfAPlanCannotChangeAfterTheUserHasSeenItsCard() = runBlocking {
+        withTimeout(15_000) {
+            val files = List(3) { i -> File(tmp.root, "$i.txt").apply { writeText("текст $i") } }
+            val dest = tmp.newFolder()
+            val id = save(OperationPlan.transfer(files.take(2).map { it.path }, dest.path))
+            val queue = restart(id)
+            val original = store.read(id)
+            val work = original.change as JournalChange.Work
+            // Первая строка, количество и каталог те же, но второй источник заменён.
+            val different = JournalSource(files.last().path, journalStamp(files.last().path)!!)
+            store.save(original.copy(change = work.copy(sources = work.sources.take(1) + different)))
+            val result = queue.recover(id, ops)!!.result.await()!!
+            assertTrue(result.errors.isNotEmpty())
+            assertTrue(dest.list()!!.isEmpty())
+            queue.interrupted.first { it.singleOrNull()?.busy == false }
+            store.save(original)
+            val retried = queue.recover(id, ops)!!.result.await()!!
+            assertEquals(2L, retried.recovered)
+            assertEquals(listOf("0.txt", "1.txt"), dest.list()!!.sorted())
+        }
+    }
+
+    @Test
     fun onlyMissingObjectsAreCopiedAndNoSourceIsDeleted() = runBlocking {
         withTimeout(20_000) {
             for (kind in listOf(OpKind.COPY, OpKind.MOVE)) for (waiting in listOf(true, false)) {

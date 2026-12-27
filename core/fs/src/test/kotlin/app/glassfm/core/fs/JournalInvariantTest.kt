@@ -91,6 +91,29 @@ class JournalInvariantTest {
     }
 
     @Test
+    fun aFailedReturnCanRetryAfterTheJournalRemembersTheFreeName() = runTest {
+        val f = saved(name = "документ")
+        local.rename(f.target.path, f.hidden.path)
+        val journal = OperationJournal(log, object : VfsResolver {
+            var attempts = 0
+            override fun vfsFor(path: String): Vfs {
+                if (path == f.target.path && ++attempts == 2) throw IOException("временно отключено")
+                return local
+            }
+        })
+        journal.load()
+        val id = journal.pending.value.single().id
+        assertTrue(runCatching { journal.recover(id, ctl) }.isFailure)
+        assertFalse(f.target.exists())
+        assertEquals(f.target.name, (JournalStore(log).read(id).change as JournalChange.Backup).restoredAs)
+        f.target.writeText("свежий")
+        val result = journal.recover(id, ctl)
+        assertEquals("прежний", File(result.transfers.single().to).readText())
+        assertEquals("свежий", f.target.readText())
+        assertTrue(journal.pending.value.isEmpty())
+    }
+
+    @Test
     fun missingMediaReplacedBackupAndLinksNeverBecomeRecoverySources() = runTest {
         for (kind in 0..4) {
             val f = saved(name = "документ")

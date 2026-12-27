@@ -16,7 +16,7 @@ import java.util.zip.CheckedOutputStream
 
 /** Запись целиком заменяется до изменения пользовательских файлов. Отдельный файл
  * на транзакцию позволяет прочитать остальные записи даже при порче одной из них. */
-internal data class JournalEntry(val id: String, val createdMs: Long, val change: JournalChange)
+internal data class JournalEntry(val id: String, val createdMs: Long, val change: JournalChange, val checksum: Long? = null)
 
 internal sealed interface JournalChange {
     data class Backup(
@@ -69,12 +69,13 @@ internal class JournalStore(private val directory: File) {
         Files.deleteIfExists(file(id).toPath())
     }
 
-    fun save(entry: JournalEntry) {
+    /** Возвращаем контрольную сумму опубликованной записи для сверки при старте из очереди. */
+    fun save(entry: JournalEntry): Long {
         Files.createDirectories(directory.toPath())
         val target = file(entry.id)
         val temp = File(directory, "${target.name}.tmp")
         try {
-            FileOutputStream(temp).use { stream ->
+            val saved = FileOutputStream(temp).use { stream ->
                 val checksum = CRC32()
                 val out = DataOutputStream(CheckedOutputStream(stream.buffered(), checksum))
                 out.writeInt(MAGIC)
@@ -119,22 +120,26 @@ internal class JournalStore(private val directory: File) {
                         }
                     }
                 }
-                out.writeLong(checksum.value)
+                val value = checksum.value
+                out.writeLong(value)
                 if (out.size() > MAX_BYTES) tooLarge()
                 out.flush()
                 stream.fd.sync()
+                value
             }
             Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            return saved
         } finally {
             runCatching { Files.deleteIfExists(temp.toPath()) }
         }
     }
 
-    fun read(id: String): JournalEntry {
+    fun read(id: String, expected: Long? = null): JournalEntry {
         val bytes = Files.newInputStream(file(id).toPath(), LinkOption.NOFOLLOW_LINKS).use { it.readAtMost(MAX_BYTES + 1) }
         require(bytes.size in 9..MAX_BYTES)
         val end = bytes.size - Long.SIZE_BYTES
         val checksum = CRC32().apply { update(bytes, 0, end) }
+        require(expected == null || checksum.value == expected)
         require(checksum.value == DataInputStream(ByteArrayInputStream(bytes, end, Long.SIZE_BYTES)).readLong())
         val data = DataInputStream(ByteArrayInputStream(bytes, 0, end))
         require(data.readInt() == MAGIC && data.readUTF() == id)
@@ -180,7 +185,7 @@ internal class JournalStore(private val directory: File) {
             }
         }
         require(data.available() == 0)
-        return JournalEntry(id, time, change)
+        return JournalEntry(id, time, change, checksum.value)
     }
 
     private fun DataInputStream.name() = readUTF().also { require(Names.isSafeEntryName(it)) }

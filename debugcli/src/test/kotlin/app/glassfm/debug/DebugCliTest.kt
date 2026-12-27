@@ -144,6 +144,30 @@ class DebugCliTest {
     }
 
     @Test
+    fun cleanupPreservesAnonymousBackupsBusyTargetsAndOldTrees() {
+        val root = tmp.newFolder()
+        val anonymous = File(root, ".glassfm-old-123").apply { writeText("единственная копия") }
+        val target = File(root, "документ").apply { writeText("новый") }
+        val other = File(root, ".документ.glassfm-old-234").apply { writeText("прежний") }
+        val tree = File(root, ".glassfm-old-345").apply { mkdir() }
+        val nested = File(tree, ".фото.glassfm-part-1").apply { writeText("часть дерева") }
+        val complex = File(root, ".a.glassfm-part-2.glassfm-old-456").apply { writeText("пользовательский файл") }
+        val link = File(root, "ссылка")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), File(root, "нет цели").toPath())
+        val linked = File(root, ".ссылка.glassfm-old-567").apply { writeText("резерв") }
+        val report = Report("leftovers")
+        Tools.leftovers(report, root.path, Args(listOf("--clean")))
+        assertEquals("единственная копия", anonymous.readText())
+        assertEquals("новый", target.readText())
+        assertEquals("прежний", other.readText())
+        assertEquals("часть дерева", nested.readText())
+        assertTrue(java.nio.file.Files.isSymbolicLink(link.toPath()))
+        assertEquals("резерв", linked.readText())
+        assertFalse(complex.exists())
+        assertEquals("пользовательский файл", File(root, "a.glassfm-part-2").readText())
+    }
+
+    @Test
     fun serverAddressesParse() {
         val s = Net.parse("sftp://me%40home@nas.local:2222/srv/Фото", "секрет")
         assertEquals("me@home", s.user)

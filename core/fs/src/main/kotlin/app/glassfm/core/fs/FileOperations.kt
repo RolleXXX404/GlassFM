@@ -425,11 +425,9 @@ class FileOperations(
     }
 
     private fun moveAside(v: Vfs, item: FileItem): FileItem {
-        val parent = Paths.parent(item.path) ?: throw IOException("Корень нельзя заменить")
-        val name = ".${item.name}.glassfm-old-${System.nanoTime()}"
-        val path = Paths.join(parent, name)
+        val path = backupName(item.path)
         v.rename(item.path, path)
-        return item.copy(path = path, name = name)
+        return item.copy(path = path, name = Paths.name(path))
     }
 
     private fun tryRename(v: Vfs, from: String, to: String): Boolean = try {

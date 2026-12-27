@@ -10,6 +10,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Файловая система одного вида: локальная (java.io), привилегированная (Shizuku), сетевая.
@@ -79,8 +80,7 @@ fun FileItem.isDirectChildOf(directory: String): Boolean =
  */
 fun Vfs.swapIn(replacement: String, target: String) {
     if (this is LocalVfs && replaceAtomically(replacement, target)) return
-    val parent = Paths.parent(target) ?: throw IOException("Нет папки у «$target»")
-    val backup = Paths.join(parent, ".${Paths.name(target)}.glassfm-old-${System.nanoTime()}")
+    val backup = backupName(target)
     rename(target, backup)
     try {
         rename(replacement, target)
@@ -91,13 +91,20 @@ fun Vfs.swapIn(replacement: String, target: String) {
     runCatching { delete(backup) }
 }
 
-/** Скрытое временное имя рядом с [target]: прерванная запись не мусорит на виду. */
-fun partName(target: String): String {
-    val parent = Paths.parent(target) ?: "/"
-    val suffix = ".glassfm-part-${System.nanoTime()}"
+private val workIds = AtomicLong(System.nanoTime())
+
+/** У коротких имён оставляем подсказку для ручного восстановления. Длинные
+ * не режем посередине: усечённый префикс нельзя принять за исходное имя. */
+private fun workingPath(target: String, role: String): String {
+    val parent = Paths.parent(target) ?: throw IOException("Нельзя заменить корень хранилища")
+    val suffix = ".glassfm-$role-${workIds.incrementAndGet()}"
     val full = ".${Paths.name(target)}$suffix"
     return Paths.join(parent, if (full.toByteArray().size < 255) full else suffix)
 }
+
+fun partName(target: String): String = workingPath(target, "part")
+
+internal fun backupName(target: String): String = workingPath(target, "old")
 
 /** Временные файлы Glass FM, оставшиеся после сбоя (их видно с «показывать скрытые»). */
 fun isLeftover(name: String): Boolean = name.startsWith('.') && (".glassfm-part-" in name || ".glassfm-old-" in name || name.startsWith(".glassfm-rename-"))

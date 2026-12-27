@@ -11,6 +11,7 @@ import app.glassfm.core.fs.TrashStore
 import app.glassfm.core.fs.VfsResolver
 import app.glassfm.core.fs.isLeftover
 import app.glassfm.core.model.FileCategory
+import app.glassfm.core.model.Names
 import app.glassfm.core.model.SearchQuery
 import app.glassfm.core.model.formatBytes
 import app.glassfm.core.nativebridge.HybridStorageAnalyzer
@@ -21,7 +22,12 @@ import app.glassfm.feature.editor.TextCodec
 import app.glassfm.feature.editor.TextFormat
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -158,27 +164,49 @@ object Tools {
         val dir = existing(root)
         report.check("leftovers", "Остатки операций в ${dir.path}") { c ->
             val clean = args.has("clean")
-            val found = dir.walkTopDown().onEnter { it == dir || !Files.isSymbolicLink(it.toPath()) }.filter { isLeftover(it.name) }.toList()
+            val found = ArrayList<File>()
+            val base = dir.toPath()
+            Files.walkFileTree(base, object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(path: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (path == base || !isLeftover(path.fileName.toString())) return FileVisitResult.CONTINUE
+                    found += path.toFile()
+                    return FileVisitResult.SKIP_SUBTREE
+                }
+
+                override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (isLeftover(path.fileName.toString())) found += path.toFile()
+                    return FileVisitResult.CONTINUE
+                }
+            })
             c.details["found"] = found.size
+            val pattern = Regex("""^\.(?:(.+)\.)?glassfm-(old|part)--?\d+$""", RegexOption.DOT_MATCHES_ALL)
             for (f in found) {
-                val name = f.name
-                val original = Regex("^\\.(.+)\\.glassfm-(?:part|old)-\\d+$").find(name)?.groupValues?.get(1)?.let { File(f.parentFile, it) }
-                when {
-                    ".glassfm-part-" in name -> {
+                val match = pattern.matchEntire(f.name)
+                val original = match?.groups?.get(1)?.value?.takeIf(Names::isSafeEntryName)?.let { File(f.parentFile, it) }
+                val path = f.toPath()
+                when (match?.groupValues?.get(2)) {
+                    "part" -> {
                         c.warn("LO-001", "Недописанное: ${f.path}" + if (original != null) " (для «${original.name}»)" else "")
-                        if (clean && f.deleteRecursively()) Out.line("    удалено")
-                    }
-                    ".glassfm-old-" in name -> {
-                        val only = original != null && !original.exists()
-                        if (only) {
-                            c.error("LO-002", "Единственная копия «${original!!.name}»: ${f.path}")
-                            if (clean && f.renameTo(original)) Out.line("    возвращено на место: ${original.path}")
-                        } else {
-                            c.warn("LO-002", "Прежняя версия «${original?.name}» (основной файл на месте): ${f.path}")
-                            if (clean && f.deleteRecursively()) Out.line("    удалено")
+                        if (clean && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.deleteIfExists(path)) {
+                            Out.line("    удалено")
                         }
                     }
-                    else -> c.warn("LO-003", "Временное имя пакетного переименования: ${f.path}")
+                    "old" -> {
+                        // У короткого резерва исходное имя знает только журнал приложения.
+                        // Наличие другого объекта по старому пути тоже не доказывает, что резерв лишний.
+                        if (original == null) {
+                            c.warn("LO-002", "Исходное имя неизвестно, резерв сохранён: ${f.path}")
+                        } else if (Files.notExists(original.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                            c.error("LO-002", "Единственная копия «${original.name}»: ${f.path}")
+                            if (clean && !Files.isSymbolicLink(path)) {
+                                Files.move(path, original.toPath())
+                                Out.line("    возвращено на место: ${original.path}")
+                            }
+                        } else {
+                            c.warn("LO-002", "Не удалось подтвердить, что имя «${original.name}» свободно. Резерв сохранён: ${f.path}")
+                        }
+                    }
+                    else -> c.warn("LO-003", "Проверьте служебное имя вручную: ${f.path}")
                 }
             }
         }

@@ -2,10 +2,15 @@ package app.glassfm.core.archive
 
 import app.glassfm.core.fs.Answer
 import app.glassfm.core.fs.Choice
+import app.glassfm.core.fs.FileOperations
 import app.glassfm.core.fs.LocalVfs
 import app.glassfm.core.fs.OpControl
+import app.glassfm.core.fs.OperationJournal
+import app.glassfm.core.fs.OperationQueue
 import app.glassfm.core.fs.Prompt
+import app.glassfm.core.fs.RecoveryAction
 import app.glassfm.core.fs.SilentControl
+import app.glassfm.core.fs.TrashStore
 import app.glassfm.core.fs.Vfs
 import app.glassfm.core.fs.VfsResolver
 import kotlinx.coroutines.test.runTest
@@ -33,6 +38,52 @@ class ArchivePublicationInvariantTest {
     ) = ArchiveOperations(VfsResolver { vfs }, cache).compress(
         listOf(source.path), target.path, format, CompressionLevel.NORMAL, null, ctl,
     )
+
+    @Test
+    fun `packing and extraction both journal long names before moving an existing target`() = runTest {
+        for (extract in listOf(false, true)) {
+            val log = tmp.newFolder()
+            val src = File(tmp.newFolder(), "ф".repeat(125) + ".txt").apply { writeText("новый текст") }
+            val zip = File(tmp.newFolder(), "я".repeat(125) + ".zip")
+            if (extract) assertTrue(pack(src, zip, local).errors.isEmpty())
+            val target = if (extract) File(tmp.newFolder(), src.name) else zip
+            target.writeText("прежняя версия")
+            val interrupted = object : Vfs by local {
+                override fun rename(from: String, to: String) {
+                    if (from != target.path) return local.rename(from, to)
+                    assertEquals(1, log.listFiles()!!.count { it.extension == "op" })
+                    assertTrue(File(to).name.startsWith(".glassfm-old-"))
+                    local.rename(from, to)
+                    throw IOException("Остановка после первого переименования")
+                }
+            }
+            val resolver = object : VfsResolver {
+                override val journal = OperationJournal(log, this)
+                override fun vfsFor(path: String) = interrupted
+            }
+            val archives = ArchiveOperations(resolver, tmp.newFolder())
+            val ctl = SilentControl(Answer(Choice.REPLACE))
+            val failure = runCatching {
+                if (extract) archives.extract(zip.path, target.parent, null, "", ctl)
+                else archives.compress(listOf(src.path), zip.path, ArchiveFormat.ZIP, CompressionLevel.NORMAL, null, ctl)
+            }.exceptionOrNull()
+            assertTrue("распаковка=$extract, ошибка=$failure", failure is IOException)
+            assertTrue(!target.exists())
+            val restarted = VfsResolver { local }
+            val journal = OperationJournal(log, restarted)
+            journal.load()
+            val queue = OperationQueue(this, finishedVisibleMs = 0, journal = journal)
+            val notice = queue.interrupted.value.single()
+            assertEquals(RecoveryAction.RESTORE_BACKUP, notice.action)
+            val ops = FileOperations(restarted, TrashStore(restarted, { emptyList() }))
+            val summary = queue.recover(notice.id, ops)!!.result.await()!!
+            assertTrue(summary.errors.toString(), summary.errors.isEmpty())
+            assertEquals("прежняя версия", target.readText())
+            assertEquals("новый текст", src.readText())
+            assertEquals(listOf(target.name), target.parentFile.list()!!.toList())
+            assertTrue(log.list()!!.isEmpty())
+        }
+    }
 
     @Test
     fun `truncated and growing sources cannot replace an archive`() = runTest {

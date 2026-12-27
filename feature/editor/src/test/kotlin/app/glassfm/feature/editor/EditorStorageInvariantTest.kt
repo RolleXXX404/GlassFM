@@ -1,9 +1,15 @@
 package app.glassfm.feature.editor
 
+import app.glassfm.core.fs.FileOperations
 import app.glassfm.core.fs.LocalVfs
+import app.glassfm.core.fs.OperationJournal
+import app.glassfm.core.fs.OperationQueue
+import app.glassfm.core.fs.RecoveryAction
+import app.glassfm.core.fs.TrashStore
 import app.glassfm.core.fs.Vfs
 import app.glassfm.core.fs.VfsResolver
 import app.glassfm.core.fs.isLeftover
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -23,6 +29,41 @@ class EditorStorageInvariantTest {
     private val local = LocalVfs()
 
     private fun files(v: Vfs = local) = EditorFiles(VfsResolver { v })
+
+    @Test
+    fun `saved edits and the long named original survive a failed backup cleanup`() = runBlocking {
+        val log = tmp.newFolder()
+        val file = File(tmp.newFolder(), "я".repeat(125) + ".txt").apply { writeText("исходный") }
+        val interrupted = object : Vfs by local {
+            override fun delete(path: String) {
+                if (File(path).name.startsWith(".glassfm-old-")) throw IOException("Занято")
+                local.delete(path)
+            }
+        }
+        val resolver = object : VfsResolver {
+            override val journal = OperationJournal(log, this)
+            override fun vfsFor(path: String) = interrupted
+        }
+        val editor = EditorFiles(resolver)
+        val before = editor.load(file.path, 256).stamp
+        assertTrue(editor.save(file.path, "правка".toByteArray(), before) != null)
+        assertEquals("правка", file.readText())
+        val restarted = VfsResolver { local }
+        val journal = OperationJournal(log, restarted)
+        journal.load()
+        val queue = OperationQueue(this, finishedVisibleMs = 0, journal = journal)
+        val notice = queue.interrupted.value.single()
+        assertEquals(RecoveryAction.RESTORE_BACKUP, notice.action)
+        val ops = FileOperations(restarted, TrashStore(restarted, { emptyList() }))
+        val result = queue.recover(notice.id, ops)!!.result.await()!!
+        assertTrue(result.errors.toString(), result.errors.isEmpty())
+        val sibling = File(result.transfers.single().to)
+        assertTrue(sibling.name.endsWith(" (1).txt"))
+        assertEquals("исходный", sibling.readText())
+        assertEquals("правка", file.readText())
+        assertTrue(file.parentFile.list()!!.none(::isLeftover))
+        assertTrue(log.list()!!.isEmpty())
+    }
 
     @Test
     fun `a different local file with identical length and time requires confirmation`() {

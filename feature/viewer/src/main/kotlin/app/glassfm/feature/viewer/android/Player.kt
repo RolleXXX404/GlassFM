@@ -10,7 +10,10 @@ import android.media.MediaPlayer
 import android.view.Surface
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import app.glassfm.feature.viewer.PlaybackFocus
 import app.glassfm.feature.viewer.PlayerUi
+import app.glassfm.feature.viewer.RasterBudget
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,7 +43,20 @@ internal class MediaController(context: Context) {
     private var surface: Surface? = null
     private var ticker: Job? = null
     private var meta: Job? = null
-    private var focus: AudioFocusRequest? = null
+    private val focus = PlaybackFocus<AudioFocusRequest>(
+        acquire = { lost ->
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+                .setOnAudioFocusChangeListener { change ->
+                    if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                        scope.launch { lost() }
+                    }
+                }
+                .build()
+            request.takeIf { audio?.requestAudioFocus(it) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED }
+        },
+        release = { audio?.abandonAudioFocusRequest(it) },
+    )
 
     /** Доиграл до конца. */
     var onEnded: () -> Unit = {}
@@ -50,9 +66,22 @@ internal class MediaController(context: Context) {
 
     fun open(path: String, video: Boolean, autoplay: Boolean) {
         release()
-        val mp = MediaPlayer()
-        player = mp
-        startWhenReady = autoplay
+        try {
+            val mp = MediaPlayer()
+            player = mp
+            startWhenReady = autoplay
+            prepare(mp, path, video)
+        } catch (_: Exception) {
+            fail("Не удалось открыть файл. Проверьте доступ или выберите другое приложение.")
+        }
+    }
+
+    private fun fail(message: String = "Не удалось воспроизвести файл. Попробуйте открыть его в другом приложении.") {
+        release()
+        _ui.value = PlayerUi(error = message)
+    }
+
+    private fun prepare(mp: MediaPlayer, path: String, video: Boolean) {
         mp.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -61,65 +90,73 @@ internal class MediaController(context: Context) {
         )
         mp.setOnPreparedListener {
             if (player !== mp) return@setOnPreparedListener
-            _ui.update { it.copy(ready = true, durationMs = mp.duration.toLong().coerceAtLeast(0), videoWidth = mp.videoWidth, videoHeight = mp.videoHeight) }
-            if (startWhenReady) play()
-            startWhenReady = false
+            try {
+                _ui.update { it.copy(ready = true, durationMs = mp.duration.toLong().coerceAtLeast(0), videoWidth = mp.videoWidth, videoHeight = mp.videoHeight) }
+                if (startWhenReady) play()
+                startWhenReady = false
+            } catch (_: IllegalStateException) {
+                fail()
+            }
         }
         mp.setOnVideoSizeChangedListener { _, w, h -> if (player === mp) _ui.update { it.copy(videoWidth = w, videoHeight = h) } }
         mp.setOnCompletionListener {
             if (player !== mp) return@setOnCompletionListener
             stopTicker()
             _ui.update { it.copy(playing = false, positionMs = it.durationMs) }
-            abandonFocus()
+            focus.abandon()
             onEnded()
         }
         mp.setOnErrorListener { _, _, _ ->
-            if (player === mp) {
-                stopTicker()
-                abandonFocus()
-                _ui.update { it.copy(ready = false, playing = false, error = "Не удалось воспроизвести файл. Попробуйте открыть его в другом приложении.") }
-            }
+            if (player === mp) fail()
             true
         }
         surface?.let(mp::setSurface)
-        try {
-            mp.setDataSource(path)
-            mp.prepareAsync()
-        } catch (e: Exception) {
-            _ui.update { it.copy(error = "Не удалось открыть: ${e.message ?: "ошибка чтения"}") }
-        }
-        if (!video) meta = scope.launch { readTags(path) }
+        mp.setDataSource(path)
+        mp.prepareAsync()
+        if (!video) meta = scope.launch { readTags(mp, path) }
     }
 
-    /** Теги и обложка трека — в фоне, чтобы звук начинался сразу. */
-    private suspend fun readTags(path: String) {
-        val (tags, picture) = withContext(Dispatchers.IO) {
-            val r = MediaMetadataRetriever()
-            try {
-                r.setDataSource(path)
-                fun tag(key: Int) = r.extractMetadata(key)?.trim()?.takeIf { it.isNotEmpty() }
-                val tags = Triple(
-                    tag(MediaMetadataRetriever.METADATA_KEY_TITLE),
-                    tag(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: tag(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST),
-                    tag(MediaMetadataRetriever.METADATA_KEY_ALBUM),
-                )
-                val picture = r.embeddedPicture?.let { bytes ->
-                    // Обложка бывает 3000×3000 — для карточки хватит ~800 пикселей.
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    var sample = 1
-                    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 800) sample *= 2
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+    /** Сбой необязательной обложки не прерывает воспроизведение и не скрывает теги. */
+    private suspend fun readTags(owner: MediaPlayer, path: String) {
+        val (tags, picture) = try {
+            withContext(Dispatchers.IO) {
+                MediaMetadataRetriever().use { r ->
+                    r.setDataSource(path)
+                    fun tag(key: Int) = r.extractMetadata(key)?.trim()?.takeIf { it.isNotEmpty() }
+                    val tags = Triple(
+                        tag(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                        tag(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: tag(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST),
+                        tag(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                    )
+                    val picture = try {
+                        r.embeddedPicture?.let(::artwork)
+                    } catch (_: OutOfMemoryError) {
+                        null
+                    } catch (_: RuntimeException) {
+                        null
+                    }
+                    tags to picture
                 }
-                tags to picture
-            } catch (_: Exception) {
-                Triple<String?, String?, String?>(null, null, null) to null
-            } finally {
-                runCatching { r.release() }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
         }
+        if (player !== owner) return
         _ui.update { it.copy(title = tags.first, artist = tags.second, album = tags.third) }
         _art.value = picture
+    }
+
+    private fun artwork(bytes: ByteArray): ImageBitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val width = bounds.outWidth
+        val height = bounds.outHeight
+        if (width <= 0 || height <= 0) return null
+        val budget = RasterBudget(Runtime.getRuntime().maxMemory())
+        val options = BitmapFactory.Options().apply { inSampleSize = budget.sample(width, height, maxOf(width, height), 800) }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
     }
 
     /** Поверхность видео появилась (или новая страница со своей поверхностью). */
@@ -139,13 +176,16 @@ internal class MediaController(context: Context) {
 
     fun play() {
         val mp = player ?: return
-        if (!_ui.value.ready) return
-        if (!requestFocus()) return
-        // Доиграло до конца — сначала.
-        if (_ui.value.durationMs > 0 && _ui.value.positionMs >= _ui.value.durationMs - 300) mp.seekTo(0)
-        mp.start()
-        _ui.update { it.copy(playing = true) }
-        startTicker()
+        val state = _ui.value
+        if (!state.ready || state.playing || !focus.request(::pause)) return
+        try {
+            if (state.durationMs > 0 && state.positionMs >= state.durationMs) mp.seekTo(0)
+            mp.start()
+            _ui.update { it.copy(playing = true) }
+            startTicker()
+        } catch (_: RuntimeException) {
+            fail()
+        }
     }
 
     fun pause() {
@@ -153,9 +193,16 @@ internal class MediaController(context: Context) {
         // До onPrepared запрос позиции сам по себе способен перевести MediaPlayer в состояние ошибки.
         startWhenReady = false
         if (!_ui.value.ready) return
-        if (_ui.value.playing) runCatching { mp.pause() }
+        if (_ui.value.playing) {
+            try {
+                mp.pause()
+            } catch (_: IllegalStateException) {
+                fail()
+                return
+            }
+        }
         stopTicker()
-        abandonFocus()
+        focus.abandon()
         _ui.update { it.copy(playing = false, positionMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(it.positionMs)) }
     }
 
@@ -183,31 +230,12 @@ internal class MediaController(context: Context) {
         ticker = null
     }
 
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        when (change) {
-            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> scope.launch { pause() }
-        }
-    }
-
-    private fun requestFocus(): Boolean {
-        val request = focus ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
-            .setOnAudioFocusChangeListener(focusListener)
-            .build()
-            .also { focus = it }
-        return audio?.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_FAILED
-    }
-
-    private fun abandonFocus() {
-        focus?.let { audio?.abandonAudioFocusRequest(it) }
-    }
-
     fun release() {
         startWhenReady = false
         _art.value = null
         stopTicker()
         meta?.cancel()
-        abandonFocus()
+        focus.abandon()
         player?.let { mp ->
             player = null
             runCatching { mp.setSurface(null) }
@@ -224,13 +252,16 @@ internal class MediaController(context: Context) {
 
 /** Кадр из видео для соседней (неоткрытой) страницы — чтобы листание не показывало пустоту. */
 internal suspend fun videoPoster(path: String): ImageBitmap? = withContext(Dispatchers.IO) {
-    val r = MediaMetadataRetriever()
     try {
-        r.setDataSource(path)
-        r.getScaledFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 1280, 1280)?.asImageBitmap()
+        MediaMetadataRetriever().use { r ->
+            r.setDataSource(path)
+            r.getScaledFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 1280, 1280)?.asImageBitmap()
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: OutOfMemoryError) {
+        null
     } catch (_: Exception) {
         null
-    } finally {
-        runCatching { r.release() }
     }
 }

@@ -7,11 +7,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,14 +69,15 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
     // Пусто — порт протокола по умолчанию: при смене протокола он меняется вместе с ним.
     var port by remember(start) { mutableStateOf(start?.port?.takeIf { it != start.protocol.defaultPort }?.toString() ?: "") }
     var user by remember(start) { mutableStateOf(start?.user ?: "") }
-    var password by remember(start) { mutableStateOf(start?.password ?: "") }
+    var password by remember(start) { mutableStateOf(TextFieldState(start?.password.orEmpty())) }
     var path by remember(start) { mutableStateOf(start?.path ?: "") }
     var domain by remember(start) { mutableStateOf(start?.domain ?: "") }
     var label by remember(start) { mutableStateOf(start?.label ?: "") }
     var selfSigned by remember(start) { mutableStateOf(start?.allowSelfSigned ?: false) }
     var passwordCleared by remember(start) { mutableStateOf(false) }
-    var passwordField by remember(start) { mutableIntStateOf(0) }
-    var sharesCurrent by remember(start) { mutableStateOf(true) }
+    // Список общих папок относится только к тому вводу, с которым его запросили.
+    val revision = remember(password, password.text) { Any() }
+    var sharesFor by remember(start) { mutableStateOf(revision) }
 
     fun effectivePort(): Int? = if (port.isEmpty()) protocol.defaultPort else port.toIntOrNull()
 
@@ -92,10 +92,8 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
         val moved = oldProtocol != protocol || !oldHost.equals(host.trim(), ignoreCase = true) || oldPort != effectivePort()
         if (!moved && oldUser == user.trim() && oldDomain == domain.trim()) return
         if (moved) selfSigned = false
-        if (password.isNotEmpty()) passwordCleared = true
-        password = ""
-        passwordField++
-        sharesCurrent = false
+        if (password.text.isNotEmpty()) passwordCleared = true
+        password = TextFieldState()
     }
 
     /** Ссылка целиком ("https://…/remote.php/dav/files/me", "\\NAS\Public") — по полям. */
@@ -112,10 +110,8 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
             if (a.user.isNotEmpty()) user = a.user
         }
         if (a.password.isNotEmpty()) {
-            password = a.password
+            password = TextFieldState(a.password)
             passwordCleared = false
-            passwordField++
-            sharesCurrent = false
         }
         path = a.path
         return true
@@ -190,7 +186,7 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
             host = host.trim(),
             port = port.toIntOrNull()?.takeIf { it in 1..65535 } ?: protocol.defaultPort,
             user = user.trim(),
-            password = password,
+            password = password.text.toString(),
             path = path.trim().trim('/'),
             label = label.trim(),
             domain = if (protocol == Protocol.SMB) domain.trim() else "",
@@ -263,16 +259,14 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
                     else -> "Пользователь (пусто — гость)"
                 },
             )
-            if (passwordCleared) Text(
+            if (passwordCleared && password.text.isEmpty()) Text(
                 "Пароль очищен. Для нового подключения введите его заново.",
                 color = GlassColors.Amber, fontSize = 12.sp,
             )
-            key(start, passwordField) {
-                GlassPasswordField(
-                    password, { password = it; passwordCleared = false; sharesCurrent = false }, Modifier.fillMaxWidth(),
-                    label = if (preset == DavPreset.YANDEX) "Пароль приложения" else "Пароль",
-                )
-            }
+            GlassPasswordField(
+                password, Modifier.fillMaxWidth(),
+                label = if (preset == DavPreset.YANDEX) "Пароль приложения" else "Пароль",
+            )
             if (protocol == Protocol.SMB) {
                 GlassTextField(domain, { v -> changeConnection { domain = v } }, Modifier.fillMaxWidth(), label = "Домен Windows", placeholder = "Необязательно")
             }
@@ -287,9 +281,9 @@ internal fun ServerDialog(existing: RemoteServer?, draft: RemoteServer?, shares:
             )
             if (protocol == Protocol.SMB) {
                 SharesPicker(
-                    shares.takeIf { sharesCurrent }, enabled = error == null && "://" !in host,
+                    shares.takeIf { sharesFor === revision }, enabled = error == null && "://" !in host,
                     chosen = path.trim('/').substringBefore('/'),
-                    onLoad = { sharesCurrent = true; onAction(WsAction.LoadShares(build())) },
+                    onLoad = { sharesFor = revision; onAction(WsAction.LoadShares(build())) },
                 ) { path = it }
             }
             GlassTextField(label, { label = it }, Modifier.fillMaxWidth(), label = "Название", placeholder = "Необязательно")

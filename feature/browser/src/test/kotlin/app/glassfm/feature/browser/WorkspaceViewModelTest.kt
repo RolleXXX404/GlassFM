@@ -909,6 +909,36 @@ class WorkspaceViewModelTest {
     }
 
     @Test
+    fun lateShareListCannotReplaceAnotherConnectionDialog() {
+        val draft = nas.services.single().draft(nas)
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        env.shares = {
+            entered.countDown()
+            check(resume.await(5, TimeUnit.SECONDS))
+            listOf(app.glassfm.core.model.SmbShare("Старый список"))
+        }
+        await("готово") { ready(it) }
+        act(WsAction.AddServer)
+        val task = runBlocking(main) {
+            val parent = vm.viewModelScope.coroutineContext.job
+            val earlier = parent.children.toSet()
+            vm.onAction(WsAction.LoadShares(draft))
+            parent.children.single { it !in earlier }
+        }
+        val next = WsDialog.ServerEdit(draft.copy(host = "other.local"))
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            act(WsAction.ShowDialog(next))
+            await("другой сервер") { it.dialog == next }
+        } finally {
+            resume.countDown()
+        }
+        runBlocking { withTimeout(5000) { task.join() } }
+        assertEquals(next, vm.state.value.dialog)
+    }
+
+    @Test
     fun `smb shares are loaded into the dialog`() {
         val draft = nas.services.single().draft(nas).copy(user = "ivan", password = "pw")
         var asked: app.glassfm.core.model.RemoteServer? = null

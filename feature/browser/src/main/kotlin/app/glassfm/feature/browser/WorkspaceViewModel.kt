@@ -523,9 +523,12 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     }
 
     private fun loadShares(draft: RemoteServer) {
+        val editor = dialog.value as? WsDialog.ServerEdit ?: return
         sharesJob?.cancel()
         if (isLanHost(draft.host) && !env.localNetworkAllowed.value) emit(WsEvent.RequestLocalNetwork)
-        dialog.update { d -> if (d is WsDialog.ServerEdit) d.copy(shares = SharesUi.Loading) else d }
+        dialog.value = editor.copy(shares = SharesUi.Loading)
+        // StateFlow сохраняет старый экземпляр при равных значениях. Запоминаем именно опубликованный.
+        val waiting = dialog.value as? WsDialog.ServerEdit ?: return
         sharesJob = viewModelScope.launch {
             val shares = try {
                 SharesUi.Loaded(withContext(Dispatchers.IO) { env.smbShares(draft) })
@@ -534,7 +537,8 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             } catch (e: Exception) {
                 SharesUi.Failed(e.message ?: "Список общих папок не получен")
             }
-            dialog.update { d -> if (d is WsDialog.ServerEdit) d.copy(shares = shares) else d }
+            ensureActive()
+            dialog.update { d -> if (d === waiting) waiting.copy(shares = shares) else d }
         }
     }
 

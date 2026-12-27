@@ -18,6 +18,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -277,18 +278,18 @@ private fun BatchRenameDialog(items: List<FileItem>, folderNames: Set<String>, o
 
 @Composable
 private fun PasswordDialog(archiveName: String, wrong: Boolean, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var text by remember { mutableStateOf("") }
+    val password = remember { TextFieldState() }
     GlassDialog(
         title = "Пароль к архиву",
         onDismiss = onDismiss,
-        confirm = { DialogButton("Открыть", { onConfirm(text) }, enabled = text.isNotEmpty(), accent = true) },
+        confirm = { DialogButton("Открыть", { onConfirm(password.text.toString()) }, enabled = password.text.isNotEmpty(), accent = true) },
         dismiss = { DialogButton("Отмена", onDismiss) },
     ) {
         Column {
             Text("«$archiveName»", maxLines = 2, overflow = TextOverflow.MiddleEllipsis, color = GlassColors.TextMid)
             if (wrong) Text("Пароль не подошёл. Попробуйте ещё раз.", color = GlassColors.Danger)
             Spacer(Modifier.height(Spacing.s))
-            GlassPasswordField(text, { text = it }, Modifier.fillMaxWidth(), placeholder = "Пароль")
+            GlassPasswordField(password, Modifier.fillMaxWidth())
         }
     }
 }
@@ -397,13 +398,16 @@ private fun CompressDialog(d: WsDialog.Compress, onAction: (WsAction) -> Unit) {
     var name by remember { mutableStateOf(d.suggested) }
     var format by remember { mutableStateOf(ArchiveFormat.ZIP) }
     var level by remember { mutableStateOf(CompressionLevel.NORMAL) }
-    var password by remember { mutableStateOf("") }
+    val password = remember { TextFieldState() }
     val error = Names.validate(name + format.extension)
     GlassDialog(
         title = "Сжать ${objectsLabel(d.paths.size.toLong())}",
         onDismiss = { onAction(WsAction.DismissDialog) },
         confirm = {
-            DialogButton("Сжать", { onAction(WsAction.Compress(d.paths, name.trim(), format, level, password.takeIf { format.supportsPassword })) }, enabled = error == null, accent = true)
+            DialogButton("Сжать", {
+                val value = if (format.supportsPassword) password.text.toString() else null
+                onAction(WsAction.Compress(d.paths, name.trim(), format, level, value))
+            }, enabled = error == null, accent = true)
         },
         dismiss = { DialogButton("Отмена", { onAction(WsAction.DismissDialog) }) },
     ) {
@@ -420,7 +424,7 @@ private fun CompressDialog(d: WsDialog.Compress, onAction: (WsAction) -> Unit) {
             }
             if (format.supportsPassword) {
                 SectionLabel("Пароль (AES-256, необязательно)")
-                GlassPasswordField(password, { password = it }, Modifier.fillMaxWidth(), placeholder = "Без пароля")
+                GlassPasswordField(password, Modifier.fillMaxWidth(), placeholder = "Без пароля")
             }
         }
     }

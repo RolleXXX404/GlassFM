@@ -36,6 +36,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -47,6 +49,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.SecureTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -67,15 +70,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -334,7 +336,6 @@ fun GlassTextField(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     transparent: Boolean = false,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     label: String? = null,
@@ -347,7 +348,6 @@ fun GlassTextField(
         modifier = modifier.fieldBorder(interactions, isError, transparent),
         singleLine = singleLine,
         isError = isError,
-        visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
         label = label?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
@@ -417,22 +417,25 @@ private fun fieldColors(transparent: Boolean) = TextFieldDefaults.colors(
 /** Поле пароля: точки вместо букв; «глаз» показывает введённое, чтобы проверить опечатку. */
 @Composable
 fun GlassPasswordField(
-    value: String,
-    onValueChange: (String) -> Unit,
+    state: TextFieldState,
     modifier: Modifier = Modifier,
     placeholder: String = "Пароль",
     label: String? = null,
 ) {
-    var visible by remember { mutableStateOf(false) }
-    GlassTextField(
-        value,
-        onValueChange,
-        modifier,
-        placeholder = placeholder,
-        label = label,
-        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+    // Потеря фокуса окном и смена записи возвращают маску. Секрет не сохраняем в Bundle.
+    var visible by remember(state, LocalWindowInfo.current.isWindowFocused) { mutableStateOf(false) }
+    val interactions = remember { MutableInteractionSource() }
+    SecureTextField(
+        state = state,
+        interactionSource = interactions,
+        modifier = modifier.fieldBorder(interactions, isError = false, transparent = false),
+        label = label?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        placeholder = { Text(placeholder, color = GlassColors.TextLow, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+        shape = RoundedCornerShape(Radius.m),
+        colors = fieldColors(transparent = false),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-        trailing = {
+        trailingIcon = {
             GlassIconButton(
                 if (visible) GlassIcons.EyeOff else GlassIcons.Eye,
                 if (visible) "Скрыть пароль" else "Показать пароль",

@@ -57,6 +57,7 @@ import app.glassfm.core.model.Location
 import app.glassfm.core.model.Protocol
 import app.glassfm.core.model.RemoteServer
 import app.glassfm.core.model.SearchQuery
+import app.glassfm.core.model.SmbShare
 import app.glassfm.core.model.StorageAccess
 import app.glassfm.core.model.StoragePage
 import app.glassfm.core.model.ViewKind
@@ -66,6 +67,7 @@ import app.glassfm.feature.analytics.AnalyticsScreen
 import app.glassfm.feature.browser.SearchScope
 import app.glassfm.feature.browser.IncomingShare
 import app.glassfm.feature.browser.SearchUi
+import app.glassfm.feature.browser.SharesUi
 import app.glassfm.feature.browser.WorkspaceScreen
 import app.glassfm.feature.browser.WorkspaceScrollState
 import app.glassfm.feature.browser.WsAction
@@ -162,6 +164,20 @@ private class Screen(
     }
 
     fun disabled(label: String) = SemanticsProperties.Disabled in button(label).config
+
+    private fun passwordField() = scene.semanticsOwners.flatMap { it.rootSemanticsNode.walk() }
+        .single { SemanticsProperties.Password in it.config && !it.boundsInWindow.isEmpty }
+
+    fun typePassword(value: String) {
+        check(passwordField().config[SemanticsActions.SetText].action?.invoke(AnnotatedString(value)) == true)
+        settle()
+    }
+
+    fun protectedPassword() {
+        val node = passwordField()
+        check(node.config.getOrNull(SemanticsActions.CopyText)?.action == null)
+        check(node.config.getOrNull(SemanticsActions.CutText)?.action == null)
+    }
 
     fun seekSlider(): SemanticsNode = scene.semanticsOwners.flatMap { it.rootSemanticsNode.walk() }.first {
         it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null && !it.boundsInWindow.isEmpty
@@ -427,6 +443,7 @@ private fun serverChecks() {
             return (actions.single() as WsAction.SaveServer).server.also { actions.clear() }
         }
         screen.settle()
+        screen.protectedPassword()
         screen.type("work", replacing = "docs")
         check(saved() == original.copy(path = "work"))
         screen.tap("Показать пароль")
@@ -450,7 +467,18 @@ private fun serverChecks() {
         screen.tap("Яндекс.Диск")
         check(saved().password.isEmpty())
     }
-    println("OK • смена сервера, пользователя, порта и шаблона не переносит пароль")
+    val smb = RemoteServer("share", Protocol.SMB, "nas.local", user = "test")
+    val shares = SharesUi.Loaded(listOf(SmbShare("Общая папка А")))
+    val loaded = state.copy(dialog = WsDialog.ServerEdit(smb, shares = shares))
+    Screen(640, 920) { WorkspaceScreen(loaded, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        check(screen.contains("Общая папка А"))
+        screen.typePassword("обновлён")
+        check(!screen.contains("Общая папка А"))
+        screen.tap("Подключить")
+        check((actions.single() as WsAction.SaveServer).server.password == "обновлён")
+    }
+    println("OK • смена подключения сбрасывает пароль, а его правка скрывает старый список общих папок")
 }
 
 private fun incomingChecks() {
@@ -507,8 +535,10 @@ private fun passwordChecks() {
         screen.settle()
         check(screen.disabled("Открыть"))
         screen.type("первый")
+        screen.protectedPassword()
         screen.tap("Показать пароль")
         check(!screen.disabled("Открыть") && screen.contains("Скрыть пароль"))
+        screen.protectedPassword()
         state = waiting(2)
         screen.settle()
         check(screen.disabled("Открыть") && screen.contains("Показать пароль"))

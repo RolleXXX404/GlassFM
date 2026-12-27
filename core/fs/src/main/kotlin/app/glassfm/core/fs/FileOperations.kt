@@ -875,10 +875,12 @@ class FileOperations(
         run.start(steps.size.toLong(), 0)
         val journal = resolver.journal
         val ticket = if (journal == null || stage.isEmpty()) null else {
+            val selection = JournalSelection()
             val plan = stage.mapIndexed { i, step ->
                 currentCoroutineContext().ensureActive()
-                journal.renameStep(step.vfs, step.from, step.to, publish[i].to)
+                journal.renameStep(step.vfs, step.from, step.to, publish[i].to, selection)
             }
+            selection.verify()
             journal.begin(JournalChange.Renames(plan))
         }
         var completed = 0

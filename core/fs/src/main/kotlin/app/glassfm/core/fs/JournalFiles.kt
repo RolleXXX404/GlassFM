@@ -44,10 +44,37 @@ internal fun journalStamp(path: String): JournalStamp? {
     if (!validJournalPath(path)) return null
     val file = File(path)
     val parent = directoryKey(file.parent ?: return null) ?: return null
+    return stampIn(file, parent)
+}
+
+private fun stampIn(file: File, parent: String): JournalStamp? {
     val attrs = attributes(file)
     if (!attrs.isRegularFile && !attrs.isDirectory) return null
     val key = attrs.fileKey()?.toString() ?: return null
     return JournalStamp(parent, key, attrs.isDirectory, attrs.size(), attrs.lastModifiedTime().toMillis())
+}
+
+/** Только для одного начального снимка. У нескольких соседей родитель общий,
+ * а атрибуты каждого объекта читаются отдельно. Перед публикацией проверяем
+ * повторно все использованные несколько раз каталоги. Для восстановления
+ * всегда заново вызываем [journalStamp], без кэша. */
+internal class JournalSelection(private val lookup: (String) -> String? = ::directoryKey) {
+    private val parents = HashMap<String, String>()
+    private val shared = HashSet<String>()
+
+    fun capture(path: String): JournalStamp? {
+        if (!validJournalPath(path)) return null
+        val file = File(path)
+        val dir = file.parent ?: return null
+        val known = parents[dir]
+        if (known != null) shared.add(dir)
+        val parent = known ?: lookup(dir)?.also { parents[dir] = it } ?: return null
+        return stampIn(file, parent)
+    }
+
+    fun verify() {
+        for (dir in shared) if (lookup(dir) != parents[dir]) changed()
+    }
 }
 
 internal fun VfsResolver.localForRecovery(path: String): LocalVfs {

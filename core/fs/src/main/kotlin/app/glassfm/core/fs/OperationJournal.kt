@@ -85,6 +85,7 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
     private var loaded = false
     private val mutex = Mutex()
     private val submission = Mutex()
+    private val selection = Mutex()
     private val notices = MutableStateFlow<List<RecoveryNotice>>(emptyList())
     val pending = notices.asStateFlow()
 
@@ -119,9 +120,24 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
         return Ticket(entry)
     }
 
-    internal suspend fun submit(op: Operation, plan: OperationPlan): Ticket = submission.withLock {
-        val data = plan.capture(resolver, op, op.kind.heavy && !op.turn.isCompleted)
-        begin(data, op.startedMs)
+    internal suspend fun submit(op: Operation, plan: OperationPlan): Ticket {
+        val hint = plan.hint(resolver, op)
+        if (!plan.canResume(hint)) return submission.withLock { begin(hint, op.startedMs) }
+        // Если чтение выборки займёт время, оставляем подсказку ещё до первого stat.
+        // Другие заявки могут зарегистрироваться, не дожидаясь завершения чтения.
+        val early = if (hint.waiting || hint.count > 64 || selection.isLocked) {
+            submission.withLock { begin(hint.copy(waiting = true), op.startedMs) }
+        } else null
+        try {
+            val work = selection.withLock { plan.capture(resolver, hint) }
+            if (early == null) return submission.withLock { begin(work, op.startedMs) }
+            early.update(work.copy(waiting = !op.turn.isCompleted))
+            return early
+        } catch (e: Throwable) {
+            early?.finish()
+            early?.close()
+            throw e
+        }
     }
 
     internal inner class Ticket(private var entry: JournalEntry) : Closeable {
@@ -130,9 +146,14 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
         fun started() {
             val work = entry.change as? JournalChange.Work ?: return
             if (!work.waiting) return
-            val running = entry.copy(change = work.copy(waiting = false))
-            store.save(running)
-            entry = running
+            update(work.copy(waiting = false))
+        }
+
+        fun update(work: JournalChange.Work) {
+            if (work == entry.change) return
+            val next = entry.copy(change = work)
+            store.save(next)
+            entry = next
         }
 
         /** Только после заведомого завершения или успешного отката. */
@@ -162,9 +183,10 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
         return ticket
     }
 
-    internal fun renameStep(v: Vfs, from: String, hidden: String, to: String): RenameStep {
+    internal fun renameStep(v: Vfs, from: String, hidden: String, to: String, selection: JournalSelection? = null): RenameStep {
         val original = journalPath(v, from)
-        return RenameStep(original, Paths.name(hidden), Paths.name(to), journalStamp(original))
+        val stamp = if (selection != null) selection.capture(original) else journalStamp(original)
+        return RenameStep(original, Paths.name(hidden), Paths.name(to), stamp)
     }
 
     /** Резервируем даже во время ожидания места в очереди. Повторное нажатие

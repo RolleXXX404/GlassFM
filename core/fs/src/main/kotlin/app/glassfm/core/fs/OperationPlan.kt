@@ -4,6 +4,7 @@ import app.glassfm.core.model.Paths
 import app.glassfm.core.model.objectsLabel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.IOException
 
 /**
  * Описание задачи для перезапуска. В нём нет замыкания, заголовка диалога, ответов
@@ -26,29 +27,48 @@ class OperationPlan private constructor(
         internal const val MAX_SOURCES = 8192
     }
 
-    internal suspend fun capture(resolver: VfsResolver, op: Operation, waiting: Boolean): JournalChange.Work {
+    internal fun hint(resolver: VfsResolver, op: Operation): JournalChange.Work {
         fun local(path: String?) = path?.takeIf { validJournalPath(it) && resolver.vfsFor(it) is LocalVfs }
         val destination = local(folder)
         val first = local(paths.firstOrNull())
-        val hint = JournalChange.Work(op.kind, op.id, waiting, count, first, destination)
-        if (!transfer || destination == null || (op.kind != OpKind.COPY && op.kind != OpKind.MOVE)) return hint
-        val destKey = runCatching { directoryKey(destination) }.getOrNull() ?: return hint
-        val snapshot = ArrayList<JournalSource>(paths.size)
+        return JournalChange.Work(op.kind, op.id, op.kind.heavy && !op.turn.isCompleted, count, first, destination)
+    }
+
+    internal fun canResume(hint: JournalChange.Work): Boolean =
+        transfer && hint.destination != null && hint.first != null && (hint.kind == OpKind.COPY || hint.kind == OpKind.MOVE)
+
+    internal suspend fun capture(resolver: VfsResolver, hint: JournalChange.Work): JournalChange.Work {
+        val destination = hint.destination ?: return hint
         if (!separateRecoveryPaths(paths, destination)) return hint
+        return try {
+            val destKey = directoryKey(destination) ?: return hint
+            val sources = snapshot(resolver, destKey) ?: return hint
+            hint.copy(destinationKey = destKey, sources = sources)
+        } catch (_: IOException) {
+            hint
+        } catch (_: SecurityException) {
+            hint
+        }
+    }
+
+    private suspend fun snapshot(resolver: VfsResolver, destKey: String): List<JournalSource>? {
+        val sources = ArrayList<JournalSource>(paths.size)
+        val parents = JournalSelection()
         val ctx = currentCoroutineContext()
         var budget = 4 * 1024 * 1024
         for (path in paths) {
             ctx.ensureActive()
-            if (local(path) == null) return hint
-            val version = runCatching { journalStamp(path) }.getOrNull() ?: return hint
-            if (version.parentKey == destKey || version.key == destKey) return hint
+            if (!validJournalPath(path) || resolver.vfsFor(path) !is LocalVfs) return null
+            val version = parents.capture(path) ?: return null
+            if (version.parentKey == destKey || version.key == destKey) return null
             // writeUTF использует до трёх байтов на единицу UTF-16. Если подробный
             // план слишком велик, сама операция всё равно может выполниться.
             budget -= 3 * (path.length + version.key.length + version.parentKey.length) + 32
-            if (budget < 0) return hint
-            snapshot += JournalSource(path, version)
+            if (budget < 0) return null
+            sources += JournalSource(path, version)
         }
-        return hint.copy(destinationKey = destKey, sources = snapshot)
+        parents.verify()
+        return sources
     }
 }
 

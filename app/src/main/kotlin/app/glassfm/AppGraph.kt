@@ -64,7 +64,8 @@ class AppGraph(val context: Context) {
     val network = NetworkFileSystems({ servers.servers.value }, File(context.filesDir, "known_hosts"))
     // Сюда можно сохранять и без системного доступа ко всему тому, в том числе из сети.
     val appFolder = (context.getExternalFilesDir(null) ?: context.getDir("workspace", Context.MODE_PRIVATE)).absolutePath
-    val resolver = RoutingResolver(local, privileged, shizuku, network, context.applicationInfo.dataDir, appFolder)
+    val homePath: String = Environment.getExternalStorageDirectory().absolutePath
+    val resolver = RoutingResolver(local, privileged, shizuku, network, context.applicationInfo.dataDir, appFolder, homePath)
 
     val places: PlacesRepository by lazy { PlacesRepository(volumes, settings.settings, shizuku, servers.servers, { trash }, appScope) }
     val trash = TrashStore(resolver, roots = { places.current.map { it.path }.ifEmpty { listOf(homePath) } })
@@ -106,8 +107,6 @@ class AppGraph(val context: Context) {
             !Paths.isRemote(path) && ArchivePaths.split(path) == null && settings.settings.value.useTrash && Volumes.rootOf(path) != null
     }
     val importer = Importer(context, ops)
-
-    val homePath: String = Environment.getExternalStorageDirectory().absolutePath
 
     /**
      * Android 17+ пускает приложения в локальную сеть (NAS, компьютеры, роутер) только с

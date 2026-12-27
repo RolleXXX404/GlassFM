@@ -47,13 +47,19 @@ object Paths {
     /** true, если [path] лежит внутри [ancestor] (сам [ancestor] — нет). */
     fun isInside(path: String, ancestor: String): Boolean {
         val a = ancestor.trimEnd('/')
-        return path.length > a.length + 1 && path.startsWith("$a/")
+        return path.length > a.length + 1 && path[a.length] == '/' && path.startsWith(a)
     }
 
     fun isSameOrInside(path: String, ancestor: String): Boolean = path == ancestor || isInside(path, ancestor)
 
     /** Другие имена памяти устройства: под ними не узнаются корзина, подписи томов и закладки. */
     private val homeAliases = listOf("/sdcard", "/storage/self/primary", "/mnt/sdcard", "/mnt/user/0/primary")
+
+    /** Имена основной памяти одинаково распознаются при вводе пути и выборе файловой системы. */
+    fun expandHomeAlias(local: String, home: String): String {
+        val alias = homeAliases.firstOrNull { isSameOrInside(local, it) } ?: return local
+        return home.trimEnd('/') + local.removePrefix(alias)
+    }
 
     /**
      * Путь, введённый человеком или пришедший из другого приложения: «~» и синонимы
@@ -79,8 +85,7 @@ object Paths {
         }
         val local = "/" + parts.joinToString("/")
         if (prefix.isNotEmpty()) return prefix + local
-        val alias = homeAliases.firstOrNull { local == it || local.startsWith("$it/") } ?: return local
-        return home.trimEnd('/') + local.removePrefix(alias)
+        return expandHomeAlias(local, home)
     }
 
     /** Путь [path] с заменой начала [from] на [to] (для отмены перемещений вложенных объектов). */

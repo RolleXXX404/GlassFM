@@ -237,10 +237,19 @@ object Volumes {
      * null — путь вне общего хранилища (корень устройства, сеть).
      */
     fun rootOf(path: String): String? {
-        if (!path.startsWith("/storage/")) return null
-        val parts = path.split('/')
-        if (parts.size < 3 || parts[2].isEmpty() || parts[2] == "self") return null
-        if (parts[2] == "emulated") return if (parts.size >= 4 && parts[3].isNotEmpty()) "/storage/emulated/${parts[3]}" else null
-        return "/storage/${parts[2]}"
+        val end = rootEnd(path)
+        return if (end < 0) null else path.substring(0, end)
+    }
+
+    /** Читаем один или два сегмента вместо разбиения всего пути при каждом запросе. */
+    internal fun rootEnd(path: String): Int {
+        if (!path.startsWith("/storage/")) return -1
+        val begin = "/storage/".length
+        val end = path.indexOf('/', begin).let { if (it < 0) path.length else it }
+        if (end == begin || (end == "/storage/self".length && path.startsWith("/storage/self"))) return -1
+        if (end != "/storage/emulated".length || !path.startsWith("/storage/emulated")) return end
+        val user = end + 1
+        if (user >= path.length || path[user] == '/') return -1
+        return path.indexOf('/', user).let { if (it < 0) path.length else it }
     }
 }

@@ -454,14 +454,54 @@ class FileOperations(
         source.requireUnchanged()
     }
 
+    internal suspend fun copyMissing(work: JournalChange.Work, ctl: OpControl): OpSummary =
+        RecoveryCopy(resolver, ::copyRecoveredFile).execute(work, ctl)
+
+    /** На перезапуске не перезаписываем даже занятый временный путь. Убирать
+     * разрешено лишь файл, созданный именно этим вызовом в исходном каталоге. */
+    private suspend fun copyRecoveredFile(src: FileItem, v: LocalVfs, target: String, run: OpRun, checkLocations: () -> Unit) {
+        checkSpace(target, src.sizeBytes)
+        val stage = partName(target)
+        var owned: JournalStamp? = null
+        var done = false
+        fun ours(): Boolean {
+            val created = owned ?: return false
+            val current = journalStamp(stage) ?: return false
+            return created.key == current.key && created.parentKey == current.parentKey
+        }
+        try {
+            writeStream(src, v, stage, run, seekable = false, create = {
+                checkLocations()
+                val output = v.openNew(stage)
+                try {
+                    owned = journalStamp(stage) ?: changed()
+                    output
+                } catch (e: Throwable) {
+                    output.close()
+                    throw e
+                }
+            }) { v.openRegular(src.path) }
+            run.checkpoint()
+            currentCoroutineContext().ensureActive()
+            checkLocations()
+            if (!ours() || !vacant(target)) changed()
+            if (src.modifiedMs > 0) v.setModified(stage, src.modifiedMs)
+            v.rename(stage, target)
+            done = true
+        } finally {
+            if (!done) runCatching { if (ours()) v.delete(stage) }
+        }
+    }
+
     private suspend fun writeStream(
-        src: FileItem, dstVfs: Vfs, writeTo: String, run: OpRun, seekable: Boolean, open: () -> InputStream,
+        src: FileItem, dstVfs: Vfs, writeTo: String, run: OpRun, seekable: Boolean,
+        create: (() -> OutputStream)? = null, open: () -> InputStream,
     ) {
         val expected = if (src.sizeKnown) src.sizeBytes else -1L
         val crc = if (verify()) run.beginChecksum() else null
         val written = open().use { input ->
             // Размер заранее — сети он нужен (WebDAV шлёт Content-Length, прогресс честный).
-            dstVfs.openWrite(writeTo, expected).use { output -> pump(input, output, run, crc, src, seekable) }
+            (create?.invoke() ?: dstVfs.openWrite(writeTo, expected)).use { output -> pump(input, output, run, crc, src, seekable) }
         }
         // CRC префикса совпадёт с CRC такой же обрезанной копии. Длину проверяем отдельно.
         if (expected >= 0 && written != expected) mismatch(src, written)

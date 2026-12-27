@@ -185,6 +185,9 @@ class LocalVfs(
     internal fun openRegular(path: String): InputStream =
         Files.newInputStream(File(path).toPath(), java.nio.file.StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
 
+    internal fun openNew(path: String): OutputStream =
+        Files.newOutputStream(File(path).toPath(), java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)
+
     override fun openWrite(path: String, size: Long): OutputStream = try {
         FileOutputStream(path)
     } catch (e: FileNotFoundException) {

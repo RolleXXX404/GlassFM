@@ -28,6 +28,17 @@ internal sealed interface JournalChange {
     ) : JournalChange
 
     data class Renames(val steps: List<RenameStep>) : JournalChange
+
+    data class Work(
+        val kind: OpKind,
+        val order: Long,
+        val waiting: Boolean,
+        val count: Int,
+        val first: String?,
+        val destination: String?,
+        val destinationKey: String? = null,
+        val sources: List<JournalSource> = emptyList(),
+    ) : JournalChange
 }
 
 /** [original] содержит каталог только для локального пути. Остальные имена — одно звено. */
@@ -36,11 +47,11 @@ internal data class RenameStep(val original: String, val hidden: String, val tar
 internal class JournalStore(private val directory: File) {
     private val fileName = Regex("""([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\.op""")
 
-    fun ids(): List<String> {
+    fun ids(cleanTemps: Boolean = false): List<String> {
         if (Files.notExists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyList()
         val files = directory.list() ?: throw IOException("Не удалось прочитать журнал операций")
         return files.mapNotNull { name ->
-            if (name.endsWith(".tmp") && fileName.matches(name.removeSuffix(".tmp"))) {
+            if (cleanTemps && name.endsWith(".tmp") && fileName.matches(name.removeSuffix(".tmp"))) {
                 // Незавершённая публикация в закрытом каталоге. Предыдущий .op остаётся.
                 val orphan = File(directory, name).toPath()
                 if (Files.isRegularFile(orphan, LinkOption.NOFOLLOW_LINKS)) runCatching { Files.deleteIfExists(orphan) }
@@ -90,6 +101,22 @@ internal class JournalStore(private val directory: File) {
                                 if (size() > MAX_BYTES) tooLarge()
                             }
                         }
+                        is JournalChange.Work -> {
+                            writeByte(WORK)
+                            writeUTF(change.kind.name)
+                            writeLong(change.order)
+                            writeBoolean(change.waiting)
+                            writeInt(change.count)
+                            writeUTF(change.first.orEmpty())
+                            writeUTF(change.destination.orEmpty())
+                            writeUTF(change.destinationKey.orEmpty())
+                            writeInt(change.sources.size)
+                            for (source in change.sources) {
+                                writeUTF(source.path)
+                                stamp(source.stamp)
+                                if (size() > MAX_BYTES) tooLarge()
+                            }
+                        }
                     }
                 }
                 out.writeLong(checksum.value)
@@ -132,6 +159,23 @@ internal class JournalStore(private val directory: File) {
                         RenameStep(original, hidden, name(), stamp())
                     })
                 }
+                WORK -> {
+                    val kind = OpKind.valueOf(readUTF())
+                    val order = readLong()
+                    val waiting = readBoolean()
+                    val count = readInt()
+                    val first = localPath()
+                    val folder = localPath()
+                    val key = readUTF().ifEmpty { null }
+                    val size = readInt()
+                    require(order > 0 && count >= 0 && size in 0..OperationPlan.MAX_SOURCES)
+                    if (size > 0) {
+                        require((kind == OpKind.COPY || kind == OpKind.MOVE) && size == count && folder != null && key != null)
+                    }
+                    val sources = List(size) { JournalSource(requireNotNull(localPath()), requireNotNull(stamp())) }
+                    require(sources.isEmpty() || first == sources.first().path)
+                    JournalChange.Work(kind, order, waiting, count, first, folder, key, sources)
+                }
                 else -> throw IOException("Неизвестный тип записи")
             }
         }
@@ -140,6 +184,8 @@ internal class JournalStore(private val directory: File) {
     }
 
     private fun DataInputStream.name() = readUTF().also { require(Names.isSafeEntryName(it)) }
+
+    private fun DataInputStream.localPath() = readUTF().ifEmpty { null }?.also { require(validJournalPath(it)) }
 
     private fun DataInputStream.original() = readUTF().also {
         require(Names.isSafeEntryName(it) || (validJournalPath(it) && it != "/"))
@@ -165,6 +211,7 @@ internal class JournalStore(private val directory: File) {
         const val MAX_BYTES = 8 * 1024 * 1024
         const val BACKUP = 1
         const val RENAMES = 2
+        const val WORK = 3
         val RENAME_NAME = Regex("""\.glassfm-rename--?\d+(?:-\d+)?""")
     }
 }

@@ -20,6 +20,7 @@ enum class OpKind(val verb: String, val heavy: Boolean) {
     EXTRACT("Распаковка", true),
     CHECKSUM("Контрольные суммы", true),
     IMPORT("Сохранение", true),
+    RECOVERY("Восстановление операции", true),
 }
 
 /** [QUEUED] — ждёт свободного места для запуска, [PAUSED] — остановлена человеком. */
@@ -124,6 +125,8 @@ data class OpSummary(
     val errors: List<String> = emptyList(),
     /** Успешные удаления верхнего уровня, без вложенных объектов и перемещений в корзину. */
     val permanentlyDeleted: Int = 0,
+    /** Сколько отсутствовавших файлов и папок добавлено при продолжении из журнала. */
+    val recovered: Long = 0,
 )
 
 /** Связь операции с миром: прогресс, вопросы и пауза. Отмена — отменой корутины. */

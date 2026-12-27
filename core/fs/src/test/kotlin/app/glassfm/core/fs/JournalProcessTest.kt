@@ -1,8 +1,15 @@
 package app.glassfm.core.fs
 
 import app.glassfm.core.model.FileItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -31,6 +38,43 @@ class JournalProcessTest {
             assertEquals(output.readText(), JournalChild.INTERRUPTED, child.exitValue())
         } finally {
             if (child.isAlive) child.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun processLossWhileAwaitingAnAnswerRestoresBothActiveAndWaitingTasks() = runBlocking {
+        interrupt("queue")
+        val source = File(tmp.root, "src")
+        val dest = File(tmp.root, "dest")
+        val local = LocalVfs()
+        val resolver = VfsResolver { local }
+        val ops = FileOperations(resolver, TrashStore(resolver, { emptyList() }))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val journal = OperationJournal(File(tmp.root, "journal"), resolver)
+        val queue = OperationQueue(scope, journal = journal)
+        try {
+            withTimeout(15_000) {
+                val records = queue.interrupted.first { it.size == 2 }
+                assertTrue(records[0].title.startsWith("Прервано"))
+                assertTrue(records[1].title.startsWith("В очереди"))
+                assertTrue(queue.operations.value.isEmpty())
+                assertEquals(listOf("а", "б"), dest.list()!!.sorted())
+                assertEquals("оригинал", File(dest, "б").readText())
+                for (record in records) {
+                    val result = queue.recover(record.id, ops)!!.result.await()!!
+                    assertTrue(result.errors.toString(), result.errors.isEmpty())
+                    assertEquals(1L, result.recovered)
+                }
+                assertEquals("оригинал", File(dest, "б").readText())
+                for (name in listOf("а", "в", "г")) {
+                    assertEquals(name, File(source, name).readText())
+                    assertEquals(name, File(dest, name).readText())
+                }
+                assertTrue(queue.interrupted.value.isEmpty())
+                assertTrue(JournalStore(File(tmp.root, "journal")).ids().isEmpty())
+            }
+        } finally {
+            scope.cancel()
         }
     }
 
@@ -71,10 +115,24 @@ object JournalChild {
             }
         }
         val resolver = object : VfsResolver {
-            override fun vfsFor(path: String) = v
+            override fun vfsFor(path: String): Vfs = if (args[1] == "queue") local else v
             override val journal = OperationJournal(File(root, "journal"), this)
         }
         val engine = FileOperations(resolver, TrashStore(resolver, { emptyList() }))
+        if (args[1] == "queue") withTimeout(15_000) {
+            val paths = listOf("а", "б", "в", "г").map { File(source, it).apply { writeText(it) }.path }
+            File(dest, "б").writeText("оригинал")
+            val queue = OperationQueue(this, journal = resolver.journal, sequential = { true })
+            val first = queue.start(OpKind.COPY, "копия", OperationPlan.transfer(paths.take(3), dest.path)) {
+                engine.copy(paths.take(3), dest.path, it)
+            }
+            first.progress.first { it.phase == OpPhase.WAITING }
+            queue.start(OpKind.MOVE, "перенос", OperationPlan.transfer(paths.takeLast(1), dest.path)) {
+                engine.move(paths.takeLast(1), dest.path, it)
+            }
+            while (JournalStore(File(root, "journal")).ids().size != 2) delay(10)
+            Runtime.getRuntime().halt(INTERRUPTED)
+        }
         check(args[1] == "replace")
         val file = File(source, name).apply { writeText("копия") }
         check(target.mkdir())

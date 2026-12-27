@@ -17,6 +17,7 @@ import java.util.UUID
 enum class RecoveryAction(val label: String) {
     RESTORE_BACKUP("Вернуть прежнюю версию"),
     ROLLBACK_RENAMES("Вернуть имена"),
+    COPY_MISSING("Докопировать"),
 }
 
 /** Только сведения для показа. Полномочий на изменение путей из интерфейса нет. */
@@ -28,9 +29,27 @@ data class RecoveryNotice(
     val action: RecoveryAction? = null,
     val folder: String? = null,
     val busy: Boolean = false,
-)
+    internal val order: Long = 0,
+    private val commonRoot: String? = folder,
+) {
+    /** В режиме одной папки не показываем даже имена из остальных хранилищ. */
+    fun visibleIn(home: String?): Boolean = home == null ||
+        commonRoot != null && Paths.isSameOrInside(commonRoot, home) && (folder == null || Paths.isSameOrInside(folder, home))
+}
+
+internal fun commonRoot(paths: Sequence<String>): String? {
+    var root: String? = null
+    for (path in paths) {
+        if (!validJournalPath(path)) return null
+        var current = root ?: path
+        while (!Paths.isSameOrInside(path, current)) current = Paths.parent(current) ?: return null
+        root = current
+    }
+    return root
+}
 
 private fun JournalEntry.notice(): RecoveryNotice = when (val item = change) {
+    is JournalChange.Work -> item.notice(id, createdMs)
     is JournalChange.Backup -> {
         val folder = Paths.parent(item.original).takeIf { item.original.startsWith('/') }
         val safe = item.before != null && folder != null
@@ -51,6 +70,7 @@ private fun JournalEntry.notice(): RecoveryNotice = when (val item = change) {
                 else "Проверьте скрытые имена вручную, в том числе ${first.hidden}",
             RecoveryAction.ROLLBACK_RENAMES.takeIf { safe },
             Paths.parent(first.original).takeIf { first.original.startsWith('/') },
+            commonRoot = commonRoot(item.steps.asSequence().map { it.original }),
         )
     }
 }
@@ -64,15 +84,22 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
     private val store = JournalStore(directory)
     private var loaded = false
     private val mutex = Mutex()
+    private val submission = Mutex()
     private val notices = MutableStateFlow<List<RecoveryNotice>>(emptyList())
     val pending = notices.asStateFlow()
 
-    suspend fun load() = withContext(Dispatchers.IO) { loadOnce() }
+    suspend fun load() = withContext(Dispatchers.IO) {
+        try {
+            loadOnce()
+        } catch (_: IOException) {
+            notices.update { it.ifEmpty { listOf(RecoveryNotice("", 0, "Журнал недоступен", "Проверьте свободное место и перезапустите приложение.")) } }
+        }
+    }
 
     @Synchronized
     private fun loadOnce() {
         if (loaded) return
-        val entries = store.ids().map { id ->
+        val entries = store.ids(cleanTemps = true).map { id ->
             try {
                 store.read(id).notice()
             } catch (_: Exception) {
@@ -80,20 +107,33 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
             }
         }
         loaded = true
-        notices.value = entries.sortedBy { it.createdMs }
+        notices.value = entries.sortedWith(compareBy<RecoveryNotice> { it.order > 0 }.thenBy { it.createdMs }.thenBy { it.order })
     }
 
     /** Сначала загружаем остатки прежнего процесса. Собственные активные записи
      * нельзя принять за прерванные даже при гонке с запуском приложения. */
-    internal fun begin(change: JournalChange): Ticket {
+    internal fun begin(change: JournalChange, createdMs: Long = System.currentTimeMillis()): Ticket {
         loadOnce()
-        val entry = JournalEntry(UUID.randomUUID().toString(), System.currentTimeMillis(), change)
+        val entry = JournalEntry(UUID.randomUUID().toString(), createdMs, change)
         store.save(entry)
         return Ticket(entry)
     }
 
-    internal inner class Ticket(private val entry: JournalEntry) : Closeable {
+    internal suspend fun submit(op: Operation, plan: OperationPlan): Ticket = submission.withLock {
+        val data = plan.capture(resolver, op, op.kind.heavy && !op.turn.isCompleted)
+        begin(data, op.startedMs)
+    }
+
+    internal inner class Ticket(private var entry: JournalEntry) : Closeable {
         private var done = false
+
+        fun started() {
+            val work = entry.change as? JournalChange.Work ?: return
+            if (!work.waiting) return
+            val running = entry.copy(change = work.copy(waiting = false))
+            store.save(running)
+            entry = running
+        }
 
         /** Только после заведомого завершения или успешного отката. */
         fun finish() {
@@ -127,43 +167,72 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
         return RenameStep(original, Paths.name(hidden), Paths.name(to), journalStamp(original))
     }
 
+    /** Резервируем даже во время ожидания места в очереди. Повторное нажатие
+     * и отложенное подтверждение удаления не могут забрать ту же запись. */
+    internal fun reserve(id: String, forget: Boolean = false): RecoveryNotice? {
+        while (true) {
+            val entries = notices.value
+            val notice = entries.firstOrNull { it.id == id && !it.busy && (forget || it.action != null) } ?: return null
+            if (notices.compareAndSet(entries, entries.map { if (it.id == id) it.copy(busy = true) else it })) return notice
+        }
+    }
+
+    internal fun release(id: String) {
+        notices.update { list -> list.map { if (it.id == id) it.copy(busy = false) else it } }
+    }
+
     /** Убирается только конкретная подсказка. Ни резерв, ни результат не удаляются. */
     suspend fun forget(id: String) = withContext(Dispatchers.IO) {
-        if (notices.value.none { it.id == id && !it.busy }) return@withContext
-        mutex.withLock {
-            if (notices.value.any { it.id == id && !it.busy }) removeNotice(id)
+        reserve(id, forget = true) ?: return@withContext
+        try {
+            removeNotice(id)
+        } finally {
+            release(id)
         }
     }
 
     private fun removeNotice(id: String) {
-        store.remove(id)
+        if (id.isNotEmpty()) store.remove(id)
         notices.update { list -> list.filterNot { it.id == id } }
     }
 
-    suspend fun recover(id: String, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val notice = notices.value.firstOrNull { it.id == id && it.action != null }
-                ?: throw IOException("Запись больше недоступна — проверьте список операций")
-            notices.update { list -> list.map { if (it.id == id) it.copy(busy = true) else it } }
-            try {
-                val entry = try {
-                    store.read(id)
-                } catch (e: Exception) {
-                    throw IOException("Не удалось прочитать запись — проверьте файлы вручную", e)
-                }
-                if (entry.notice() != notice) throw IOException("Запись изменилась — проверьте список операций")
-                ctl.checkpoint()
-                val result = when (val change = entry.change) {
-                    is JournalChange.Backup -> resolver.restoreBackup(change) { name ->
-                        store.save(entry.copy(change = change.copy(restoredAs = name)))
-                    }
-                    is JournalChange.Renames -> resolver.rollbackRenames(change, ctl)
-                }
-                if (result.errors.isEmpty()) removeNotice(id)
-                result
-            } finally {
-                notices.update { list -> list.map { if (it.id == id) it.copy(busy = false) else it } }
-            }
+    internal suspend fun recover(id: String, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
+        val notice = reserve(id) ?: throw IOException("Запись больше недоступна — проверьте список операций")
+        try {
+            recoverReserved(notice, ctl)
+        } finally {
+            release(id)
         }
     }
+
+    internal suspend fun recoverReserved(notice: RecoveryNotice, ctl: OpControl, ops: FileOperations? = null): OpSummary =
+        mutex.withLock {
+            val id = notice.id
+            val entry = try {
+                store.read(id)
+            } catch (e: Exception) {
+                throw IOException("Не удалось прочитать запись — проверьте файлы вручную", e)
+            }
+            if (entry.notice() != notice) throw IOException("Запись изменилась — проверьте список операций")
+            ctl.checkpoint()
+            val result = when (val change = entry.change) {
+                is JournalChange.Backup -> resolver.restoreBackup(change) { name ->
+                    store.save(entry.copy(change = change.copy(restoredAs = name)))
+                }
+                is JournalChange.Renames -> resolver.rollbackRenames(change, ctl)
+                is JournalChange.Work -> {
+                    if (ops == null) throw IOException("Запустите восстановление из очереди операций")
+                    val running = change.copy(waiting = false)
+                    if (change.waiting) {
+                        val active = entry.copy(change = running)
+                        store.save(active)
+                        val progress = active.notice().copy(busy = true)
+                        notices.update { list -> list.map { if (it.id == id) progress else it } }
+                    }
+                    ops.copyMissing(running, ctl)
+                }
+            }
+            if (result.errors.isEmpty()) removeNotice(id)
+            result
+        }
 }

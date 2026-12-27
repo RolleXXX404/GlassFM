@@ -67,6 +67,7 @@ class Operation internal constructor(
 
     @Volatile internal var summary: OpSummary? = null
     internal lateinit var job: Job
+    internal val turn = CompletableDeferred<Unit>()
     private class Pending(val id: Long, val prompt: Prompt) {
         val answer = CompletableDeferred<Answer>()
     }
@@ -143,6 +144,7 @@ class Operation internal constructor(
 class OperationQueue(
     private val scope: CoroutineScope,
     private val finishedVisibleMs: Long = 4_000L,
+    private val journal: OperationJournal? = null,
     /** «По очереди»: тяжёлые операции ([OpKind.heavy]) идут друг за другом, а не одновременно. */
     private val sequential: () -> Boolean = { false },
 ) {
@@ -154,6 +156,11 @@ class OperationQueue(
     private val session = UUID.randomUUID().toString()
     private val _operations = MutableStateFlow<List<Operation>>(emptyList())
     val operations: StateFlow<List<Operation>> = _operations.asStateFlow()
+    val interrupted: StateFlow<List<RecoveryNotice>> = journal?.pending ?: MutableStateFlow(emptyList())
+
+    init {
+        if (journal != null) scope.launch(Dispatchers.IO) { journal.load() }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val snapshots: Flow<List<OpSnapshot>> = _operations.flatMapLatest { ops ->
@@ -161,14 +168,24 @@ class OperationQueue(
         else combine(ops.map { it.progress }) { ops.map { it.snapshot() } }
     }
 
-    fun start(kind: OpKind, title: String, block: suspend (OpControl) -> OpSummary): Operation {
-        val op = Operation(ids.getAndIncrement(), kind, title, kind.heavy && sequential())
+    fun start(kind: OpKind, title: String, block: suspend (OpControl) -> OpSummary): Operation =
+        start(kind, title, OperationPlan.review(), block)
+
+    fun start(kind: OpKind, title: String, plan: OperationPlan, block: suspend (OpControl) -> OpSummary): Operation {
+        val op = Operation(ids.getAndIncrement(), kind, title, kind == OpKind.RECOVERY || kind.heavy && sequential())
         var phase = OpPhase.CANCELLED
         var summary: OpSummary? = null
         op.job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            var ticket: OperationJournal.Ticket? = null
             try {
+                // Запись ожидающей операции не занимает слот движка. При восстановлении
+                // прежняя запись остаётся до конца, вторую на неё не создаём.
+                if (kind != OpKind.RECOVERY) ticket = journal?.submit(op, plan)
+                if (kind.heavy) op.turn.await()
                 op.control.update { it.copy(phase = OpPhase.PREPARING) }
                 op.control.checkpoint()
+                ticket?.started()
+                currentCoroutineContext().ensureActive()
                 summary = block(op.control)
                 phase = OpPhase.DONE
             } catch (e: CancellationException) {
@@ -176,6 +193,9 @@ class OperationQueue(
             } catch (e: Throwable) {
                 summary = OpSummary(errors = listOf(e.humanMessage()))
                 phase = OpPhase.FAILED
+            } finally {
+                ticket?.finish()
+                ticket?.close()
             }
         }
         _operations.update { it + op }
@@ -194,8 +214,20 @@ class OperationQueue(
             if (kind.heavy) dispatch()
             prune(op)
         }
-        if (kind.heavy) dispatch() else op.job.start()
+        if (kind.heavy) dispatch()
+        op.job.start()
         return op
+    }
+
+    fun recover(id: String, ops: FileOperations): Operation? {
+        val record = journal?.reserve(id) ?: return null
+        val op = start(OpKind.RECOVERY, record.action!!.label) { journal.recoverReserved(record, it, ops) }
+        op.job.invokeOnCompletion { journal.release(id) }
+        return op
+    }
+
+    suspend fun forget(id: String) {
+        journal?.forget(id)
     }
 
     private fun enqueue(op: Operation): Boolean = synchronized(waiting) {
@@ -213,7 +245,7 @@ class OperationQueue(
                 if (running.isNotEmpty() && (waiting.first().sequential || running.any { it.sequential })) return
                 waiting.removeFirst().also { running.add(it) }
             }
-            next.job.start()
+            next.turn.complete(Unit)
         }
     }
 

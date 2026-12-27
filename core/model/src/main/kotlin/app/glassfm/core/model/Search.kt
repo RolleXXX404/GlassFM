@@ -4,10 +4,10 @@ private const val MB = 1024L * 1024
 
 enum class SizeFilter(val label: String, val min: Long?, val max: Long?) {
     ANY("Любой размер", null, null),
-    SMALL("До 1 МБ", null, MB),
-    MEDIUM("1–100 МБ", MB, 100 * MB),
+    SMALL("До 1 МБ", null, MB - 1),
+    MEDIUM("1–100 МБ", MB, 100 * MB - 1),
     LARGE("100 МБ – 1 ГБ", 100 * MB, 1024 * MB),
-    HUGE("Больше 1 ГБ", 1024 * MB, null),
+    HUGE("Больше 1 ГБ", 1024 * MB + 1, null),
 }
 
 enum class DateFilter(val label: String, val days: Int?) {
@@ -36,13 +36,30 @@ data class SearchQuery(
     val isRunnable: Boolean get() = text.isNotBlank() || hasFilters
 
     fun modifiedAfterMs(now: Long): Long? = modified.days?.let { now - it * 86_400_000L }
+
+    /** Дата отсечения фиксируется один раз на обход. Папка, не прошедшая
+     * фильтр, всё равно может содержать подходящие файлы. */
+    fun acceptsMetadata(
+        name: String, isDirectory: Boolean, bytes: Long, modifiedMs: Long, after: Long?, sizeKnown: Boolean = true,
+    ): Boolean {
+        if (after != null && (modifiedMs <= 0 || modifiedMs < after)) return false
+        if (isDirectory) return category == null && size == SizeFilter.ANY
+        if (size != SizeFilter.ANY) {
+            if (!sizeKnown || bytes < 0) return false
+            if (size.min != null && bytes < size.min) return false
+            if (size.max != null && bytes > size.max) return false
+        }
+        return category == null || FileCategory.fromExtension(extensionOf(name)) == category
+    }
 }
 
 /** Сопоставление имени с запросом — тот же алгоритм, что в Rust-ядре (search.rs). */
 object NameMatcher {
-    fun tokens(text: String): List<String> = text.lowercase().split(' ', '\t').filter { it.isNotBlank() }
+    fun tokens(text: String): List<String> =
+        text.lowercase().split(' ', '\t', '\r', '\n', '\u00a0', '\u202f').filter { it.isNotBlank() }
 
     fun matches(name: String, tokens: List<String>): Boolean {
+        if (tokens.isEmpty()) return true
         val lower = name.lowercase()
         return tokens.all { t -> if ('*' in t || '?' in t) glob(lower, t) else lower.contains(t) }
     }

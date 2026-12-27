@@ -39,7 +39,7 @@ impl Query {
     ) -> Self {
         let lower = text.to_lowercase();
         let tokens = lower
-            .split([' ', '\t'])
+            .split([' ', '\t', '\r', '\n', '\u{a0}', '\u{202f}'])
             .filter(|t| !t.trim().is_empty())
             .map(|t| {
                 if t.contains(['*', '?']) {

@@ -7,6 +7,7 @@ import app.glassfm.core.fs.TrashStore
 import app.glassfm.core.fs.VfsResolver
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.SearchQuery
+import app.glassfm.core.model.SizeFilter
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -88,6 +89,24 @@ class NativeWalkTest {
             assertEquals(expected.toSet(), NativePayload.list(root, retry).toSet())
         }
         assertEquals(basic, rust.list(root).toSet())
+    }
+
+    @Test
+    fun `a boundary size matches only one range in Rust and Kotlin`() = runBlocking {
+        val mb = 1024L * 1024
+        for ((i, bytes) in listOf(mb - 1, mb, mb * 100, mb * 1024, mb * 1024 + 1).withIndex()) {
+            java.io.RandomAccessFile(tmp.newFile("отчёт $i май.txt"), "rw").use { it.setLength(bytes) }
+        }
+        val all = ArrayList<String>()
+        for (size in SizeFilter.entries.filterNot { it == SizeFilter.ANY }) {
+            val query = SearchQuery("май\r\nотчёт", size = size)
+            val found = analyzer.search(root, query, 20)
+            val fallback = analyzer.kotlinSearch(root, query, 20, System.currentTimeMillis())
+            assertEquals(size.name, fallback.toSet(), found.toSet())
+            all.addAll(found.map { it.name })
+        }
+        assertEquals(5, all.size)
+        assertEquals(5, all.distinct().size)
     }
 
     @Test

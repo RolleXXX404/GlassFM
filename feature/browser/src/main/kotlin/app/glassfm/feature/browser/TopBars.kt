@@ -67,6 +67,7 @@ import app.glassfm.core.designsystem.icon
 import app.glassfm.core.model.DateFilter
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.Location
+import app.glassfm.core.model.Paths
 import app.glassfm.core.model.SearchQuery
 import app.glassfm.core.model.SizeFilter
 import app.glassfm.core.model.ViewMode
@@ -226,10 +227,14 @@ fun SearchFilters(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GlassChip(
-                        "В тексте", q.contents, { update(q.copy(contents = !q.contents)) },
-                        Modifier.weight(1f, fill = !singleRow), if (compact) null else GlassIcons.Text,
-                    )
+                    if (Paths.isRemote(s.origin)) {
+                        Text("Только имена", Modifier.weight(1f, fill = !singleRow), color = GlassColors.TextMid, fontSize = 13.sp)
+                    } else {
+                        GlassChip(
+                            "В тексте", q.contents, { update(q.copy(contents = !q.contents)) },
+                            Modifier.weight(1f, fill = !singleRow), if (compact) null else GlassIcons.Text,
+                        )
+                    }
                     GlassChip(
                         "Скрытые", q.includeHidden, { update(q.copy(includeHidden = !q.includeHidden)) },
                         Modifier.weight(1f, fill = !singleRow), if (compact) null else GlassIcons.Eye,

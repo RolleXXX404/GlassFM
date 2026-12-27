@@ -117,6 +117,8 @@ object NativeCheck {
             SearchQuery("отчёт"),
             SearchQuery("*.jpg"),
             SearchQuery("img 0001"),
+            SearchQuery("img\r\n0001"),
+            SearchQuery("img\u00a00001"),
             SearchQuery("txt"),
             SearchQuery("", category = FileCategory.IMAGES),
             SearchQuery("", size = SizeFilter.SMALL),

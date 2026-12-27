@@ -382,6 +382,13 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "search" to Scenario {
             WorkspaceScreen(ui(searchPane).copy(search = SearchUi(12, searchQuery, SearchScope.HERE, HOME, showFilters = true)), {}, snack())
         },
+        "search-remote" to Scenario(w = 360, h = 690, fontScale = 1.15f) {
+            val root = "sftp://nas/Photos"
+            val remote = pane(
+                12, Location.Search(root, searchQuery), listOf(file("Отпуск.jpg", 2_500_000, 30 * DAY, root)),
+            ).copy(space = null, canUp = false)
+            WorkspaceScreen(ui(remote).copy(search = SearchUi(12, searchQuery, SearchScope.HERE, root, showFilters = true)), {}, snack())
+        },
         "trash" to Scenario { WorkspaceScreen(ui(trashPane.copy(selected = setOf(trashPane.items!!.first().path))), {}, snack()) },
         "archive" to Scenario { WorkspaceScreen(ui(archivePane), {}, snack()) },
         "empty-archive" to Scenario { WorkspaceScreen(ui(archivePane.copy(items = emptyList(), total = 0)), {}, snack()) },

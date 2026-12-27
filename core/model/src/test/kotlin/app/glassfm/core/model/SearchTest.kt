@@ -7,6 +7,31 @@ import org.junit.Test
 
 class SearchTest {
     @Test
+    fun `size filters partition every boundary and never treat an unknown size as zero`() {
+        val mb = 1024L * 1024
+        val ranges = SizeFilter.entries.filterNot { it == SizeFilter.ANY }
+        for (limit in listOf(mb, 100 * mb, 1024 * mb)) {
+            for (size in limit - 1..limit + 1) {
+                val matches = ranges.filter { SearchQuery("", size = it).acceptsMetadata("f", false, size, 1, null) }
+                assertEquals(size.toString(), 1, matches.size)
+            }
+        }
+        for (range in ranges) {
+            val query = SearchQuery("", size = range)
+            assertFalse(query.acceptsMetadata("f", false, 0, 1, null, sizeKnown = false))
+            assertFalse(query.acceptsMetadata("f", false, -1, 1, null))
+        }
+        assertTrue(SearchQuery("", size = SizeFilter.LARGE).acceptsMetadata("f", false, 1024 * mb, 1, null))
+    }
+
+    @Test
+    fun `pasted line breaks and nonbreaking spaces separate query words`() {
+        for (gap in listOf(" ", "\t", "\r\n", "\u00a0", "\u202f")) {
+            assertTrue(NameMatcher.matches("Май — отчёт.pdf", NameMatcher.tokens("отчёт${gap}МАЙ")))
+        }
+    }
+
+    @Test
     fun `all words must be present in any order`() {
         val t = NameMatcher.tokens("отчёт МАЙ")
         assertTrue(NameMatcher.matches("Май — отчёт.pdf", t))

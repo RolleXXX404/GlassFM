@@ -1,6 +1,7 @@
 package app.glassfm.core.network
 
 import app.glassfm.core.fs.Vfs
+import app.glassfm.core.fs.isDirectChildOf
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.NameMatcher
 import app.glassfm.core.model.Paths
@@ -93,34 +94,8 @@ class NetworkFileSystems(
     }
 
     /** Поиск по сетевой папке: обход с теми же правилами имён, что у ядра. Только имена. */
-    suspend fun search(root: String, query: SearchQuery, limit: Int): List<FileItem> {
-        val tokens = NameMatcher.tokens(query.text)
-        val out = ArrayList<FileItem>()
-        val stack = ArrayDeque<String>()
-        stack.add(root)
-        while (stack.isNotEmpty() && out.size < limit) {
-            currentCoroutineContext().ensureActive()
-            val dir = stack.removeLast()
-            val children = try {
-                vfsFor(dir).list(dir)
-            } catch (_: IOException) {
-                continue
-            }
-            for (c in children) {
-                if (!query.includeHidden && c.isHidden) continue
-                val category = query.category
-                val typeOk = category == null || (!c.isDirectory && c.category == category)
-                val sizeOk = (query.size.min == null || (!c.isDirectory && c.sizeBytes >= query.size.min!!)) &&
-                    (query.size.max == null || (!c.isDirectory && c.sizeBytes <= query.size.max!!))
-                if (typeOk && sizeOk && NameMatcher.matches(c.name, tokens)) {
-                    out += c
-                    if (out.size >= limit) break
-                }
-                if (c.isDirectory && !c.isSymlink) stack.add(c.path)
-            }
-        }
-        return out
-    }
+    suspend fun search(root: String, query: SearchQuery, limit: Int): List<FileItem> =
+        searchRemoteFiles(root, query, limit) { dir -> vfsFor(dir).list(dir) }
 
     companion object {
         /**
@@ -136,4 +111,41 @@ class NetworkFileSystems(
             }
         }
     }
+}
+
+/** Читаем только оглавления папок. Ошибку начального каталога важно показать в панели. */
+internal suspend fun searchRemoteFiles(
+    root: String, query: SearchQuery, limit: Int, now: Long = System.currentTimeMillis(),
+    list: (String) -> List<FileItem>,
+): List<FileItem> {
+    if (!query.isRunnable || limit <= 0) return emptyList()
+    if (query.contents && query.text.isNotBlank()) throw IOException("Поиск по тексту доступен только в локальных папках")
+    val context = currentCoroutineContext()
+    val tokens = NameMatcher.tokens(query.text)
+    val after = query.modifiedAfterMs(now)
+    val out = ArrayList<FileItem>()
+    val stack = ArrayDeque<String>()
+    stack.add(root)
+    while (stack.isNotEmpty()) {
+        context.ensureActive()
+        val dir = stack.removeLast()
+        val children = try {
+            list(dir)
+        } catch (e: IOException) {
+            context.ensureActive()
+            if (dir == root) throw e
+            continue
+        }
+        for (c in children) {
+            context.ensureActive()
+            if (!c.isDirectChildOf(dir) || (!query.includeHidden && c.isHidden)) continue
+            if (c.isDirectory && !c.isSymlink) stack.add(c.path)
+            if (!query.acceptsMetadata(c.name, c.isDirectory, c.sizeBytes, c.modifiedMs, after, c.sizeKnown)) continue
+            if (!NameMatcher.matches(c.name, tokens)) continue
+            out += c
+            if (out.size == limit) return out
+        }
+    }
+    context.ensureActive()
+    return out
 }

@@ -187,7 +187,6 @@ class HybridStorageAnalyzer : StorageAnalyzer {
         val tokens = NameMatcher.tokens(q.text)
         val content = if (q.contents && q.text.isNotBlank()) ContentMatcher(q.text) else null
         val after = q.modifiedAfterMs(now)
-        val fileFilters = q.category != null || q.size.min != null || q.size.max != null
         val out = ArrayList<FileItem>()
         val stack = ArrayDeque<File>()
         val start = File(root)
@@ -205,11 +204,8 @@ class HybridStorageAnalyzer : StorageAnalyzer {
                 val isDir = attrs.isDirectory
                 val size = if (attrs.isRegularFile) attrs.size() else 0
                 val mtime = attrs.lastModifiedTime().toMillis()
-                val passes = (after == null || mtime >= after) && (!fileFilters || (!isDir &&
-                    (q.category == null || FileCategory.fromExtension(extensionOf(name)) == q.category) &&
-                    (q.size.min == null || size >= q.size.min!!) && (q.size.max == null || size <= q.size.max!!)))
                 if (isDir && !attrs.isSymbolicLink) stack.add(f)
-                if (!passes) continue
+                if (!q.acceptsMetadata(name, isDir, size, mtime, after)) continue
                 if (!NameMatcher.matches(name, tokens)) {
                     if (content == null || !attrs.isRegularFile) continue
                     val category = q.category ?: FileCategory.fromExtension(extensionOf(name))

@@ -620,6 +620,23 @@ private fun duplicateChecks() {
     println("OK • выбор копий, отдельное подтверждение и начальный фокус на отмене с пульта")
 }
 
+private fun lineViewerChecks() {
+    val rows = app.glassfm.feature.editor.IndexedLines.build("Начало\n" + "Ж".repeat(160_000) + "\nКонец файла")
+    val state = app.glassfm.feature.editor.EditorState("$HOME/events.log", loading = false, readOnly = true,
+        format = app.glassfm.feature.editor.TextFormat("UTF-8", false, "\n"), wrap = false, lines = rows)
+    Screen {
+        app.glassfm.feature.editor.EditorScreen(
+            state, androidx.compose.runtime.remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack(),
+        )
+    }.use { screen ->
+        screen.settle()
+        check(screen.contains("Строк: 3"))
+        screen.jumpTo(rows.rowCount - 1)
+        check(screen.contains("Конец файла") && screen.contains("Строк: 3"))
+    }
+    println("OK • просмотр длинной строки сохраняет нумерацию и прокручивается до конца")
+}
+
 private fun seekChecks() {
     val seeks = mutableListOf<Long>()
     var player by mutableStateOf(PlayerUi(ready = true, durationMs = 120_000L, positionMs = 30_000L))
@@ -654,6 +671,7 @@ internal fun checkInteractions() {
     reviewChecks()
     duplicateChecks()
     seekChecks()
+    lineViewerChecks()
     serverChecks()
     passwordChecks()
     reflectionChecks()

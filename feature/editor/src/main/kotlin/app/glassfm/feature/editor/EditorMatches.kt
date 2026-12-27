@@ -23,18 +23,59 @@ class EditorMatches private constructor(private val offsets: IntArray, val count
     }
 
     companion object {
-        fun find(content: String, query: String): EditorMatches {
-            if (query.isEmpty()) return EditorMatches(IntArray(0), 0)
+        /** Линейный поиск даже для повторяющихся фрагментов. Читаем документ
+         * в UTF-16, как TextFieldState, сохраняя прежнее правило без перекрытий. */
+        fun find(content: String, query: String, checkpoint: () -> Unit = {}): EditorMatches {
+            if (query.isEmpty() || query.length > content.length) return EditorMatches(IntArray(0), 0)
             var offsets = IntArray(32)
             var count = 0
-            var index = 0
-            while (true) {
-                val match = content.indexOf(query, index, ignoreCase = true)
-                if (match < 0) break
+            fun add(index: Int) {
                 if (count == offsets.size) offsets = offsets.copyOf(count * 2)
-                offsets[count++] = match
-                index = match + query.length
+                offsets[count++] = index
             }
+            // Префикс-функция Кнута — Морриса — Пратта. Индексы остаются
+            // в UTF-16, а сравнение букв вне BMP учитывает сразу оба Char.
+            val prefix = IntArray(query.length)
+            val split = query.first().isLowSurrogate() || query.last().isHighSurrogate()
+            fun width(text: String, i: Int): Int =
+                if (!split && text[i].isHighSurrogate() && i < text.lastIndex && text[i + 1].isLowSurrogate()) 2 else 1
+
+            fun matches(text: String, i: Int, n: Int, step: Int): Boolean = when (step) {
+                2 -> text.regionMatches(i, query, n, 2, ignoreCase = true)
+                else -> text[i].equals(query[n], ignoreCase = true) && (!text[i].isHighSurrogate() || width(query, n) == 1)
+            }
+
+            fun scan(text: String, building: Boolean) {
+                var i = if (building) width(text, 0) else 0
+                var n = 0
+                var nextCheck = 0
+                while (i < text.length) {
+                    if (i >= nextCheck) {
+                        checkpoint()
+                        nextCheck = i + 4096
+                    }
+                    val step = width(text, i)
+                    while (true) {
+                        if (matches(text, i, n, step)) {
+                            n += step
+                            break
+                        }
+                        if (n == 0) break
+                        n = prefix[n - 1]
+                    }
+                    i += step
+                    if (building) {
+                        prefix[i - 1] = n
+                    } else if (n == query.length) {
+                        add(i - n)
+                        n = 0
+                    }
+                }
+            }
+
+            scan(query, building = true)
+            scan(content, building = false)
+            checkpoint()
             return EditorMatches(offsets, count)
         }
     }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -360,15 +359,19 @@ private fun EditorPrompts(state: EditorState, onAction: (EditorAction) -> Unit) 
 @Composable
 private fun LineViewer(lines: List<String>, wrap: Boolean) {
     val digits = lines.size.toString().length
+    val indexed = lines as? IndexedLines
     val scroll = rememberScrollState()
     Box(if (wrap) Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(scroll)) {
         SelectionContainer {
             LazyColumn(contentPadding = PaddingValues(Spacing.m)) {
-                itemsIndexed(lines) { index, line ->
+                items(indexed?.rowCount ?: lines.size) { index ->
+                    val row = indexed?.row(index)
+                    val line = row?.text ?: lines[index]
+                    val number = if (row?.continued == true) "↳" else ((row?.line ?: index) + 1).toString()
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
                         DisableSelection {
                             Text(
-                                (index + 1).toString().padStart(digits), fontFamily = FontFamily.Monospace,
+                                number.padStart(digits), fontFamily = FontFamily.Monospace,
                                 fontSize = 13.sp, lineHeight = 21.sp, color = GlassColors.TextLow,
                             )
                         }

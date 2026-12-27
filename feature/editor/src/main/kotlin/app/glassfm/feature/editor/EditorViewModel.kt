@@ -10,6 +10,7 @@ import app.glassfm.core.fs.humanMessage
 import app.glassfm.core.model.Paths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,7 +80,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
             val query = state.map { if (it.findOpen) it.find else "" }.distinctUntilChanged()
             content.combine(query) { document, term -> document to term }.collectLatest { (document, term) ->
                 if (term.isEmpty()) return@collectLatest
-                val matches = withContext(Dispatchers.Default) { EditorMatches.find(document, term) }
+                val matches = withContext(Dispatchers.Default) { EditorMatches.find(document, term) { ensureActive() } }
                 if (text.text.contentEquals(document)) {
                     _state.update { if (it.findOpen && it.find == term) it.copy(matches = matches) else it }
                 }
@@ -104,7 +105,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
                 val (decoded, format) = withContext(Dispatchers.Default) { TextCodec.decode(bytes) }
                 original = decoded
                 if (bytes.size > EDIT_LIMIT) {
-                    val lines = withContext(Dispatchers.Default) { decoded.lines() }
+                    val lines = withContext(Dispatchers.Default) { IndexedLines.build(decoded) { ensureActive() } }
                     _state.update { it.copy(loading = false, readOnly = true, format = format, lines = lines, wrap = false) }
                 } else {
                     text.edit {

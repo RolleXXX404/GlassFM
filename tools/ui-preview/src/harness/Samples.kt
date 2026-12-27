@@ -510,6 +510,11 @@ fun scenarios(): List<Pair<String, Scenario>> {
             EditorScreen(EditorState("$HOME/заметки об отпуске.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), wrap = false),
                 remember { editorText() }, {}, snack())
         },
+        "editor-long-line" to Scenario(w = 360, h = 720) {
+            val rows = remember { app.glassfm.feature.editor.IndexedLines.build("Начало файла\n" + "Отчёт🌅 ".repeat(1200) + "\nПродолжение") }
+            EditorScreen(EditorState("$HOME/Отчёт.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), readOnly = true,
+                wrap = false, lines = rows), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
+        },
         "editor-read" to Scenario {
             EditorScreen(EditorState("$HOME/events.log", loading = false, format = TextFormat("UTF-8", false, "\n"), readOnly = true,
                 wrap = false, lines = List(450) { "Обработка изображения $it" }), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())

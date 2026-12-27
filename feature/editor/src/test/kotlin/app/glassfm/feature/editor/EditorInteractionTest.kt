@@ -46,9 +46,10 @@ class EditorInteractionTest {
 
     @Test fun editsMadeWhileSavingStillNeedSaving() {
         val state = EditorState("note.txt", loading = false, modified = true, saving = true)
-        val updated = state.afterSave("дописано", "дописан")
+        val saved = EditorDocument.build("дописан")
+        val updated = state.afterSave(EditorDocument.build("дописано"), saved)
         assertTrue(updated.modified)
         assertFalse(updated.saving)
-        assertFalse(state.afterSave("дописан", "дописан").modified)
+        assertFalse(state.afterSave(EditorDocument.build("дописан"), saved).modified)
     }
 }

@@ -42,11 +42,16 @@ fun ScreenHeading(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     leading: (@Composable () -> Unit)? = null,
+    fileTitle: Boolean = false,
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val tight = maxWidth < 396.dp || LocalDensity.current.fontScale > 1.15f
-        val titleSize = if (tight) 18.sp else 21.sp
+        val titleSize = when {
+            tight && fileTitle -> 16.sp
+            tight -> 18.sp
+            else -> 21.sp
+        }
         Row(
             Modifier.fillMaxWidth().heightIn(min = 64.dp)
                 .padding(horizontal = if (tight) Spacing.m else Spacing.l, vertical = Spacing.s),
@@ -66,7 +71,8 @@ fun ScreenHeading(
                     Text(
                         text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
                         fontSize = titleSize, lineHeight = titleSize * 1.16f,
-                        maxLines = if (tight) 2 else 1, overflow = TextOverflow.Ellipsis,
+                        maxLines = if (tight && !fileTitle) 2 else 1,
+                        overflow = if (fileTitle) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
                     )
                 }
                 if (!subtitle.isNullOrEmpty()) {
@@ -81,8 +87,13 @@ fun ScreenHeading(
 }
 
 @Composable
-fun BackHeading(title: String, onBack: () -> Unit, subtitle: String? = null, actions: (@Composable RowScope.() -> Unit)? = null) =
-    ScreenHeading(title, subtitle = subtitle, leading = { GlassIconButton(GlassIcons.Back, "Назад", onBack) }, actions = actions)
+fun BackHeading(
+    title: String, onBack: () -> Unit, subtitle: String? = null, fileTitle: Boolean = false,
+    actions: (@Composable RowScope.() -> Unit)? = null,
+) = ScreenHeading(
+    title, subtitle = subtitle, fileTitle = fileTitle,
+    leading = { GlassIconButton(GlassIcons.Back, "Назад", onBack) }, actions = actions,
+)
 
 @Composable
 fun ToolbarDivider() {

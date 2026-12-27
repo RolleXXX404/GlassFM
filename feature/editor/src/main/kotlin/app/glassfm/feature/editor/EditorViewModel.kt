@@ -10,6 +10,7 @@ import app.glassfm.core.fs.humanMessage
 import app.glassfm.core.model.Paths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,7 +20,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -42,17 +42,21 @@ data class EditorState(
     val format: TextFormat? = null,
     val modified: Boolean = false,
     val saving: Boolean = false,
+    val processing: Boolean = false,
     val wrap: Boolean = true,
     val findOpen: Boolean = false,
     val find: String = "",
     val matches: EditorMatches? = null,
     /** Строки для просмотра больших файлов (вместо поля ввода). */
     val lines: List<String>? = null,
+    val page: EditorPage? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
     val prompt: EditorPrompt? = null,
 )
 
-internal fun EditorState.afterSave(current: CharSequence, saved: String) =
-    copy(saving = false, modified = !current.contentEquals(saved))
+internal fun EditorState.afterSave(current: EditorDocument, saved: EditorDocument) =
+    copy(saving = false, modified = !current.sameText(saved))
 
 sealed interface EditorEvent {
     data class Message(val text: String) : EditorEvent
@@ -66,7 +70,8 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
     val text = TextFieldState()
     private val _events = Channel<EditorEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
-    private var original = ""
+    private var session: EditorSession? = null
+    private val documents = MutableStateFlow<EditorDocument?>(null)
 
     private val files = EditorFiles(resolver)
     private var stamp: EditorFiles.Stamp? = null
@@ -76,19 +81,97 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
     init {
         load()
         viewModelScope.launch {
-            val content = snapshotFlow { text.text.toString() }.onEach { current ->
-                val s = _state.value
-                if (!s.loading && !s.readOnly) {
-                    _state.update { it.copy(modified = current != original, matches = null) }
-                }
-            }
+            snapshotFlow { text.text to text.selection }.collect { syncInput() }
+        }
+        viewModelScope.launch {
             val query = state.map { if (it.findOpen) it.find else "" }.distinctUntilChanged()
-            content.combine(query) { document, term -> document to term }.collectLatest { (document, term) ->
-                if (term.isEmpty()) return@collectLatest
-                val matches = withContext(Dispatchers.Default) { EditorMatches.find(document, term) { ensureActive() } }
-                if (text.text.contentEquals(document)) {
+            documents.combine(query) { doc, term -> doc to term }.collectLatest { (doc, term) ->
+                if (doc == null || term.isEmpty()) return@collectLatest
+                delay(90)
+                val matches = withContext(Dispatchers.Default) {
+                    val source = doc.fullText { ensureActive() }
+                    EditorMatches.find(source, term) { ensureActive() }
+                }
+                if (session?.document === doc) {
                     _state.update { if (it.findOpen && it.find == term) it.copy(matches = matches) else it }
                 }
+            }
+        }
+    }
+
+    /** Сохранение и навигация могут прийти в том же кадре, что и последняя правка. */
+    private fun syncInput(): EditorSession? {
+        val current = session ?: return null
+        val selection = text.selection
+        if (current.input(text.text.toString(), selection.start, selection.end)) publish(current)
+        return current
+    }
+
+    private fun publish(current: EditorSession) {
+        val value = current.visible
+        val selection = TextRange(current.start, current.end)
+        if (!text.text.contentEquals(value) || text.selection != selection) {
+            text.edit {
+                if (!asCharSequence().contentEquals(value)) replace(0, length, value)
+                this.selection = selection
+            }
+        }
+        val changed = documents.value !== current.document
+        _state.update {
+            it.copy(
+                page = current.page, modified = current.modified,
+                canUndo = current.canUndo, canRedo = current.canRedo,
+                matches = if (changed) null else it.matches,
+            )
+        }
+        if (changed) documents.value = current.document
+    }
+
+    fun goToPage(index: Int) {
+        if (state.value.processing) return
+        val current = syncInput() ?: return
+        if (current.goTo(index)) publish(current)
+    }
+
+    fun undo() {
+        val current = syncInput() ?: return
+        if (current.undo()) publish(current)
+    }
+
+    fun redo() {
+        val current = syncInput() ?: return
+        if (current.redo()) publish(current)
+    }
+
+    /** Большую вставку уже исключили из разметки поля. Вставляем в ту же редакцию и часть. */
+    fun insertLarge(action: EditorAction.LargeInput) {
+        val current = syncInput() ?: return
+        val before = current.document
+        val page = current.page
+        if (action.value == null || before.length - page.length + action.value.length > EDIT_LIMIT) {
+            _events.trySend(EditorEvent.Message("Вставка слишком большая — разделите текст"))
+            return
+        }
+        if (state.value.processing || state.value.prompt != null || page.index != action.part || current.visible != action.original) {
+            _events.trySend(EditorEvent.Message("Текст изменился — повторите вставку"))
+            return
+        }
+        _state.update { it.copy(processing = true) }
+        viewModelScope.launch {
+            try {
+                val next = withContext(Dispatchers.Default) {
+                    before.replace(page, action.value) { ensureActive() }
+                }
+                syncInput()
+                if (current.document !== before || current.page != page) {
+                    _events.trySend(EditorEvent.Message("Текст изменился — повторите вставку"))
+                } else if (next !== before) {
+                    val cursor = page.offset + action.cursor.coerceIn(0, action.value.length)
+                    current.applyDocument(next, cursor, page.length + action.value.length)
+                    publish(current)
+                }
+            } finally {
+                _state.update { it.copy(processing = false) }
             }
         }
     }
@@ -106,17 +189,18 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
                 val loaded = withContext(Dispatchers.IO) { files.load(path, VIEW_LIMIT) }
                 val bytes = loaded.bytes
                 stamp = loaded.stamp
-                if (!TextCodec.looksLikeText(bytes.copyOf(minOf(bytes.size, 8192)))) throw IOException("Это не текстовый файл")
-                val (decoded, format) = withContext(Dispatchers.Default) { TextCodec.decode(bytes) }
-                original = decoded
+                val (decoded, format) = withContext(Dispatchers.Default) {
+                    if (!TextCodec.looksLikeText(bytes.copyOf(minOf(bytes.size, 8192)))) throw IOException("Это не текстовый файл")
+                    TextCodec.decode(bytes)
+                }
                 if (bytes.size > EDIT_LIMIT) {
                     val lines = withContext(Dispatchers.Default) { IndexedLines.build(decoded) { ensureActive() } }
                     _state.update { it.copy(loading = false, readOnly = true, format = format, lines = lines, wrap = false) }
                 } else {
-                    text.edit {
-                        replace(0, length, decoded)
-                        selection = TextRange(0)
-                    }
+                    val doc = withContext(Dispatchers.Default) { EditorDocument.build(decoded) { ensureActive() } }
+                    val current = EditorSession(doc)
+                    session = current
+                    publish(current)
                     _state.update { it.copy(loading = false, format = format) }
                 }
             } catch (e: CancellationException) {
@@ -135,28 +219,31 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
 
     private fun save(request: SaveRequest) {
         val s = _state.value
-        if (s.readOnly || s.saving) return
+        if (s.readOnly || s.saving || s.processing) return
+        val current = syncInput() ?: return
+        val revision = current.document
         val (format, thenClose, expected) = request
         pendingSave = null
         _state.update { it.copy(saving = true, prompt = null) }
-        val content = text.text.toString()
         viewModelScope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) { files.save(s.path, TextCodec.encode(content, format), expected) }
+                val bytes = withContext(Dispatchers.Default) { TextCodec.encode(revision.fullText { ensureActive() }, format) }
+                val saved = withContext(Dispatchers.IO) { files.save(s.path, bytes, expected) }
                 if (saved == null) {
-                    val current = withContext(Dispatchers.IO) { files.version(s.path) }
-                    val question = if (current == null) EditorQuestion.RECREATE else EditorQuestion.OVERWRITE
-                    pendingSave = request.copy(expected = current)
+                    val external = withContext(Dispatchers.IO) { files.version(s.path) }
+                    val question = if (external == null) EditorQuestion.RECREATE else EditorQuestion.OVERWRITE
+                    pendingSave = request.copy(expected = external)
                     _state.update { it.copy(saving = false, prompt = EditorPrompt(question)) }
                     return@launch
                 }
                 stamp = saved
-                original = content
-                // Пока шла запись, пользователь мог продолжить правку.
-                val updated = _state.value.afterSave(text.text, content).copy(format = format)
+                // Пока шла запись, пользователь мог продолжить правку или сменить часть.
+                syncInput()
+                current.markSaved(revision)
+                val updated = _state.value.afterSave(current.document, revision).copy(format = format)
                 _state.value = updated
                 _events.send(EditorEvent.Message("Сохранено"))
-                if (thenClose && !updated.modified) _events.send(EditorEvent.Close)
+                if (thenClose && !updated.modified && !updated.processing) _events.send(EditorEvent.Close)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: EncodingConflict) {
@@ -190,12 +277,13 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
 
     /** «Назад»: с несохранёнными правками — вопрос. */
     fun requestClose() {
+        syncInput()
         val s = _state.value
         when {
             s.prompt != null -> dismissAsk()
             s.findOpen -> toggleFind()
-            s.saving -> return
-            !s.readOnly && !s.loading && !text.text.contentEquals(original) ->
+            s.saving || s.processing -> return
+            !s.readOnly && !s.loading && s.modified ->
                 _state.update { it.copy(prompt = EditorPrompt(EditorQuestion.SAVE_CHANGES)) }
             else -> _events.trySend(EditorEvent.Close)
         }
@@ -208,17 +296,23 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
 
     fun toggleWrap() = _state.update { it.copy(wrap = !it.wrap) }
 
-    fun toggleFind() = _state.update { it.copy(findOpen = !it.findOpen, matches = null) }
+    fun toggleFind() {
+        if (session != null) _state.update { it.copy(findOpen = !it.findOpen, matches = null) }
+    }
 
-    fun setFind(query: String) = _state.update { if (it.find == query) it else it.copy(find = query, matches = null) }
+    fun setFind(query: String) {
+        if (query.length <= EditorDocument.FIND_LIMIT) {
+            _state.update { if (it.find == query) it else it.copy(find = query, matches = null) }
+        }
+    }
 
     fun findNext(backward: Boolean = false) {
+        val current = syncInput() ?: return
         val s = state.value
-        val index = s.matches?.next(text.selection.min, text.selection.max, backward) ?: return
-        // Между вводом и следующим кадром индекс ещё может относиться к предыдущей редакции.
-        if (text.text.regionMatches(index, s.find, 0, s.find.length, ignoreCase = true)) {
-            text.edit { selection = TextRange(index, index + s.find.length) }
-        }
+        val offset = current.page.offset
+        val index = s.matches?.next(offset + text.selection.min, offset + text.selection.max, backward) ?: return
+        current.select(index, index + s.find.length)
+        publish(current)
     }
 
     companion object {

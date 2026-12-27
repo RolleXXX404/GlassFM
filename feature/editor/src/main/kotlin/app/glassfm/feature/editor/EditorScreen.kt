@@ -1,7 +1,6 @@
 package app.glassfm.feature.editor
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,12 +15,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.DisableSelection
@@ -35,6 +36,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -77,6 +80,8 @@ import app.glassfm.core.designsystem.Spacing
 import app.glassfm.core.designsystem.ToolbarDivider
 import app.glassfm.core.designsystem.glass
 import app.glassfm.core.designsystem.loadingSpinner
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 sealed interface EditorAction {
     data object Retry : EditorAction
@@ -85,6 +90,10 @@ sealed interface EditorAction {
     data class Answer(val prompt: EditorPrompt, val reply: EditorReply) : EditorAction
     data object ToggleWrap : EditorAction
     data object ToggleFind : EditorAction
+    data class Page(val index: Int) : EditorAction
+    class LargeInput(val part: Int, val original: String, val value: String?, val cursor: Int) : EditorAction
+    data object Undo : EditorAction
+    data object Redo : EditorAction
     data class Find(val query: String) : EditorAction
     data class FindNext(val backward: Boolean) : EditorAction
 }
@@ -99,7 +108,7 @@ fun EditorScreen(
 ) {
     val ready = !state.loading && state.error == null
     val canFind = ready && state.lines == null
-    val canSave = ready && state.modified && !state.saving && !state.readOnly
+    val canSave = ready && state.modified && !state.saving && !state.readOnly && !state.processing
     val editor = remember { FocusRequester() }
     fun move(backward: Boolean) {
         if ((state.matches?.count ?: 0) == 0) return
@@ -109,10 +118,15 @@ fun EditorScreen(
     BoxWithConstraints(
         modifier.fillMaxSize().imePadding().onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val page = state.page
             when {
                 event.key == Key.Escape -> onAction(EditorAction.Back)
                 event.isCtrlPressed && event.key == Key.S && canSave -> onAction(EditorAction.Save)
                 event.isCtrlPressed && event.key == Key.F && canFind -> onAction(EditorAction.ToggleFind)
+                event.isCtrlPressed && event.key == Key.PageDown && page != null && page.last + 1 < page.count ->
+                    onAction(EditorAction.Page(page.last + 1))
+                event.isCtrlPressed && event.key == Key.PageUp && page != null && page.index > 0 ->
+                    onAction(EditorAction.Page(page.index - 1))
                 event.key == Key.F3 && state.findOpen -> move(event.isShiftPressed)
                 else -> return@onPreviewKeyEvent false
             }
@@ -123,10 +137,12 @@ fun EditorScreen(
         Column(Modifier.fillMaxSize()) {
             BackHeading(
                 state.name, { onAction(EditorAction.Back) },
+                fileTitle = true,
                 subtitle = when {
                     state.loading -> "Открытие…"
                     state.error != null -> null
                     state.saving -> "Сохранение…"
+                    state.processing -> "Обработка текста…"
                     state.readOnly -> "Только чтение"
                     state.modified -> "Не сохранено"
                     else -> if (short) state.format?.label else "Текстовый файл"
@@ -139,7 +155,7 @@ fun EditorScreen(
                             { onAction(EditorAction.ToggleFind) }, active = state.findOpen,
                         )
                         if (!state.readOnly) {
-                            if (state.saving) {
+                            if (state.saving || state.processing) {
                                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                                     Box(Modifier.size(22.dp).loadingSpinner())
                                 }
@@ -152,6 +168,9 @@ fun EditorScreen(
                 },
             )
             AnimatedVisibility(state.findOpen && canFind) { FindBar(state, text, onAction, ::move) }
+            if (ready && state.page != null && state.page.count > 1) {
+                EditorPaging(state.page) { onAction(EditorAction.Page(it)) }
+            }
             Column(
                 Modifier.weight(1f).fillMaxWidth().padding(horizontal = Spacing.m).padding(bottom = Spacing.s)
                     .glass(RoundedCornerShape(Radius.l), fill = 0.065f, scrim = 0.27f),
@@ -169,7 +188,7 @@ fun EditorScreen(
                             DialogButton("Повторить", { onAction(EditorAction.Retry) }, accent = true)
                         }
                         state.lines != null -> LineViewer(state.lines, state.wrap)
-                        else -> DocumentField(state, text, editor)
+                        else -> DocumentField(state, text, editor, onAction)
                     }
                     GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
                 }
@@ -192,7 +211,7 @@ private fun FindBar(
     val matches = state.matches
     val count = matches?.count
     val selected = text.selection
-    val current = if (selected.length == state.find.length) matches?.number(selected.min) ?: 0 else 0
+    val current = if (selected.length == state.find.length) matches?.number((state.page?.offset ?: 0) + selected.min) ?: 0 else 0
     Row(
         Modifier.fillMaxWidth().padding(horizontal = Spacing.m).padding(bottom = Spacing.s)
             .glass(RoundedCornerShape(Radius.l), fill = 0.12f, scrim = 0.17f).padding(end = Spacing.xs),
@@ -223,9 +242,29 @@ private fun FindBar(
 }
 
 @Composable
-private fun DocumentField(state: EditorState, text: TextFieldState, editor: FocusRequester) {
+private fun DocumentField(state: EditorState, text: TextFieldState, editor: FocusRequester, onAction: (EditorAction) -> Unit) {
     val scroll = rememberScrollState()
     val vertical = rememberScrollState()
+    val dispatch = rememberUpdatedState(onAction)
+    val scope = rememberCoroutineScope()
+    val part = state.page?.index ?: 0
+    val guard = remember(part) {
+        InputTransformation {
+            if (changes.changeCount != 0 && EditorDocument.needsSplit(asCharSequence())) {
+                val value = if (length <= EditorFiles.EDIT_LIMIT) asCharSequence().toString() else null
+                val input = EditorAction.LargeInput(part, originalText.toString(), value, selection.end)
+                revertAllChanges()
+                // Сначала даём Compose завершить текущую транзакцию ввода.
+                scope.launch { yield(); dispatch.value(input) }
+            }
+        }
+    }
+    LaunchedEffect(state.page?.index, state.page?.last) {
+        if (text.selection.end == 0) {
+            vertical.scrollTo(0)
+            scroll.scrollTo(0)
+        }
+    }
     val layout = remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
     val style = TextStyle(
         fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 23.sp, color = GlassColors.TextHigh,
@@ -233,14 +272,25 @@ private fun DocumentField(state: EditorState, text: TextFieldState, editor: Focu
     BoxWithConstraints(Modifier.fillMaxSize().padding(Spacing.l)) {
         val minWidth = maxWidth
         val minHeight = maxHeight
+        val widthLimit = with(LocalDensity.current) { 32_000.toDp() }
         // И при отключённом переносе пустая область справа остаётся доступна для ввода.
         Box(if (state.wrap) Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(scroll)) {
             if (text.text.isEmpty()) Text("Начните писать…", style = style, color = GlassColors.TextLow)
             BasicTextField(
                 state = text,
-                modifier = Modifier.defaultMinSize(minWidth, minHeight).focusRequester(editor)
+                modifier = Modifier.widthIn(max = widthLimit).defaultMinSize(minWidth, minHeight).focusRequester(editor)
+                    .onPreviewKeyEvent { key ->
+                        if (key.type != KeyEventType.KeyDown || !key.isCtrlPressed) return@onPreviewKeyEvent false
+                        when {
+                            key.key == Key.Y || key.key == Key.Z && key.isShiftPressed -> onAction(EditorAction.Redo)
+                            key.key == Key.Z -> onAction(EditorAction.Undo)
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        true
+                    }
                     .highlightMatches(state, vertical, scroll, minWidth) { layout.value?.invoke() },
                 scrollState = vertical,
+                inputTransformation = guard,
                 onTextLayout = { layout.value = it },
                 textStyle = style,
                 cursorBrush = SolidColor(GlassColors.Aqua),
@@ -268,9 +318,12 @@ private fun Modifier.highlightMatches(
         val last = text.getLineForVerticalPosition(top + size.height)
         val path = Path()
         val length = state.find.length
+        val base = state.page?.offset ?: 0
         fun add(start: Int, end: Int) {
-            matches.forEachIn(start - length + 1, end) { at ->
-                if (at + length <= text.layoutInput.text.length) path.addPath(text.getPathForRange(at, at + length))
+            matches.forEachIn(base + start - length + 1, base + end) { global ->
+                val a = (global - base).coerceAtLeast(0)
+                val b = minOf(global - base + length, text.layoutInput.text.length)
+                if (a < b) path.addPath(text.getPathForRange(a, b))
             }
         }
         if (state.wrap) {
@@ -292,7 +345,6 @@ private fun Modifier.highlightMatches(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EditorFooter(state: EditorState, text: TextFieldState, onAction: (EditorAction) -> Unit) {
     HorizontalDivider(color = GlassColors.Line)
@@ -301,7 +353,7 @@ private fun EditorFooter(state: EditorState, text: TextFieldState, onAction: (Ed
         val statistics = when {
             state.lines != null -> "Строк: ${state.lines.size}"
             !text.selection.collapsed -> "Выбрано: ${text.selection.length}"
-            else -> "${text.text.length} симв."
+            else -> "${state.page?.totalLength ?: text.text.length} симв."
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val format = state.format?.label
@@ -313,9 +365,8 @@ private fun EditorFooter(state: EditorState, text: TextFieldState, onAction: (Ed
                 )
             }
             if (!state.readOnly) {
-                val undo = text.undoState
-                GlassIconButton(GlassIcons.Undo, "Отменить правку", { undo.undo() }, enabled = undo.canUndo)
-                GlassIconButton(GlassIcons.Redo, "Повторить правку", { undo.redo() }, enabled = undo.canRedo)
+                GlassIconButton(GlassIcons.Undo, "Отменить правку", { onAction(EditorAction.Undo) }, enabled = state.canUndo)
+                GlassIconButton(GlassIcons.Redo, "Повторить правку", { onAction(EditorAction.Redo) }, enabled = state.canRedo)
                 ToolbarDivider()
             }
             GlassIconButton(GlassIcons.Wrap, "Перенос строк", { onAction(EditorAction.ToggleWrap) }, active = state.wrap)

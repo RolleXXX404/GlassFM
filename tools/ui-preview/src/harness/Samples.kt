@@ -69,6 +69,7 @@ import app.glassfm.feature.browser.WorkspaceScreen
 import app.glassfm.feature.browser.WorkspaceUi
 import app.glassfm.feature.browser.WsDialog
 import app.glassfm.feature.editor.EditorMatches
+import app.glassfm.feature.editor.EditorDocument
 import app.glassfm.feature.editor.EditorPrompt
 import app.glassfm.feature.editor.EditorQuestion
 import app.glassfm.feature.editor.EditorScreen
@@ -238,6 +239,29 @@ fun recoveryFilesExample(rename: Boolean = true, count: Int = 6): WorkspaceUi {
         else RecoveryFile(original)
     }
     return ui(pane(1)).copy(interrupted = listOf(record), dialog = WsDialog.RecoveryFiles(record.id, files))
+}
+
+@androidx.compose.runtime.Composable
+private fun htmlEditorExample() {
+    val doc = remember {
+        val source = """
+            <!doctype html>
+            <html lang="ru">
+              <head>
+                <meta charset="utf-8">
+                <title>Северное сияние</title>
+              </head>
+              <body>
+                <!-- Наблюдения за декабрь -->
+                <main id="gallery">
+                  <h1>Зимнее небо</h1>
+                  <p>Якутия, декабрь</p>
+        """.trimIndent()
+        EditorDocument.build(source + "\n" + "      <img src=\"sky.jpg\" alt=\"Сияние\">\n".repeat(34_000) + "    </main>\n  </body>\n</html>")
+    }
+    val page = doc.page(0)
+    val text = remember { androidx.compose.foundation.text.input.TextFieldState(doc.text(page), androidx.compose.ui.text.TextRange(0)) }
+    EditorScreen(EditorState("$HOME/Галерея.html", loading = false, format = TextFormat("UTF-8", false, "\n"), page = page), text, {}, snack())
 }
 
 fun scenarios(): List<Pair<String, Scenario>> {
@@ -608,6 +632,11 @@ fun scenarios(): List<Pair<String, Scenario>> {
                 ),
                 {},
             )
+        },
+        "editor-html" to Scenario { htmlEditorExample() },
+        "editor-html-small" to Scenario(w = 320, h = 620, fontScale = 1.3f) { htmlEditorExample() },
+        "editor-html-tv" to Scenario(w = 1024, h = 576) {
+            CompositionLocalProvider(LocalRemoteNav provides true) { htmlEditorExample() }
         },
         "editor" to Scenario {
             EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), modified = true, findOpen = true, find = "хлеб", matches = remember { EditorMatches.find(editorText().text.toString(), "хлеб") }), remember { editorText() }, {}, snack())

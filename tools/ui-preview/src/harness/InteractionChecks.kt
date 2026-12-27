@@ -874,6 +874,35 @@ private fun encodingChecks() {
     println("OK • смена Windows-1251 на UTF-8 требует отдельного согласия")
 }
 
+private fun editorPageChecks() {
+    val doc = app.glassfm.feature.editor.EditorDocument.build("x".repeat(8192) + "вторая")
+    val actions = mutableListOf<EditorAction>()
+    val state = EditorState("$HOME/large.html", loading = false, page = doc.page(0))
+    Screen(360, 720) {
+        EditorScreen(
+            state, androidx.compose.runtime.remember { androidx.compose.foundation.text.input.TextFieldState(doc.text(state.page!!)) },
+            { actions += it }, snack(),
+        )
+    }.use { screen ->
+        screen.settle()
+        check(screen.contains("Следующая часть")) { "Нет перехода к остальному HTML" }
+        check(screen.disabled("Предыдущая часть"))
+        screen.tap("Следующая часть")
+        check(actions == listOf(EditorAction.Page(1))) { actions }
+    }
+    val field = androidx.compose.foundation.text.input.TextFieldState("before")
+    val short = state.copy(page = app.glassfm.feature.editor.EditorDocument.build("before").page(0))
+    actions.clear()
+    Screen(320, 650) { EditorScreen(short, field, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        screen.type("abc\n".repeat(900))
+        check(field.text.toString() == "before" && actions.size == 1) { "Большая вставка попала в поле одним блоком" }
+        val proposed = actions.single() as EditorAction.LargeInput
+        check(proposed.original == "before" && proposed.value == "abc\n".repeat(900))
+    }
+    println("OK • навигация редактора и ограниченная разметка при большой вставке")
+}
+
 private fun lineViewerChecks() {
     val rows = app.glassfm.feature.editor.IndexedLines.build("Начало\n" + "Ж".repeat(160_000) + "\nКонец файла")
     val state = EditorState("$HOME/events.log", loading = false, readOnly = true,
@@ -1017,8 +1046,10 @@ internal fun checkInteractions() {
     pdfChecks()
     animationChecks()
     lineViewerChecks()
+    editorPageChecks()
     encodingChecks()
     editorSaveChecks()
+    largeEditorChecks()
     serverChecks()
     passwordChecks()
     reflectionChecks()

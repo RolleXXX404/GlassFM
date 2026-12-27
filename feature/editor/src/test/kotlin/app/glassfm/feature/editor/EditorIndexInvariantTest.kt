@@ -49,6 +49,24 @@ class EditorIndexInvariantTest {
     }
 
     @Test
+    fun combinedLettersAndEmojiMoveTogetherAtTheEdgeOfALongRow() {
+        for (sign in listOf("и\u0306", "е\u0308", "a\u0302\u0301", "🌇", "👩‍💻", "👍🏽")) {
+            for (cut in 1 until sign.length) {
+                val before = "я".repeat(2048 - cut)
+                val rows = IndexedLines.build("первый\n" + before + sign + " и далее")
+                assertEquals(sign, before, rows.row(1).text)
+                assertEquals(sign, sign + " и далее", rows.row(2).text)
+                assertEquals(1, rows.row(2).line)
+                assertTrue(rows.row(2).continued)
+            }
+        }
+        val single = "a" + "\u0301".repeat(20_000)
+        val rows = IndexedLines.build(single)
+        assertTrue(rows.rowCount > 1)
+        assertEquals(single, (0 until rows.rowCount).joinToString("") { rows.row(it).text })
+    }
+
+    @Test
     fun `millions of blank lines require only one anchor per block`() {
         val n = 2 * 1024 * 1024
         val rows = IndexedLines.build("\n".repeat(n) + "хвост")

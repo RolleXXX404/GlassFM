@@ -39,6 +39,25 @@ class FileOperationsTest {
     private fun p(rel: String) = File(root, rel).path
 
     @Test
+    fun duplicateAndCopyIntoTheSameFolderPreserveLongUnicodeNamesAndContents() = runTest {
+        val name = "я".repeat(123) + ".TaR.Gz"
+        val source = file(name, "данные")
+        val results = listOf(
+            ops.duplicate(listOf(source.path), SilentControl()),
+            ops.copy(listOf(source.path), root, SilentControl()),
+        )
+        for (s in results) {
+            assertTrue(s.errors.toString(), s.errors.isEmpty())
+            val copy = File(s.transfers.single().to)
+            assertEquals("данные", copy.readText())
+            assertTrue(copy.name.toByteArray().size <= 254)
+            assertTrue(copy.name.endsWith(".TaR.Gz"))
+        }
+        assertEquals(3, tmp.root.list()!!.toSet().size)
+        assertEquals("данные", source.readText())
+    }
+
+    @Test
     fun `copy traverses without requesting display counters even after a counted listing`() = runTest {
         file("src/a/b/c.txt")
         dir("dest")

@@ -1,5 +1,6 @@
 package app.glassfm.feature.editor
 
+import app.glassfm.core.model.textBoundary
 import java.util.RandomAccess
 
 /**
@@ -72,9 +73,13 @@ internal class IndexedLines private constructor(
                     nextCheck = i + 4096
                 }
                 if (text[i] != '\n' && text[i] != '\r') {
-                    if (i - start >= CHUNK && !(text[i].isLowSurrogate() && text[i - 1].isHighSurrogate())) {
-                        breaks.add(Continuation(line + breaks.size + 1, i))
-                        start = i
+                    if (i - start >= CHUNK) {
+                        // Не отделяем акцент от буквы. Патологически длинная цепочка
+                        // знаков всё равно ограничена, без разрыва суррогатной пары.
+                        val safe = if (text[i].isLowSurrogate() && text[i - 1].isHighSurrogate()) i - 1 else i
+                        val end = textBoundary(text, start, safe).takeIf { it > start } ?: safe
+                        breaks.add(Continuation(line + breaks.size + 1, end))
+                        start = end
                     }
                     i++
                     continue

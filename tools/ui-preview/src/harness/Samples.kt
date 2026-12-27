@@ -534,6 +534,10 @@ fun scenarios(): List<Pair<String, Scenario>> {
             EditorScreen(EditorState("$HOME/заметки об отпуске.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), wrap = false),
                 remember { editorText() }, {}, snack())
         },
+        "names-unicode" to Scenario {
+            val entries = listOf("Озеро.абв🌇", "Поездка.abce\u0301", "Афиша.а👩‍💻", "отчёт.и\u0306").map { file(it, 4096) }
+            WorkspaceScreen(ui(pane(1, items = entries), mode = ViewMode.GRID), {}, snack())
+        },
         "editor-long-line" to Scenario(w = 360, h = 720) {
             val rows = remember { app.glassfm.feature.editor.IndexedLines.build("Начало файла\n" + "Отчёт🌅 ".repeat(1200) + "\nПродолжение") }
             EditorScreen(EditorState("$HOME/Отчёт.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), readOnly = true,

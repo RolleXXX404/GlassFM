@@ -1,6 +1,10 @@
 package app.glassfm.core.model
 
 object Names {
+    // Для создаваемых автоматически имён оставляем запас, как у partName и .trashinfo.
+    private const val GENERATED_BYTES = 254
+    private val compound = listOf(".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst")
+
     /** Символы, которые не принимает FAT/exFAT (SD-карты, флешки) — запрещаем везде, чтобы копия не ломалась. */
     private const val FORBIDDEN = "/\\:*?\"<>|"
 
@@ -10,7 +14,7 @@ object Names {
         name == "." || name == ".." -> "Недопустимое имя"
         name.any { it in FORBIDDEN || it.code < 32 } -> "Нельзя использовать символы  \\ / : * ? \" < > |"
         name.endsWith(' ') || name.endsWith('.') -> "Имя не может заканчиваться пробелом или точкой"
-        name.toByteArray().size > 255 -> "Слишком длинное имя"
+        name.length > 255 || name.toByteArray().size > 255 -> "Слишком длинное имя"
         else -> null
     }
 
@@ -24,9 +28,10 @@ object Names {
     /** ("отчёт", ".pdf"); у папок и «.bashrc» расширения нет. Составные ".tar.gz" держатся вместе. */
     fun split(name: String, isDirectory: Boolean): Pair<String, String> {
         if (isDirectory) return name to ""
-        val lower = name.lowercase()
-        for (double in listOf(".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst")) {
-            if (lower.endsWith(double) && lower.length > double.length) return name.dropLast(double.length) to name.takeLast(double.length)
+        for (suffix in compound) {
+            if (name.length > suffix.length && name.endsWith(suffix, ignoreCase = true)) {
+                return name.dropLast(suffix.length) to name.takeLast(suffix.length)
+            }
         }
         val dot = name.lastIndexOf('.')
         return if (dot <= 0) name to "" else name.substring(0, dot) to name.substring(dot)
@@ -35,7 +40,34 @@ object Names {
     /** "отчёт (2).pdf" */
     fun numbered(name: String, n: Int, isDirectory: Boolean): String {
         val (base, ext) = split(name, isDirectory)
-        return "$base ($n)$ext"
+        return suffixed(base, ext, " ($n)")
+    }
+
+    /** Укорачиваем только придуманное имя копии. Оставляем расширение целиком,
+     * пока оно само с суффиксом помещается вместе хотя бы с одним байтом имени. */
+    private fun suffixed(base: String, ext: String, suffix: String): String {
+        if (base.length + ext.length + suffix.length <= GENERATED_BYTES / 3) return base + suffix + ext
+        val space = GENERATED_BYTES - suffix.toByteArray().size
+        val extensionSize = ext.toByteArray().size
+        val keep = extensionSize < space
+        val stem = if (keep) base else base + ext
+        val budget = if (keep) space - extensionSize else space
+        var index = 0
+        var bytes = 0
+        while (index < stem.length) {
+            val cp = stem.codePointAt(index)
+            bytes += when {
+                cp < 0x80 -> 1
+                cp < 0x800 -> 2
+                cp < 0x10000 -> 3
+                else -> 4
+            }
+            if (bytes > budget) break
+            index += Character.charCount(cp)
+        }
+        val end = textBoundary(stem, 0, index)
+        val prefix = if (end > 0) stem.substring(0, end) else "_"
+        return prefix + suffix + if (keep) ext else ""
     }
 
     /** Первое свободное имя: name, name (1), name (2)... */
@@ -54,7 +86,7 @@ object Names {
         val (base, ext) = split(name, isDirectory)
         var i = 1
         while (true) {
-            val candidate = if (i == 1) "$base (копия)$ext" else "$base (копия $i)$ext"
+            val candidate = suffixed(base, ext, if (i == 1) " (копия)" else " (копия $i)")
             if (!taken(candidate)) return candidate
             i++
         }

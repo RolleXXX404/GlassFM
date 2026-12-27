@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.glassfm.core.model.FileCategory
+import app.glassfm.core.model.textBoundary
 
 /*
  * Значки объектов: папка, страница файла, миниатюра. Нарисованы, а не взяты картинками —
@@ -227,7 +228,10 @@ fun PageArt(size: Dp, color: Color, icon: ImageVector?, extension: String, modif
         if (showExt) {
             val onColor = if (p.isDark) p.inkDeep else p.onAqua
             Text(
-                extension.take(4).uppercase(),
+                remember(extension) {
+                    val upper = extension.uppercase()
+                    upper.substring(0, textBoundary(upper, 0, minOf(4, upper.length))).ifEmpty { "…" }
+                },
                 Modifier
                     .align(if (showIcon) Alignment.BottomCenter else Alignment.Center)
                     .padding(bottom = if (showIcon) size * 0.13f else 0.dp)

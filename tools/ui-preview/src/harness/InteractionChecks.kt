@@ -60,6 +60,9 @@ import app.glassfm.feature.browser.WorkspaceScrollState
 import app.glassfm.feature.browser.WsAction
 import app.glassfm.feature.browser.WsDialog
 import app.glassfm.feature.editor.EditorAction
+import app.glassfm.feature.editor.EditorPrompt
+import app.glassfm.feature.editor.EditorQuestion
+import app.glassfm.feature.editor.EditorReply
 import app.glassfm.feature.editor.EditorScreen
 import app.glassfm.feature.editor.EditorState
 import app.glassfm.feature.editor.TextFormat
@@ -625,7 +628,8 @@ private fun duplicateChecks() {
 }
 
 private fun encodingChecks() {
-    val state = EditorState("$HOME/note.txt", loading = false, modified = true, askUtf8 = true,
+    val prompt = EditorPrompt(EditorQuestion.USE_UTF8)
+    val state = EditorState("$HOME/note.txt", loading = false, modified = true, prompt = prompt,
         format = TextFormat("windows-1251", false, "\r\n"))
     val actions = mutableListOf<EditorAction>()
     Screen(320, 570) {
@@ -637,10 +641,10 @@ private fun encodingChecks() {
         screen.settle()
         check(actions.isEmpty())
         screen.tap("Отмена")
-        check(actions == listOf(EditorAction.DismissAsk))
+        check(actions == listOf(EditorAction.Answer(prompt, EditorReply.CANCEL)))
         actions.clear()
         screen.tap("Сохранить в UTF-8")
-        check(actions == listOf(EditorAction.SaveUtf8))
+        check(actions == listOf(EditorAction.Answer(prompt, EditorReply.CONFIRM)))
     }
     println("OK • смена Windows-1251 на UTF-8 требует отдельного согласия")
 }

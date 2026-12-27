@@ -65,6 +65,8 @@ import app.glassfm.feature.browser.WorkspaceScreen
 import app.glassfm.feature.browser.WorkspaceUi
 import app.glassfm.feature.browser.WsDialog
 import app.glassfm.feature.editor.EditorMatches
+import app.glassfm.feature.editor.EditorPrompt
+import app.glassfm.feature.editor.EditorQuestion
 import app.glassfm.feature.editor.EditorScreen
 import app.glassfm.feature.editor.EditorState
 import app.glassfm.feature.editor.TextFormat
@@ -520,7 +522,7 @@ fun scenarios(): List<Pair<String, Scenario>> {
                 wrap = false, lines = List(450) { "Обработка изображения $it" }), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
         },
         "editor-ask" to Scenario(w = 320, h = 640, fontScale = 1.25f) {
-            EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, askSave = true, modified = true), remember { editorText() }, {}, snack())
+            EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, prompt = EditorPrompt(EditorQuestion.SAVE_CHANGES), modified = true), remember { editorText() }, {}, snack())
         },
         "editor-blank" to Scenario {
             EditorScreen(EditorState("$HOME/Новый файл.txt", loading = false, format = TextFormat("UTF-8", false, "\n")), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
@@ -531,12 +533,19 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "editor-encoding" to Scenario(w = 320, h = 620, fontScale = 1.25f) {
             EditorScreen(
                 EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("windows-1251", false, "\r\n"),
-                    modified = true, askUtf8 = true),
+                    modified = true, prompt = EditorPrompt(EditorQuestion.USE_UTF8)),
                 remember { androidx.compose.foundation.text.input.TextFieldState("Встречаем рассвет 🌅") }, {}, snack(),
             )
         },
         "editor-conflict" to Scenario {
-            EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), modified = true, changedOnDisk = true), remember { editorText() }, {}, snack())
+            EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), modified = true, prompt = EditorPrompt(EditorQuestion.OVERWRITE)), remember { editorText() }, {}, snack())
+        },
+        "editor-recreate" to Scenario(w = 320, h = 620, fontScale = 1.25f) {
+            EditorScreen(
+                EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"),
+                    modified = true, prompt = EditorPrompt(EditorQuestion.RECREATE)),
+                remember { editorText() }, {}, snack(),
+            )
         },
         "access" to Scenario { StorageAccessScreen(StorageAccess(false, 37, false, false), "Glass FM", null, false, {}, {}, {}) },
         "access-tv" to accessTv(),

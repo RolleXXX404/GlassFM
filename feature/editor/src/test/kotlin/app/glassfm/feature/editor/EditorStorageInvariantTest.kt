@@ -30,7 +30,7 @@ class EditorStorageInvariantTest {
         val stamp = files().load(file.path, 10).stamp
         val other = tmp.newFile().apply { writeText("new"); check(setLastModified(file.lastModified())) }
         Files.move(other.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        assertNull(files().save(file.path, "mine".toByteArray(), stamp, overwrite = false))
+        assertNull(files().save(file.path, "mine".toByteArray(), stamp))
         assertEquals("new", file.readText())
     }
 
@@ -48,7 +48,7 @@ class EditorStorageInvariantTest {
             }
             val editor = files(changing)
             val stamp = editor.load(file.path, 128).stamp
-            assertNull(editor.save(file.path, "моё".toByteArray(), stamp, overwrite = confirm))
+            assertNull(editor.save(file.path, "моё".toByteArray(), if (confirm) editor.version(file.path) else stamp))
             assertEquals("параллельная правка", file.readText())
             assertTrue(tmp.root.list()!!.none(::isLeftover))
         }
@@ -64,7 +64,7 @@ class EditorStorageInvariantTest {
         }
         val editor = files(faulty)
         val stamp = editor.load(file.path, 256).stamp
-        val result = runCatching { editor.save(file.path, "замена".toByteArray(), stamp, overwrite = false) }
+        val result = runCatching { editor.save(file.path, "замена".toByteArray(), stamp) }
         assertTrue(result.exceptionOrNull() is IOException)
         assertEquals("до записи", file.readText())
         assertTrue(tmp.root.list()!!.none(::isLeftover))
@@ -76,9 +76,9 @@ class EditorStorageInvariantTest {
         val stamp = files().load(file.path, 256).stamp
         check(file.delete())
         val content = "новый файл".toByteArray()
-        assertNull(files().save(file.path, content, stamp, overwrite = false))
+        assertNull(files().save(file.path, content, stamp))
         assertTrue(!file.exists())
-        files().save(file.path, content, stamp, overwrite = true)
+        files().save(file.path, content, files().version(file.path))
         assertArrayEquals(content, file.readBytes())
     }
 
@@ -108,5 +108,81 @@ class EditorStorageInvariantTest {
             if (size > 8192) assertTrue(result.exceptionOrNull() is IOException)
             else assertArrayEquals(data, result.getOrThrow().bytes)
         }
+    }
+
+    @Test
+    fun sameLengthInPlaceEditWithRestoredTimeRequiresANewDecision() {
+        for (weak in listOf(false, true)) {
+            val file = tmp.newFile().apply { writeText("one") }
+            val vfs = if (!weak) local else object : Vfs by local {
+                override fun fileKey(path: String): Any? = null
+                override fun stat(path: String) = local.stat(path)?.copy(sizeKnown = false, modifiedMs = 0)
+            }
+            val editor = files(vfs)
+            val loaded = editor.load(file.path, 1024)
+            val time = file.lastModified()
+            val mine = "mine".toByteArray()
+            file.writeText("two")
+            check(file.setLastModified(time))
+            assertNull(editor.save(file.path, mine, loaded.stamp))
+            assertEquals("two", file.readText())
+            val forPrompt = editor.version(file.path)
+            file.writeText("six")
+            check(file.setLastModified(time))
+            assertNull(editor.save(file.path, mine, forPrompt))
+            assertEquals("six", file.readText())
+            assertTrue(editor.save(file.path, mine, editor.version(file.path)) != null)
+            assertArrayEquals(mine, file.readBytes())
+            assertTrue(tmp.root.list()!!.none(::isLeftover))
+        }
+    }
+
+    @Test
+    fun confirmationToRecreateAMissingFileCannotReplaceANewFile() {
+        val file = tmp.newFile().apply { writeText("старый") }
+        val editor = files()
+        val previous = editor.load(file.path, 100).stamp
+        check(file.delete())
+        assertNull(editor.save(file.path, byteArrayOf(1), previous))
+        val absent = editor.version(file.path)
+        assertNull(absent)
+        file.writeText("другой")
+        assertNull(editor.save(file.path, byteArrayOf(1), absent))
+        assertEquals("другой", file.readText())
+    }
+
+    @Test
+    fun aLinkWithNoAccessibleTargetPathDoesNotTruncateItsTarget() {
+        val file = tmp.newFile().apply { writeText("важный текст") }
+        val remote = object : Vfs by local {
+            override fun localFile(path: String): File? = null
+            override fun stat(path: String) = local.stat(path)?.let { it.copy(isSymlink = path == file.path) }
+            override fun openWrite(path: String, size: Long): java.io.OutputStream = error("Прямая запись недопустима")
+        }
+        val editor = files(remote)
+        val stamp = editor.load(file.path, 1024).stamp
+        val error = runCatching { editor.save(file.path, "new".toByteArray(), stamp) }.exceptionOrNull()
+        assertTrue(error is IOException && error.message!!.contains("ссылк"))
+        assertEquals("важный текст", file.readText())
+    }
+
+    @Test
+    fun changingContentDuringTheTemporaryWriteWithIdenticalMetadataIsDetected() {
+        val file = tmp.newFile().apply { writeText("foo") }
+        val timestamp = file.lastModified()
+        val changing = object : Vfs by local {
+            override fun openWrite(path: String, size: Long) = object : FilterOutputStream(local.openWrite(path, size)) {
+                override fun close() {
+                    super.close()
+                    file.writeText("bar")
+                    check(file.setLastModified(timestamp))
+                }
+            }
+        }
+        val editor = files(changing)
+        val opened = editor.load(file.path, 1024)
+        assertNull(editor.save(file.path, "own".toByteArray(), opened.stamp))
+        assertEquals("bar", file.readText())
+        assertTrue(tmp.root.list()!!.none(::isLeftover))
     }
 }

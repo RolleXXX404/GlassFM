@@ -82,11 +82,7 @@ sealed interface EditorAction {
     data object Retry : EditorAction
     data object Back : EditorAction
     data object Save : EditorAction
-    data object SaveAndClose : EditorAction
-    data object SaveUtf8 : EditorAction
-    data object Discard : EditorAction
-    data object DismissAsk : EditorAction
-    data object Overwrite : EditorAction
+    data class Answer(val prompt: EditorPrompt, val reply: EditorReply) : EditorAction
     data object ToggleWrap : EditorAction
     data object ToggleFind : EditorAction
     data class Find(val query: String) : EditorAction
@@ -329,44 +325,42 @@ private fun EditorFooter(state: EditorState, text: TextFieldState, onAction: (Ed
 
 @Composable
 private fun EditorPrompts(state: EditorState, onAction: (EditorAction) -> Unit) {
-    val dismiss = { onAction(EditorAction.DismissAsk) }
-    if (state.askSave) {
-        GlassDialog(
-            title = "Сохранить изменения?",
-            onDismiss = dismiss,
-            confirm = { DialogButton("Сохранить", { onAction(EditorAction.SaveAndClose) }, accent = true) },
-            dismiss = {
-                DialogButton("Отмена", dismiss)
-                DialogButton("Не сохранять", { onAction(EditorAction.Discard) }, danger = true)
-            },
-        ) { Text("В «${state.name}» есть несохранённые правки.", color = GlassColors.TextMid) }
+    val prompt = state.prompt ?: return
+    val question = prompt.question
+    val dismiss = { onAction(EditorAction.Answer(prompt, EditorReply.CANCEL)) }
+    val confirm = { onAction(EditorAction.Answer(prompt, EditorReply.CONFIRM)) }
+    val title = when (question) {
+        EditorQuestion.SAVE_CHANGES -> "Сохранить изменения?"
+        EditorQuestion.USE_UTF8 -> "Сохранить в UTF-8?"
+        EditorQuestion.OVERWRITE -> "Файл изменён"
+        EditorQuestion.RECREATE -> "Создать файл заново?"
     }
-    if (state.askUtf8) {
-        GlassDialog(
-            title = "Сохранить в UTF-8?",
-            onDismiss = dismiss,
-            confirm = { DialogButton("Сохранить в UTF-8", { onAction(EditorAction.SaveUtf8) }, accent = true) },
-            dismiss = { DialogButton("Отмена", dismiss) },
-        ) {
-            Text(
-                "В Windows-1251 нет некоторых символов из текста. В UTF-8 они сохранятся. Старые программы могут прочитать файл неверно.",
-                color = GlassColors.TextMid,
-            )
-        }
+    val label = when (question) {
+        EditorQuestion.SAVE_CHANGES -> "Сохранить"
+        EditorQuestion.USE_UTF8 -> "Сохранить в UTF-8"
+        EditorQuestion.OVERWRITE -> "Перезаписать"
+        EditorQuestion.RECREATE -> "Создать"
     }
-    if (state.changedOnDisk) {
-        GlassDialog(
-            title = "Файл изменён",
-            onDismiss = dismiss,
-            confirm = { DialogButton("Перезаписать", { onAction(EditorAction.Overwrite) }, danger = true) },
-            dismiss = { DialogButton("Отмена", dismiss) },
-        ) {
-            Text(
-                "«${state.name}» изменили в другой программе. Если сохранить вашу версию, те правки пропадут.",
-                color = GlassColors.TextMid,
-            )
-        }
+    val message = when (question) {
+        EditorQuestion.SAVE_CHANGES -> "В «${state.name}» есть несохранённые правки."
+        EditorQuestion.USE_UTF8 -> "В Windows-1251 нет некоторых символов из текста. В UTF-8 они сохранятся. Старые программы могут прочитать файл неверно."
+        EditorQuestion.OVERWRITE -> "«${state.name}» изменили в другой программе. Если сохранить вашу версию, те правки пропадут."
+        EditorQuestion.RECREATE -> "Файла «${state.name}» больше нет в этой папке. Сохранить здесь вашу версию?"
     }
+    GlassDialog(
+        title = title,
+        onDismiss = dismiss,
+        confirm = {
+            val replacing = question == EditorQuestion.OVERWRITE
+            DialogButton(label, confirm, accent = !replacing, danger = replacing)
+        },
+        dismiss = {
+            DialogButton("Отмена", dismiss)
+            if (question == EditorQuestion.SAVE_CHANGES) {
+                DialogButton("Не сохранять", { onAction(EditorAction.Answer(prompt, EditorReply.DISCARD)) }, danger = true)
+            }
+        },
+    ) { Text(message, color = GlassColors.TextMid) }
 }
 
 /** Большой файл просматривается построчно. Нумерация не попадает в буфер обмена. */

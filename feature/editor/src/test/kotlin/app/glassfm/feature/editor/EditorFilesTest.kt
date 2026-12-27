@@ -25,7 +25,7 @@ class EditorFilesTest {
     fun saveReplacesWholeFileAndLeavesNothingBehind() {
         val f = File(tmp.root, "notes.txt").apply { writeText("старое") }
         val loaded = files.load(f.path, 1_000)
-        assertNotNull(files.save(f.path, "новое".toByteArray(), loaded.stamp, overwrite = false))
+        assertNotNull(files.save(f.path, "новое".toByteArray(), loaded.stamp))
         assertEquals("новое", f.readText())
         assertEquals(emptyList<File>(), leftovers())
     }
@@ -36,9 +36,9 @@ class EditorFilesTest {
         val loaded = files.load(f.path, 1_000)
         f.writeText("a=1\nb=2")
         f.setLastModified(f.lastModified() + 5_000)
-        assertNull(files.save(f.path, "a=3".toByteArray(), loaded.stamp, overwrite = false))
+        assertNull(files.save(f.path, "a=3".toByteArray(), loaded.stamp))
         assertEquals("чужие правки на месте", "a=1\nb=2", f.readText())
-        assertNotNull(files.save(f.path, "a=3".toByteArray(), loaded.stamp, overwrite = true))
+        assertNotNull(files.save(f.path, "a=3".toByteArray(), files.version(f.path)))
         assertEquals("a=3", f.readText())
     }
 
@@ -48,7 +48,7 @@ class EditorFilesTest {
         val link = File(tmp.root, "link.conf")
         Files.createSymbolicLink(link.toPath(), target.toPath())
         val loaded = files.load(link.path, 1_000)
-        files.save(link.path, "y".toByteArray(), loaded.stamp, overwrite = false)
+        files.save(link.path, "y".toByteArray(), loaded.stamp)
         assertTrue(Files.isSymbolicLink(link.toPath()))
         assertEquals("y", target.readText())
     }
@@ -58,7 +58,7 @@ class EditorFilesTest {
         val f = File(tmp.root, "run.sh").apply { writeText("echo 1") }
         Files.setPosixFilePermissions(f.toPath(), PosixFilePermissions.fromString("rwxr-x---"))
         val loaded = files.load(f.path, 1_000)
-        files.save(f.path, "echo 2".toByteArray(), loaded.stamp, overwrite = false)
+        files.save(f.path, "echo 2".toByteArray(), loaded.stamp)
         assertEquals("rwxr-x---", PosixFilePermissions.toString(Files.getPosixFilePermissions(f.toPath())))
     }
 

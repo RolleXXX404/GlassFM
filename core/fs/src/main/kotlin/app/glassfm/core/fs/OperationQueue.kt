@@ -68,6 +68,9 @@ class Operation internal constructor(
     @Volatile internal var summary: OpSummary? = null
     internal lateinit var job: Job
     internal val turn = CompletableDeferred<Unit>()
+    /** true только после публикации окончательного плана, включая ожидающие задачи.
+     * Существование файла ещё ничего не говорит о готовности предварительной записи. */
+    internal val journalReady = CompletableDeferred<Boolean>()
     private class Pending(val id: Long, val prompt: Prompt) {
         val answer = CompletableDeferred<Answer>()
     }
@@ -125,6 +128,7 @@ class Operation internal constructor(
     }
 
     internal fun finish(phase: OpPhase, summary: OpSummary?) {
+        journalReady.complete(false)
         this.summary = summary
         _progress.update { it.copy(phase = phase, prompt = null, promptId = 0, paused = false, bytesPerSecond = 0) }
         completion.complete(summary)
@@ -181,6 +185,7 @@ class OperationQueue(
                 // Запись ожидающей операции не занимает слот движка. При восстановлении
                 // прежняя запись остаётся до конца, вторую на неё не создаём.
                 if (kind != OpKind.RECOVERY) ticket = journal?.submit(op, plan)
+                op.journalReady.complete(ticket != null)
                 if (kind.heavy) op.turn.await()
                 op.control.update { it.copy(phase = OpPhase.PREPARING) }
                 op.control.checkpoint()

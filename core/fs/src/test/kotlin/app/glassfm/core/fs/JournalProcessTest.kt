@@ -6,7 +6,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -127,10 +126,11 @@ object JournalChild {
                 engine.copy(paths.take(3), dest.path, it)
             }
             first.progress.first { it.phase == OpPhase.WAITING }
-            queue.start(OpKind.MOVE, "перенос", OperationPlan.transfer(paths.takeLast(1), dest.path)) {
+            val queued = queue.start(OpKind.MOVE, "перенос", OperationPlan.transfer(paths.takeLast(1), dest.path)) {
                 engine.move(paths.takeLast(1), dest.path, it)
             }
-            while (JournalStore(File(root, "journal")).ids().size != 2) delay(10)
+            check(queued.journalReady.await())
+            check(queued.progress.value.phase == OpPhase.QUEUED)
             Runtime.getRuntime().halt(INTERRUPTED)
         }
         check(args[1] == "replace")

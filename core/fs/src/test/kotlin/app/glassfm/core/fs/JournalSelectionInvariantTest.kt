@@ -92,6 +92,7 @@ class JournalSelectionInvariantTest {
                         awaitCancellation()
                     }
                     assertTrue(scanning.await(8, TimeUnit.SECONDS))
+                    assertFalse(op.journalReady.isCompleted)
                     val id = store.ids().single()
                     val receipt = store.read(id).change as JournalChange.Work
                     assertTrue(receipt.waiting && receipt.sources.isEmpty())
@@ -110,6 +111,7 @@ class JournalSelectionInvariantTest {
                         queue.cancel(op.id)
                     }
                     assertNull(op.result.await())
+                    assertEquals(!cancel, op.journalReady.await())
                     assertEquals(!cancel, entered.isCompleted)
                     assertTrue(store.ids().isEmpty())
                     assertTrue(journal.pending.value.isEmpty())

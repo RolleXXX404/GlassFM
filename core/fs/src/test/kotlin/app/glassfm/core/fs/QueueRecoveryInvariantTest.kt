@@ -6,7 +6,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -75,7 +74,7 @@ class QueueRecoveryInvariantTest {
                 error("Заявка должна ждать")
             }
             val next = queue.start(OpKind.DELETE, "secret-delete") { error("Заявка должна ждать") }
-            while (store.ids().size < 3) delay(10)
+            for (op in listOf(running, waiting, next)) assertTrue(op.journalReady.await())
             assertTrue(queue.interrupted.value.isEmpty())
             val data = store.ids().map { store.read(it).change as JournalChange.Work }.sortedBy { it.order }
             assertEquals(listOf(OpKind.COMPRESS, OpKind.MOVE, OpKind.DELETE), data.map { it.kind })
@@ -103,7 +102,8 @@ class QueueRecoveryInvariantTest {
                 finish.await()
                 OpSummary()
             }
-            while (store.ids().size != 2) delay(10)
+            assertTrue(first.journalReady.await())
+            assertTrue(second.journalReady.await())
             queue.cancel(first.id)
             assertNull(first.result.await())
             started.await()
@@ -133,11 +133,10 @@ class QueueRecoveryInvariantTest {
                     starts.incrementAndGet()
                     OpSummary()
                 }
-                fun planned() = store.ids().map { store.read(it) }.firstOrNull {
+                assertTrue(task.journalReady.await())
+                val entry = store.ids().map { store.read(it) }.single {
                     (it.change as? JournalChange.Work)?.sources?.isNotEmpty() == true
                 }
-                while (planned() == null) delay(10)
-                val entry = planned()!!
                 val file = File(log, "${entry.id}.op")
                 when (case) {
                     "нет" -> assertTrue(file.delete())
@@ -368,15 +367,19 @@ class QueueRecoveryInvariantTest {
         withTimeout(30_000) {
             val queue = queue()
             val starts = AtomicInteger()
+            val entered = CompletableDeferred<Unit>()
             val accepted = List(65) {
                 queue.start(OpKind.MOVE, "номер $it") {
                     starts.incrementAndGet()
+                    entered.complete(Unit)
                     awaitCancellation()
                 }
             }
             val refused = queue.start(OpKind.COPY, "лишняя") { error("переполнение") }
             assertEquals(OpPhase.FAILED, refused.progress.value.phase)
-            while (store.ids().size < 65 || starts.get() == 0) delay(10)
+            assertFalse(refused.journalReady.await())
+            accepted.forEach { assertTrue(it.journalReady.await()) }
+            entered.await()
             assertEquals(65, store.ids().size)
             queue.control(queue.commandTarget(queue.operations.value.map { it.snapshot() }), QueueCommand.CANCEL)
             accepted.forEach { assertNull(it.result.await()) }
@@ -389,6 +392,7 @@ class QueueRecoveryInvariantTest {
                 OpSummary()
             }
             assertTrue(fail.result.await()!!.errors.isNotEmpty())
+            assertFalse(fail.journalReady.await())
             assertEquals(1, starts.get())
         }
     }

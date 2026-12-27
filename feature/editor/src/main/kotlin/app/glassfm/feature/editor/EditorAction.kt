@@ -8,6 +8,8 @@ sealed interface EditorAction {
     data object ToggleWrap : EditorAction
     data object ToggleNumbers : EditorAction
     data object ToggleSyntax : EditorAction
+    data object ToggleCodeBar : EditorAction
+    data class Code(val tool: CodeTool) : EditorAction
     data object OpenOutline : EditorAction
     data class GoToEntry(val outline: OutlineState, val index: Int) : EditorAction
     data class Jump(val line: Int, val column: Int) : EditorAction
@@ -34,6 +36,8 @@ fun EditorViewModel.onAction(a: EditorAction) {
         EditorAction.ToggleWrap -> toggleWrap()
         EditorAction.ToggleNumbers -> toggleNumbers()
         EditorAction.ToggleSyntax -> toggleSyntax()
+        EditorAction.ToggleCodeBar -> toggleCodeBar()
+        is EditorAction.Code -> editCode(a.tool)
         EditorAction.OpenOutline -> openOutline()
         is EditorAction.GoToEntry -> goToEntry(a.outline, a.index)
         is EditorAction.Jump -> jump(a.line, a.column)

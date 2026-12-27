@@ -72,6 +72,7 @@ import app.glassfm.feature.browser.WorkspaceScreen
 import app.glassfm.feature.browser.WorkspaceScrollState
 import app.glassfm.feature.browser.WsAction
 import app.glassfm.feature.browser.WsDialog
+import app.glassfm.feature.editor.CodeTool
 import app.glassfm.feature.editor.EditorAction
 import app.glassfm.feature.editor.EditorMatches
 import app.glassfm.feature.editor.EditorPrompt
@@ -215,6 +216,12 @@ private class Screen(
     fun press(key: Key) {
         scene.sendKeyEvent(KeyEvent(key = key, type = KeyEventType.KeyDown))
         scene.sendKeyEvent(KeyEvent(key = key, type = KeyEventType.KeyUp))
+        settle()
+    }
+
+    fun shortcut(key: Key, ctrl: Boolean = false, shift: Boolean = false) {
+        scene.sendKeyEvent(KeyEvent(key = key, type = KeyEventType.KeyDown, isCtrlPressed = ctrl, isShiftPressed = shift))
+        scene.sendKeyEvent(KeyEvent(key = key, type = KeyEventType.KeyUp, isCtrlPressed = ctrl, isShiftPressed = shift))
         settle()
     }
 
@@ -932,6 +939,49 @@ private fun editorFindChecks() {
     println("OK • регистр, целые слова, просмотр хвоста, выбор замены и отмена с пульта")
 }
 
+private fun codeToolChecks() {
+    val home = EditorState("index.html", loading = false)
+    var state by mutableStateOf(home)
+    val input = androidx.compose.foundation.text.input.TextFieldState("hello")
+    val actions = mutableListOf<EditorAction>()
+    Screen(320, 620) { EditorScreen(state, input, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        check(screen.contains("Угловые скобки")) { "В HTML нет панели символов" }
+        screen.tap("Угловые скобки")
+        check(actions.removeLast() == EditorAction.Code(CodeTool.ANGLES))
+        screen.press(Key.Tab)
+        screen.shortcut(Key.Tab, shift = true)
+        screen.shortcut(Key.D, ctrl = true)
+        screen.shortcut(Key.Slash, ctrl = true)
+        check(actions == listOf(CodeTool.INDENT, CodeTool.OUTDENT, CodeTool.DUPLICATE, CodeTool.COMMENT).map { EditorAction.Code(it) }) { actions }
+        actions.clear()
+        screen.tap("Меню редактора")
+        screen.tap("Панель кода")
+        check(actions.removeLast() == EditorAction.ToggleCodeBar)
+        state = home.copy(codeBar = false)
+        screen.settle()
+        check(!screen.contains("Угловые скобки"))
+        state = home.copy(findOpen = true)
+        screen.settle()
+        check(!screen.contains("Угловые скобки"))
+        state = EditorState("note.txt", loading = false)
+        screen.settle()
+        check(!screen.contains("Угловые скобки"))
+    }
+    Screen(1024, 576) {
+        CompositionLocalProvider(LocalRemoteNav provides true) {
+            EditorScreen(home, input, { actions += it }, snack())
+        }
+    }.use { screen ->
+        screen.settle()
+        screen.focus("Увеличить отступ")
+        screen.press(Key.DirectionRight)
+        screen.press(Key.Enter)
+        check(actions == listOf(EditorAction.Code(CodeTool.OUTDENT))) { actions }
+    }
+    println("OK • панель кода, ввод с клавиатуры, отключение и управление с пульта")
+}
+
 private fun editorCodeChecks() {
     val html = "<h1 id=\"sky\">Небо 🌅</h1>"
     val input = androidx.compose.foundation.text.input.TextFieldState(html)
@@ -1202,11 +1252,13 @@ internal fun checkInteractions() {
     editorPageChecks()
     editorNavigationChecks()
     editorCodeChecks()
+    codeToolChecks()
     editorFindChecks()
     encodingChecks()
     editorSaveChecks()
     editorSearchChecks()
     outlineChecks()
+    codeActionChecks()
     largeEditorChecks()
     serverChecks()
     passwordChecks()

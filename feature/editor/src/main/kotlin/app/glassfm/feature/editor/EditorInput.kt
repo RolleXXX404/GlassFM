@@ -35,7 +35,9 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import app.glassfm.core.designsystem.GlassColors
+import app.glassfm.core.designsystem.LocalRemoteNav
 import app.glassfm.core.designsystem.Spacing
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -61,6 +64,7 @@ internal fun DocumentField(state: EditorState, text: TextFieldState, editor: Foc
     val dispatch = rememberUpdatedState(onAction)
     val scope = rememberCoroutineScope()
     val part = state.page?.index ?: 0
+    val remote = LocalRemoteNav.current
     val guard = remember(part) {
         InputTransformation {
             if (changes.changeCount != 0 && EditorDocument.needsSplit(asCharSequence())) {
@@ -111,8 +115,14 @@ internal fun DocumentField(state: EditorState, text: TextFieldState, editor: Foc
                     state = text,
                     modifier = Modifier.widthIn(max = widthLimit).defaultMinSize(minWidth, minHeight).focusRequester(editor)
                         .onPreviewKeyEvent { key ->
-                            if (key.type != KeyEventType.KeyDown || !key.isCtrlPressed) return@onPreviewKeyEvent false
+                            if (key.type != KeyEventType.KeyDown || key.isAltPressed || key.isMetaPressed) return@onPreviewKeyEvent false
+                            val code = state.language != null && !state.readOnly
                             when {
+                                code && !remote && !key.isCtrlPressed && key.key == Key.Tab ->
+                                    onAction(EditorAction.Code(if (key.isShiftPressed) CodeTool.OUTDENT else CodeTool.INDENT))
+                                !key.isCtrlPressed -> return@onPreviewKeyEvent false
+                                code && key.key == Key.D -> onAction(EditorAction.Code(CodeTool.DUPLICATE))
+                                code && key.key == Key.Slash && state.language != CodeLanguage.JSON -> onAction(EditorAction.Code(CodeTool.COMMENT))
                                 key.key == Key.Y || key.key == Key.Z && key.isShiftPressed -> onAction(EditorAction.Redo)
                                 key.key == Key.Z -> onAction(EditorAction.Undo)
                                 else -> return@onPreviewKeyEvent false

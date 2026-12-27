@@ -54,10 +54,13 @@ internal class EditorSession(initial: EditorDocument) {
         return true
     }
 
-    fun applyDocument(next: EditorDocument, cursor: Int, changedUnits: Int) {
-        val window = next.covering(cursor)
-        val local = cursor - window.offset
-        remember(Frame(next, window, local, local), changedUnits)
+    fun applyDocument(next: EditorDocument, cursor: Int, changedUnits: Int, anchor: Int = cursor) {
+        if (next === document) return
+        val span = next.covering(minOf(cursor, anchor), maxOf(cursor, anchor))
+        val window = if (span.length <= EditorDocument.FIELD_LIMIT * 2 && span.lastLine - span.firstLine <= EditorDocument.FIELD_BREAKS * 2)
+            span else next.covering(cursor)
+        val start = if (window === span) anchor else cursor
+        remember(Frame(next, window, start - window.offset, cursor - window.offset), changedUnits)
     }
 
     private fun remember(next: Frame, changedUnits: Int) {

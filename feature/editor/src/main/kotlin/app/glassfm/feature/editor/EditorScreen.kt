@@ -100,6 +100,7 @@ fun EditorScreen(
         },
     ) {
         val short = maxHeight < 280.dp
+        val roomForCode = maxHeight >= 348.dp
         val narrow = maxWidth < 350.dp * LocalDensity.current.fontScale
         val saveInHeader = !state.readOnly && (!narrow || state.modified && !state.findOpen || state.saving || state.processing)
         val searchInHeader = canFind && (!narrow || !saveInHeader)
@@ -162,6 +163,13 @@ fun EditorScreen(
                         else -> DocumentField(state, text, editor, onAction)
                     }
                     GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+                }
+                if (ready && state.language != null && !state.readOnly && state.codeBar && !state.findOpen && roomForCode) {
+                    val remote = LocalRemoteNav.current
+                    CodeBar(state.language, !state.processing && !state.saving) {
+                        onAction(EditorAction.Code(it))
+                        if (!remote) editor.requestFocus()
+                    }
                 }
                 if (ready && !short) EditorFooter(state, text, onAction, openJump)
             }

@@ -95,6 +95,19 @@ internal class EditorDocument private constructor(private val blocks: List<Block
         return page(blockAt(start), blockAt(if (end > start) end - 1 else start))
     }
 
+    /** Для команд, действующих на строки, видимый край части не является переводом
+     * строки. Сначала находим края по индексу, без сборки всего документа. */
+    fun linesCovering(start: Int, end: Int): EditorPage {
+        fun line(at: Int): Int {
+            val block = blockAt(at)
+            return editorPosition(blocks[block].value, at - offsets[block], lines[block], columns[block]).line
+        }
+        val first = checkNotNull(offsetAt(line(start), 1))
+        val after = offsetAt(line(end) + 1, 1) ?: length
+        // Предыдущий разделитель задаёт вид новой строки при дублировании последней.
+        return covering((first - 2).coerceAtLeast(0), after)
+    }
+
     fun text(page: EditorPage): String =
         if (page.index == page.last) blocks[page.index].value
         else buildString(page.length) { for (i in page.index..page.last) append(blocks[i].value) }

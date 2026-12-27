@@ -50,6 +50,7 @@ data class EditorState(
     val showNumbers: Boolean = true,
     val language: CodeLanguage? = CodeLanguage.of(name),
     val syntax: Boolean = true,
+    val codeBar: Boolean = true,
     val outline: OutlineState? = null,
     val reveal: Long = 0,
     val findOpen: Boolean = false,
@@ -168,27 +169,51 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
         transform(current) {
             val next = before.replace(page, action.value) { ensureActive() }
             val cursor = page.offset + action.cursor.coerceIn(0, action.value.length)
-            Change(next, cursor, page.length + action.value.length)
+            DocumentChange(next, cursor, page.length + action.value.length)
         }
     }
 
-    private class Change(val doc: EditorDocument, val cursor: Int, val changedUnits: Int)
+    private fun applyChange(current: EditorSession, result: DocumentChange) {
+        if (result.doc === current.document) return
+        current.applyDocument(result.doc, result.cursor, result.changedUnits, result.anchor)
+        publish(current)
+    }
+
+    fun editCode(tool: CodeTool) {
+        val s = state.value
+        val language = s.language ?: return
+        if (s.processing || s.saving || s.readOnly || s.prompt != null || s.outline != null) return
+        val current = syncInput() ?: return
+        val offset = current.page.offset
+        val edit = CodeEdits(current.document, offset + current.start, offset + current.end, tool, language, "  ")
+        if (edit.large) {
+            transform(current, checkSelection = true) { edit.apply { ensureActive() } }
+        } else {
+            try {
+                applyChange(current, edit.apply())
+            } catch (e: IOException) {
+                _events.trySend(EditorEvent.Message(e.humanMessage()))
+            }
+        }
+    }
 
     /** Пока готовится массовая правка, ввод остаётся доступен. Чужую редакцию не затираем. */
-    private fun transform(current: EditorSession, prepare: suspend CoroutineScope.() -> Change) {
+    private fun transform(
+        current: EditorSession, checkSelection: Boolean = false, prepare: suspend CoroutineScope.() -> DocumentChange,
+    ) {
         val before = current.document
         val page = current.page
+        val anchor = current.start
+        val cursor = current.end
         _state.update { it.copy(processing = true) }
         viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.Default, prepare)
                 syncInput()
-                if (current.document !== before || current.page != page) {
-                    _events.trySend(EditorEvent.Message("Текст изменился — повторите действие"))
-                } else if (result.doc !== before) {
-                    current.applyDocument(result.doc, result.cursor, result.changedUnits)
-                    publish(current)
-                }
+                if (current.document !== before || current.page != page ||
+                    checkSelection && (current.start != anchor || current.end != cursor)) {
+                    _events.trySend(EditorEvent.Message("Текст или позиция изменились — повторите действие"))
+                } else applyChange(current, result)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -326,6 +351,8 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
     fun toggleNumbers() = _state.update { it.copy(showNumbers = !it.showNumbers) }
 
     fun toggleSyntax() = _state.update { it.copy(syntax = !it.syntax) }
+
+    fun toggleCodeBar() = _state.update { it.copy(codeBar = !it.codeBar) }
 
     fun openOutline() {
         val current = syncInput()
@@ -513,7 +540,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
             val source = request.doc.fullText { ensureActive() }
             val result = request.hits.replaceAll(source, request.value) { ensureActive() }
             val next = if (result == source) request.doc else EditorDocument.build(result) { ensureActive() }
-            Change(next, first, source.length + result.length)
+            DocumentChange(next, first, source.length + result.length)
         }
     }
 

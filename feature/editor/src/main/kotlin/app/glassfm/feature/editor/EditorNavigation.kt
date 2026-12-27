@@ -59,6 +59,9 @@ internal fun EditorTools(
             GlassMenuItem("Номера строк", { invoke(EditorAction.ToggleNumbers) }, GlassIcons.List, checked = state.showNumbers)
             if (state.language != null) {
                 GlassMenuItem("Подсветка кода", { invoke(EditorAction.ToggleSyntax) }, GlassIcons.Palette, checked = state.syntax)
+                if (!state.readOnly) {
+                    GlassMenuItem("Панель кода", { invoke(EditorAction.ToggleCodeBar) }, GlassIcons.Keyboard, checked = state.codeBar)
+                }
             }
             GlassMenuItem("Перенос строк", { invoke(EditorAction.ToggleWrap) }, GlassIcons.Wrap, checked = state.wrap)
         }

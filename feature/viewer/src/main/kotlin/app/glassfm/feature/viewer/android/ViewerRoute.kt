@@ -28,9 +28,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -61,7 +60,6 @@ import app.glassfm.feature.viewer.chromePadding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 /**
  * Просмотр на устройстве: экран из [ViewerScreen] плюс всё от Android — декодирование фото,
@@ -119,9 +117,9 @@ fun ViewerRoute(vm: ViewerViewModel, onEvent: (ViewerEvent) -> Unit) {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
 
-    val config = LocalConfiguration.current
-    val density = LocalDensity.current.density
-    val screenLong = (max(config.screenWidthDp, config.screenHeightDp) * density).roundToInt()
+    val windowSize = LocalWindowInfo.current.containerSize
+    // Учитываем реальную ширину окна, но не декодируем фото на каждый пиксель при изменении размера.
+    val screenLong = ((max(windowSize.width, windowSize.height).coerceIn(256, 8192) + 127) / 128) * 128
     val toggleChrome = { vm.onAction(ViewerAction.ToggleChrome) }
 
     ViewerScreen(
@@ -177,8 +175,8 @@ private fun Centered(content: @Composable () -> Unit) {
 
 @Composable
 private fun ImagePage(file: String, screenLong: Int, zoom: ZoomState, onTap: () -> Unit) {
-    var loaded by remember(file) { mutableStateOf<Result<LoadedImage>?>(null) }
-    LaunchedEffect(file) {
+    var loaded by remember(file, screenLong) { mutableStateOf<Result<LoadedImage>?>(null) }
+    LaunchedEffect(file, screenLong) {
         loaded = try {
             Result.success(Images.load(file, screenLong))
         } catch (e: CancellationException) {
@@ -187,7 +185,7 @@ private fun ImagePage(file: String, screenLong: Int, zoom: ZoomState, onTap: () 
             Result.failure(e)
         }
     }
-    DisposableEffect(file) { onDispose { loaded?.getOrNull()?.close() } }
+    DisposableEffect(file, screenLong) { onDispose { loaded?.getOrNull()?.close() } }
     when (val r = loaded) {
         null -> Centered { Spinner() }
         else -> r.fold(

@@ -18,6 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -68,6 +70,9 @@ import app.glassfm.feature.editor.EditorState
 import app.glassfm.feature.editor.TextFormat
 import app.glassfm.feature.settings.SettingsInfo
 import app.glassfm.feature.settings.SettingsScreen
+import app.glassfm.feature.viewer.PdfContent
+import app.glassfm.feature.viewer.PdfImage
+import app.glassfm.feature.viewer.PdfView
 import app.glassfm.feature.viewer.PlayerUi
 import app.glassfm.feature.viewer.SeekBar
 import kotlinx.coroutines.CoroutineScope
@@ -666,6 +671,36 @@ private fun lineViewerChecks() {
     println("OK • просмотр длинной строки сохраняет нумерацию и прокручивается до конца")
 }
 
+private fun pdfChecks() {
+    val rendered = mutableListOf<Int>()
+    val first = Size(595f, 842f)
+    val image by lazy { ImageBitmap(20, 28) }
+    val doc = PdfContent(1000, first) { index, width ->
+        check(index in 0..999 && width in 256..2400)
+        rendered += index
+        PdfImage(image, if (index % 2 == 0) first else Size(842f, 595f))
+    }
+    Screen { PdfView(doc, {}) }.use { screen ->
+        screen.settle()
+        check(screen.contains("Страница 1") && rendered.size in 1..8) { rendered }
+        screen.jumpTo(999)
+        check(screen.contains("Страница 1000")) { rendered }
+        check(rendered.none { it in 10..990 } && rendered.size <= 16) { rendered }
+    }
+    for (size in listOf(Size(1f, 1_000_000f), Size(1_000_000f, 1f))) {
+        rendered.clear()
+        val extreme = PdfContent(1000, size) { index, _ ->
+            rendered += index
+            PdfImage(image, size)
+        }
+        Screen { PdfView(extreme, {}) }.use { screen ->
+            screen.settle()
+            check(screen.contains("Страница 1") && rendered.size in 1..16) { rendered }
+        }
+    }
+    println("OK • переход к последней странице PDF из 1000 и ограничение отрисовки вытянутых страниц")
+}
+
 private fun seekChecks() {
     val seeks = mutableListOf<Long>()
     var player by mutableStateOf(PlayerUi(ready = true, durationMs = 120_000L, positionMs = 30_000L))
@@ -700,6 +735,7 @@ internal fun checkInteractions() {
     reviewChecks()
     duplicateChecks()
     seekChecks()
+    pdfChecks()
     lineViewerChecks()
     encodingChecks()
     editorSaveChecks()

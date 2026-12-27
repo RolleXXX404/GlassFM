@@ -27,7 +27,12 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import app.glassfm.feature.viewer.ImageContent
+import app.glassfm.feature.viewer.RasterBudget
+import app.glassfm.feature.viewer.openForRendering
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -36,6 +41,9 @@ import java.io.File
 import java.io.IOException
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** Закрытие декодера не задерживает переход на следующий файл. */
+internal val decoderCleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 /** Снимок на странице и то, что надо закрыть, уходя с неё (декодер областей). */
 internal class LoadedImage(val content: ImageContent, private val onClose: () -> Unit) : Closeable {
@@ -48,8 +56,10 @@ internal class LoadedImage(val content: ImageContent, private val onClose: () ->
  * масштабе — BitmapRegionDecoder из оригинала в полном разрешении.
  */
 internal object Images {
+    private val budget = RasterBudget(Runtime.getRuntime().maxMemory())
+
     /** [screenLong] — длинная сторона экрана в пикселях: основа не крупнее, чем нужно для показа целиком. */
-    suspend fun load(path: String, screenLong: Int): LoadedImage = withContext(Dispatchers.IO) {
+    suspend fun load(path: String, screenLong: Int): LoadedImage = openForRendering {
         val file = File(path)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
@@ -68,11 +78,12 @@ internal object Images {
                 }
                 // Прореживание степенью двойки — одинаково по обеим осям, как бы ни был повёрнут снимок.
                 val long = max(rawW, rawH)
-                var sample = 1
-                while (long / (sample * 2) >= screenLong * 3 / 4) sample *= 2
+                val sample = budget.sample(rawW, rawH, long, screenLong.coerceIn(1, 8192) * 3 / 4)
                 if (sample > 1) decoder.setTargetSampleSize(sample)
                 decoder.setOnPartialImageListener { true } // обрезанный файл — показать, что есть
             }
+        } catch (e: OutOfMemoryError) {
+            throw IOException("Не хватило памяти для изображения — закройте другие файлы и повторите", e)
         } catch (e: ImageDecoder.DecodeException) {
             throw IOException("Не удалось прочитать изображение — файл повреждён или формат не поддерживается", e)
         }
@@ -98,8 +109,11 @@ internal object Images {
             }
         }
         LoadedImage(ImageContent(painter, max(1, width), max(1, height), detail)) {
-            (drawable as? Animatable)?.stop()
-            regions?.let { r -> Handler(Looper.getMainLooper()).post { runCatching { r.recycle() } } }
+            if (drawable is Animatable) Handler(Looper.getMainLooper()).post {
+                drawable.stop()
+                drawable.callback = null
+            }
+            regions?.let { r -> decoderCleanup.launch { lock.withLock { runCatching { r.recycle() } } } }
         }
     }
 
@@ -129,8 +143,8 @@ internal object Images {
             raw.right.roundToInt().coerceIn(0, rawW), raw.bottom.roundToInt().coerceIn(0, rawH),
         )
         if (rect.width() <= 0 || rect.height() <= 0) return null
-        var sample = 1
-        while (oriented.width() / (sample * 2) >= widthPx) sample *= 2
+        if (widthPx <= 0) return null
+        val sample = budget.sample(rect.width(), rect.height(), oriented.width().toInt(), widthPx)
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         val tile = decoder.decodeRegion(rect, options) ?: return null
         if (orientation == ExifInterface.ORIENTATION_NORMAL || orientation == ExifInterface.ORIENTATION_UNDEFINED) return tile.asImageBitmap()

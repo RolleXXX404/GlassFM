@@ -116,11 +116,13 @@ fun ImageView(image: ImageContent, zoom: ZoomState, onTap: () -> Unit) {
 
 // ------------------------------------------------------------------ PDF
 
-/** Документ PDF: число страниц, их размеры (в пунктах) и отрисовка страницы нужной ширины. */
+class PdfImage(val bitmap: ImageBitmap, val pageSize: Size)
+
+/** Для начала прокрутки достаточно размера первой страницы. Остальные приходят по запросу. */
 class PdfContent(
     val pageCount: Int,
-    val pageSize: (Int) -> Size,
-    val render: suspend (index: Int, widthPx: Int) -> ImageBitmap?,
+    val firstPageSize: Size,
+    val render: suspend (index: Int, widthPx: Int) -> PdfImage?,
 )
 
 /**
@@ -184,17 +186,22 @@ fun PdfView(doc: PdfContent, onTap: () -> Unit, contentPadding: PaddingValues = 
 
 @Composable
 private fun PdfPage(doc: PdfContent, index: Int, width: androidx.compose.ui.unit.Dp) {
-    val size = remember(doc, index) { doc.pageSize(index) }
-    val ratio = if (size.height > 0f) size.width / size.height else 0.707f
     val px = with(LocalDensity.current) { width.roundToPx() }
     // Перерисовка — ступенями: разведение пальцами не заставляет рисовать страницу на каждый кадр.
-    val bucket = max(256, ((px / 256f).roundToInt()) * 256)
-    var bitmap by remember(doc, index) { mutableStateOf<ImageBitmap?>(null) }
+    val bucket = max(256, ((px / 256f).roundToInt()) * 256).coerceAtMost(2400)
+    var rendered by remember(doc, index) { mutableStateOf<PdfImage?>(null) }
+    val size = rendered?.pageSize ?: doc.firstPageSize
+    // Нулевая высота заставила бы LazyColumn запросить весь документ сразу.
+    // Чрезмерно высокие страницы ограничиваем возможностями разметки Compose.
+    val minimumHeight = with(LocalDensity.current) { 64.dp.toPx() }
+    val ratio = if (size.width > 0f && size.height > 0f) {
+        (size.width / size.height).coerceIn(px.coerceAtLeast(1) / 32_000f, (px / minimumHeight).coerceAtLeast(1f))
+    } else 0.707f
     var failed by remember(doc, index) { mutableStateOf(false) }
     LaunchedEffect(doc, index, bucket) {
-        delay(if (bitmap == null) 0 else 220)
+        delay(if (rendered == null) 0 else 220)
         val result = doc.render(index, bucket)
-        if (result != null) bitmap = result
+        if (result != null) rendered = result
         failed = result == null
     }
     Box(
@@ -202,8 +209,8 @@ private fun PdfPage(doc: PdfContent, index: Int, width: androidx.compose.ui.unit
             .shadow(6.dp, RoundedCornerShape(3.dp))
             .background(GlassColors.OnStage, RoundedCornerShape(3.dp)),
     ) {
-        val page = bitmap
-        if (page != null) Image(page, "Страница ${index + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+        val page = rendered
+        if (page != null) Image(page.bitmap, "Страница ${index + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         else if (failed) Box(Modifier.align(Alignment.Center)) { Message("Не удалось показать страницу ${index + 1}") }
     }
 }

@@ -1,17 +1,19 @@
 package app.glassfm.feature.viewer.android
 
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.createBitmap
 import app.glassfm.feature.viewer.PdfContent
-import kotlinx.coroutines.CoroutineScope
+import app.glassfm.feature.viewer.PdfImage
+import app.glassfm.feature.viewer.RasterBudget
+import app.glassfm.feature.viewer.openForRendering
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,65 +21,88 @@ import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
-import kotlin.math.roundToInt
 
-/**
- * PDF через системный PdfRenderer: одна открытая страница за раз (он не потокобезопасен),
- * готовые картинки страниц — в небольшом кэше, чтобы прокрутка туда-обратно не перерисовывала.
- */
-internal class PdfDocument private constructor(private val fd: ParcelFileDescriptor, private val renderer: PdfRenderer, private val sizes: List<Size>) : Closeable {
+/** Один PdfRenderer может держать только одну открытую страницу. */
+internal class PdfDocument private constructor(
+    private val renderer: PdfRenderer,
+    firstSize: Size,
+) : Closeable {
     private val lock = Mutex()
-    private val cache = LruCache<Pair<Int, Int>, ImageBitmap>(6)
+    private val budget = RasterBudget(Runtime.getRuntime().maxMemory())
+    private val cache = object : LruCache<Pair<Int, Int>, PdfImage>(budget.pdfBytes) {
+        override fun sizeOf(key: Pair<Int, Int>, value: PdfImage): Int =
+            (value.bitmap.width * value.bitmap.height * 4).coerceAtLeast(4096)
+    }
     @Volatile private var closed = false
 
-    val content = PdfContent(sizes.size, { sizes.getOrElse(it) { Size(595f, 842f) } }) { index, width -> render(index, width) }
+    val content = PdfContent(renderer.pageCount, firstSize, ::render)
 
-    private suspend fun render(index: Int, widthPx: Int): ImageBitmap? = lock.withLock {
-        // Шире 2400 пикселей не рисуем: страница A4 такой ширины — уже 24 МБ памяти.
-        val w = widthPx.coerceIn(64, 2400)
-        cache.get(index to w)?.let { return@withLock it }
+    private suspend fun render(index: Int, widthPx: Int): PdfImage? = lock.withLock {
+        if (closed) return@withLock null
+        val key = index to widthPx.coerceIn(64, 2400)
+        cache.get(key)?.let { return@withLock it }
         withContext(Dispatchers.IO) {
             if (closed) return@withContext null
-            runCatching {
+            val rendered = try {
                 renderer.openPage(index).use { page ->
-                    val h = (w * page.height.toFloat() / page.width.coerceAtLeast(1)).roundToInt().coerceAtLeast(1)
-                    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                    bitmap.eraseColor(Color.WHITE) // у страниц бывает прозрачный фон
+                    val size = budget.pdf(page.width, page.height, key.second)
+                    val bitmap = createBitmap(size.width, size.height)
+                    bitmap.eraseColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    bitmap.asImageBitmap()
+                    PdfImage(bitmap.asImageBitmap(), Size(page.width.toFloat(), page.height.toFloat()))
                 }
-            }.getOrNull()?.also { cache.put(index to w, it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: OutOfMemoryError) {
+                cache.evictAll()
+                return@withContext null
+            } catch (_: Exception) {
+                return@withContext null
+            }
+            ensureActive()
+            if (closed) return@withContext null
+            cache.put(key, rendered)
+            rendered
         }
     }
 
+    @Synchronized
     override fun close() {
+        if (closed) return
         closed = true
-        // PdfRenderer нельзя закрыть посреди страницы — после текущей отрисовки, не задерживая экран.
-        CLOSER.launch {
+        // Рендерер владеет дескриптором и закрывает его вместе с собой.
+        decoderCleanup.launch {
             lock.withLock {
+                cache.evictAll()
                 runCatching { renderer.close() }
-                runCatching { fd.close() }
             }
         }
     }
 
     companion object {
-        private val CLOSER = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-        suspend fun open(path: String): PdfDocument = withContext(Dispatchers.IO) {
+        suspend fun open(path: String): PdfDocument = openForRendering {
             val fd = ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
             val renderer = try {
                 PdfRenderer(fd)
-            } catch (e: SecurityException) {
-                fd.close()
-                throw IOException("PDF защищён паролем — откройте его в другом приложении", e)
-            } catch (e: IOException) {
-                fd.close()
-                throw IOException("Не удалось открыть PDF — файл повреждён", e)
+            } catch (e: Throwable) {
+                runCatching { fd.close() }
+                when (e) {
+                    is SecurityException -> throw IOException("PDF защищён паролем — откройте его в другом приложении", e)
+                    is IOException -> throw IOException("Не удалось открыть PDF — файл повреждён", e)
+                    else -> throw e
+                }
             }
-            // Размеры всех страниц — сразу: по ним строится прокрутка (открыть страницу — доли миллисекунды).
-            val sizes = (0 until renderer.pageCount).map { i -> renderer.openPage(i).use { Size(it.width.toFloat(), it.height.toFloat()) } }
-            PdfDocument(fd, renderer, sizes)
+            try {
+                ensureActive()
+                if (renderer.pageCount == 0) throw IOException("В документе нет страниц")
+                // Чтобы начать просмотр, нужна только пропорция первой страницы.
+                // Остальные размеры придут вместе с картинками при прокрутке.
+                val first = renderer.openPage(0).use { Size(it.width.toFloat(), it.height.toFloat()) }
+                PdfDocument(renderer, first)
+            } catch (e: Throwable) {
+                runCatching { renderer.close() }
+                throw e
+            }
         }
     }
 }

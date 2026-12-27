@@ -27,6 +27,7 @@ import app.glassfm.feature.viewer.ImageContent
 import app.glassfm.feature.viewer.ImageView
 import app.glassfm.feature.viewer.PageState
 import app.glassfm.feature.viewer.PdfContent
+import app.glassfm.feature.viewer.PdfImage
 import app.glassfm.feature.viewer.PdfView
 import app.glassfm.feature.viewer.PlayerUi
 import app.glassfm.feature.viewer.VideoView
@@ -132,7 +133,10 @@ fun viewerScenarios(): List<Pair<String, Scenario>> = listOf(
         val items = listOf(ViewerItem("$HOME/Download/Счёт №5.pdf", "Счёт №5.pdf", ViewKind.PDF))
         val ui = ViewerUi(items, 0, ready(items), canTrash = true)
         ViewerScreen(ui, {}, page = { _, _, _, _ ->
-            val doc = remember { PdfContent(3, { Size(595f, 842f) }) { index, width -> pdfPage(width.coerceAtMost(900), index) } }
+            val doc = remember {
+                val size = Size(595f, 842f)
+                PdfContent(3, size) { index, width -> PdfImage(pdfPage(width.coerceAtMost(900), index), size) }
+            }
             PdfView(doc, {}, chromePadding())
         }, snack())
     },

@@ -105,7 +105,9 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     private val paneEnv = object : PaneEnv {
         override suspend fun list(location: Location): Listing = withContext(Dispatchers.IO) {
             when (location) {
-                is Location.Folder -> Listing(env.resolver.vfsFor(location.path).list(location.path))
+                is Location.Folder -> Listing(
+                    env.resolver.vfsFor(location.path).listForDisplay(location.path, env.settings.value.folderCounts),
+                )
                 is Location.Search -> {
                     val found = env.analyzer.search(location.root, location.query, SEARCH_LIMIT + 1)
                     if (found.size > SEARCH_LIMIT) Listing(found.take(SEARCH_LIMIT), truncated = true) else Listing(found)

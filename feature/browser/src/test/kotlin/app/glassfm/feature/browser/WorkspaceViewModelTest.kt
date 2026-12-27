@@ -190,10 +190,6 @@ class WorkspaceViewModelTest {
 
     @Test
     fun `folder count preference updates rows immediately and preserves the selection`() {
-        val local = LocalVfs(countChildren = { env.settings.value.folderCounts })
-        vm = runBlocking(main) { WorkspaceViewModel(object : BrowserEnv by env {
-            override val resolver = VfsResolver { local }
-        }) }
         val ui = await("число элементов") { ready(it) && it.activePane.items!!.any { row -> row.name == "Docs" && row.childCount == 1 } }
         act(WsAction.Tap(ui.activePane.id, item("Docs")))
         env.updateSettings { it.copy(folderCounts = false) }

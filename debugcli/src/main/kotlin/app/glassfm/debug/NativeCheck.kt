@@ -69,16 +69,16 @@ object NativeCheck {
     }
 
     private fun list(c: Check, root: File) {
-        val jvm = LocalVfs(lister = null, countChildren = { true })
+        val jvm = LocalVfs()
         var compared = 0
         for (dir in Trees.dirs(root)) {
-            val payload = NativeBridge.nativeList(dir.path, true)
+            val payload = NativeBridge.nativeList(dir.path, true, 0)
             if (payload == null) {
                 c.error("NAT-001", "nativeList вернул null", location = dir.path)
                 continue
             }
             val rust = NativePayload.list(dir.path, payload).associateBy { it.name }
-            val java = jvm.list(dir.path).associateBy { it.name }
+            val java = runBlocking { jvm.listForDisplay(dir.path, true) }.associateBy { it.name }
             (java.keys - rust.keys).forEach { c.error("NAT-001", "Rust не показал «$it»", location = dir.path) }
             (rust.keys - java.keys).forEach { c.error("NAT-001", "Rust показал лишнее «$it»", location = dir.path) }
             for (name in rust.keys intersect java.keys) {
@@ -104,7 +104,7 @@ object NativeCheck {
         val big = File(root.parentFile, "big").apply { mkdirs() }
         repeat(1000) { File(big, "файл $it.txt").writeText(it.toString()) }
         val t0 = System.nanoTime()
-        val n = NativePayload.list(big.path, NativeBridge.nativeList(big.path, true).orEmpty()).size
+        val n = NativePayload.list(big.path, NativeBridge.nativeList(big.path, true, 0).orEmpty()).size
         val ms = (System.nanoTime() - t0) / 1_000_000
         c.details["list_1000_ms"] = ms
         if (n != 1000) c.error("NAT-001", "В папке 1000 файлов, Rust показал $n", location = big.path)

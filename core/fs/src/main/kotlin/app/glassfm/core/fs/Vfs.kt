@@ -23,7 +23,11 @@ interface Vfs {
     /** Идентификатор объекта для сравнения внутри одной операции. null — Vfs его не предоставляет. */
     fun fileKey(path: String): Any? = null
 
+    /** Движку нужны записи текущего каталога без подсчёта содержимого каждой папки. */
     fun list(path: String): List<FileItem>
+
+    /** Только обозреватель запрашивает счётчики. Вызывается на потоке ввода-вывода. */
+    suspend fun listForDisplay(path: String, countChildren: Boolean): List<FileItem> = list(path)
 
     /** Одна папка; ошибка, если уже есть. */
     fun mkdir(path: String)
@@ -110,6 +114,7 @@ fun interface VfsResolver {
 /** Быстрый листинг папки (Rust-ядро). null — не получилось, нужен обычный путь. */
 fun interface DirectoryLister {
     fun list(path: String, countChildren: Boolean): List<FileItem>?
+    suspend fun listForDisplay(path: String, countChildren: Boolean): List<FileItem>? = list(path, countChildren)
 }
 
 /** Аналитика и поиск по дереву. Реализация с Rust-ядром — в :core:nativebridge. */

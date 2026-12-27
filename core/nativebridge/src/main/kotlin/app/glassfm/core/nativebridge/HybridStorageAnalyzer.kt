@@ -26,21 +26,51 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.PriorityQueue
 import java.util.concurrent.atomic.AtomicLong
 
+// Листинг, поиск и анализ используют один реестр отмены. Токен 0 оставлен обычным операциям.
+private val tokens = AtomicLong(1)
+
+/**
+ * Нативный обход в отдельном потоке: при отмене корутины ядро получает сигнал и выходит
+ * при следующей проверке файла или блока данных.
+ */
+private suspend fun <T> native(
+    decode: (String) -> T,
+    block: (token: Long) -> String?,
+): T = coroutineScope {
+    val token = tokens.getAndIncrement()
+    val work = async(Dispatchers.IO) {
+        val payload = block(token)
+        currentCoroutineContext().ensureActive()
+        decode(payload ?: throw IOException("Ядро не вернуло результат обхода"))
+    }
+    try {
+        work.await()
+    } catch (e: CancellationException) {
+        NativeBridge.nativeCancel(token)
+        // await может отмениться как до старта async, так и при разборе ответа.
+        // Убираем сигнал только после завершения задачи, чтобы не потерять раннюю отмену.
+        work.invokeOnCompletion { NativeBridge.nativeForget(token) }
+        throw e
+    }
+}
+
 /** Листинг через Rust; если библиотеки нет или путь сетевой — null, и LocalVfs читает сам. */
 class NativeLister : DirectoryLister {
     override fun list(path: String, countChildren: Boolean): List<FileItem>? {
         if (!NativeBridge.isLoaded || Paths.isRemote(path)) return null
-        val payload = NativeBridge.nativeList(path, countChildren) ?: return null
+        val payload = NativeBridge.nativeList(path, countChildren, 0) ?: return null
         return NativePayload.list(path, payload)
+    }
+
+    override suspend fun listForDisplay(path: String, countChildren: Boolean): List<FileItem>? {
+        if (!NativeBridge.isLoaded || Paths.isRemote(path)) return null
+        return native({ NativePayload.list(path, it) }) { token -> NativeBridge.nativeList(path, countChildren, token) }
     }
 }
 
 /** Rust, если .so загружена; иначе тот же алгоритм на Kotlin (приложение работает и без нативки). */
 class HybridStorageAnalyzer : StorageAnalyzer {
-    // У всех экземпляров один реестр токенов в Rust.
     private companion object {
-        val tokens = AtomicLong(1)
-
         /** Как в scan.rs, больший размер, более свежая дата, затем путь по UTF-16. */
         fun rank(bytes: Long, modified: Long, path: String, other: SizedEntry): Int {
             if (bytes != other.bytes) return other.bytes.compareTo(bytes)
@@ -52,31 +82,6 @@ class HybridStorageAnalyzer : StorageAnalyzer {
     private class ScanChild(val name: String, val directory: Boolean, val modified: Long) {
         var bytes = 0L
         var files = 0L
-    }
-
-    /**
-     * Нативный обход в отдельном потоке: при отмене корутины ядро получает сигнал и выходит
-     * при следующей проверке файла или блока данных.
-     */
-    private suspend fun <T> native(
-        decode: (String) -> T,
-        block: (token: Long) -> String?,
-    ): T = coroutineScope {
-        val token = tokens.getAndIncrement()
-        val work = async(Dispatchers.IO) {
-            val payload = block(token)
-            currentCoroutineContext().ensureActive()
-            decode(payload ?: throw IOException("Ядро не вернуло результат обхода"))
-        }
-        try {
-            work.await()
-        } catch (e: CancellationException) {
-            NativeBridge.nativeCancel(token)
-            // await может отмениться как до старта async, так и при разборе ответа.
-            // Убираем сигнал только после завершения задачи, чтобы не потерять раннюю отмену.
-            work.invokeOnCompletion { NativeBridge.nativeForget(token) }
-            throw e
-        }
     }
 
     override suspend fun analyze(root: String, topFiles: Int): StorageAnalysis =

@@ -34,9 +34,10 @@ pub extern "system" fn Java_app_glassfm_core_nativebridge_NativeBridge_nativeLis
     _class: JClass<'local>,
     path: JString<'local>,
     count_children: jboolean,
+    token: jlong,
 ) -> jstring {
     let path = arg(&mut env, &path);
-    let out = list::list(Path::new(&path), count_children != 0);
+    let out = list::list(Path::new(&path), count_children != 0, &Checker::new(token));
     answer(&mut env, meta::response(out))
 }
 
@@ -312,7 +313,9 @@ mod tests {
         write(&invalid, "raw").unwrap();
         let check = Checker::new(0);
         assert_eq!(
-            list::list(&root, false).unwrap_err().kind(),
+            list::list(&root, false, &Checker::new(0))
+                .unwrap_err()
+                .kind(),
             std::io::ErrorKind::InvalidData
         );
         assert_eq!(
@@ -326,7 +329,9 @@ mod tests {
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData
         ));
         fs::remove_file(invalid).unwrap();
-        assert!(list::list(&root, false).unwrap().contains("/doc-�.txt"));
+        assert!(list::list(&root, false, &Checker::new(0))
+            .unwrap()
+            .contains("/doc-�.txt"));
         assert_eq!(
             search_paths(&root, &q("doc-"), 100, &check),
             vec![valid.to_str().unwrap()]
@@ -347,7 +352,10 @@ mod tests {
             (root.join("gone"), "!Папка не найдена"),
             (root.join("README"), "!Это не папка"),
         ] {
-            assert_eq!(meta::response(list::list(&dir, false)), err);
+            assert_eq!(
+                meta::response(list::list(&dir, false, &Checker::new(0))),
+                err
+            );
             assert_eq!(
                 meta::response(search::search(&dir, &q("*"), 10, &checker)),
                 err
@@ -371,7 +379,7 @@ mod tests {
         let root = tree("links");
         symlink(&root, root.join("loop")).unwrap();
         symlink(root.join("missing"), root.join("broken")).unwrap();
-        let records = list::list(&root, false).unwrap();
+        let records = list::list(&root, false, &Checker::new(0)).unwrap();
         assert!(records
             .split('\0')
             .any(|r| r.starts_with("dl/0/") && r.ends_with("/loop")));
@@ -424,7 +432,7 @@ mod tests {
     #[test]
     fn list_reports_types_sizes_and_counts() {
         let root = tree("list");
-        let entries = list::list(&root, true).unwrap();
+        let entries = list::list(&root, true, &Checker::new(0)).unwrap();
         let photos = entries
             .split('\0')
             .find(|e| e.ends_with("/Photos"))
@@ -436,8 +444,8 @@ mod tests {
             .unwrap();
         assert!(readme.starts_with("-/3/"));
         assert!(readme.split('/').nth(2).unwrap().parse::<i64>().unwrap() > 0);
-        assert!(list::list(&root.join("nope"), false).is_err());
-        let payload = list::list(&root.join("Photos"), false).unwrap();
+        assert!(list::list(&root.join("nope"), false, &Checker::new(0)).is_err());
+        let payload = list::list(&root.join("Photos"), false, &Checker::new(0)).unwrap();
         assert!(payload
             .split('\0')
             .any(|r| r.starts_with("d/0/") && r.ends_with("/-1/Trip")));
@@ -579,6 +587,23 @@ mod tests {
         cancel::cancel(79);
         let scan = scan::scan(&root, 10, &Checker::new(79)).unwrap();
         assert_eq!((scan.dirs, scan.files), (0, 0));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cancelled_listing_does_not_open_a_directory_or_affect_the_next_request() {
+        let root = tree("cancel-list");
+        for (token, counts) in [(281, false), (282, true)] {
+            cancel::cancel(token);
+            assert!(
+                list::list(&root.join("missing"), counts, &Checker::new(token))
+                    .unwrap()
+                    .is_empty()
+            );
+            let actual = list::list(&root, counts, &Checker::new(token)).unwrap();
+            assert!(!actual.is_empty());
+            assert_eq!(actual, list::list(&root, counts, &Checker::new(0)).unwrap());
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

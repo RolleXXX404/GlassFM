@@ -16,7 +16,7 @@ object NativeBridge {
     const val FLAG_CONTENTS = 1
     const val FLAG_HIDDEN = 2
 
-    @JvmStatic external fun nativeList(path: String, countChildren: Boolean): String?
+    @JvmStatic external fun nativeList(path: String, countChildren: Boolean, token: Long): String?
 
     @JvmStatic external fun nativeSearch(
         root: String,
@@ -32,7 +32,7 @@ object NativeBridge {
 
     @JvmStatic external fun nativeScan(root: String, topN: Int, token: Long): String?
 
-    /** Остановить обход с этим токеном (поиск или анализ). */
+    /** Остановить обход с этим токеном (листинг, поиск или анализ). */
     @JvmStatic external fun nativeCancel(token: Long)
 
     /** Забыть отмену, если корутина не успела войти в JNI или уже вышла из него. */

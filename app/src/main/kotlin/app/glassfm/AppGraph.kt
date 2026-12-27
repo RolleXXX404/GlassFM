@@ -57,7 +57,6 @@ class AppGraph(val context: Context) {
 
     val local = LocalVfs(
         lister = NativeLister(),
-        countChildren = { settings.settings.value.folderCounts },
         trashRootFor = Volumes::rootOf,
     )
     val privileged = PrivilegedVfs(shizuku)

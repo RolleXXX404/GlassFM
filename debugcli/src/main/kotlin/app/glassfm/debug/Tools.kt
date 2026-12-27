@@ -35,9 +35,9 @@ object Tools {
     fun ls(report: Report, path: String, @Suppress("UNUSED_PARAMETER") args: Args) {
         val dir = existing(path)
         report.check("ls", "Листинг ${dir.path}") { c ->
-            val vfs = LocalVfs(lister = NativeLister(), countChildren = { true })
+            val vfs = LocalVfs(lister = NativeLister())
             val t0 = System.nanoTime()
-            val items = vfs.list(dir.path)
+            val items = runBlocking { vfs.listForDisplay(dir.path, true) }
             val ms = (System.nanoTime() - t0) / 1_000_000
             c.details["engine"] = if (NativeBridge.isLoaded) "Rust" else "java.io"
             c.details["count"] = items.size

@@ -2,6 +2,8 @@ package app.glassfm.core.fs
 
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Paths
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
@@ -42,12 +44,11 @@ fun File.listLocalNames(): Array<String>? {
 }
 
 /**
- * Обычные файлы через java.io/java.nio. [lister] — быстрый листинг (Rust), [countChildren] —
- * считать ли объекты внутри папок, [trashRootFor] — где у пути корзина (корень тома).
+ * Обычные файлы через java.io/java.nio. [lister] — быстрый листинг (Rust),
+ * [trashRootFor] — где у пути корзина (корень тома).
  */
 class LocalVfs(
     private val lister: DirectoryLister? = null,
-    private val countChildren: () -> Boolean = { false },
     private val trashRootFor: (String) -> String? = Volumes::rootOf,
 ) : Vfs {
 
@@ -80,9 +81,18 @@ class LocalVfs(
         isSymlink = symlink,
     )
 
-    override fun list(path: String): List<FileItem> {
-        val counts = countChildren()
-        lister?.list(path, counts)?.let { return it }
+    override fun list(path: String): List<FileItem> =
+        lister?.list(path, false) ?: localList(path, false) {}
+
+    override suspend fun listForDisplay(path: String, countChildren: Boolean): List<FileItem> {
+        val ctx = currentCoroutineContext()
+        ctx.ensureActive()
+        val fast = lister?.listForDisplay(path, countChildren)
+        ctx.ensureActive()
+        return fast ?: localList(path, countChildren) { ctx.ensureActive() }
+    }
+
+    private inline fun localList(path: String, counts: Boolean, checkpoint: () -> Unit): List<FileItem> {
         val dir = File(path)
         val names = dir.listLocalNames() ?: throw IOException(
             when {
@@ -92,9 +102,29 @@ class LocalVfs(
             }
         )
         return names.mapNotNull { name ->
+            checkpoint()
             val item = stat(Paths.join(path, name)) ?: return@mapNotNull null
-            if (counts && item.isDirectory) item.copy(childCount = File(item.path).list()?.size ?: -1) else item
+            if (counts && item.isDirectory) item.copy(childCount = childCount(item.path, checkpoint)) else item
         }
+    }
+
+    /** Не храним все имена вложенной папки ради одного числа. */
+    private inline fun childCount(path: String, checkpoint: () -> Unit): Int = try {
+        Files.newDirectoryStream(File(path).toPath()).use { entries ->
+            var n = 0
+            for (entry in entries) {
+                if (n and 63 == 0) checkpoint()
+                if (n == Int.MAX_VALUE) return -1
+                n++
+            }
+            n
+        }
+    } catch (_: IOException) {
+        -1
+    } catch (_: DirectoryIteratorException) {
+        -1
+    } catch (_: SecurityException) {
+        -1
     }
 
     override fun mkdir(path: String) {

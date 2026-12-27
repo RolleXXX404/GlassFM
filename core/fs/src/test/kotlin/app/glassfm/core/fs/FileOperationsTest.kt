@@ -39,6 +39,25 @@ class FileOperationsTest {
     private fun p(rel: String) = File(root, rel).path
 
     @Test
+    fun `copy traverses without requesting display counters even after a counted listing`() = runTest {
+        file("src/a/b/c.txt")
+        dir("dest")
+        val requests = mutableListOf<Boolean>()
+        val local = LocalVfs(lister = DirectoryLister { _, count ->
+            requests += count
+            null // Обычное чтение с диска.
+        })
+        assertEquals(1, local.listForDisplay(p("src"), true).single().childCount)
+        val resolver = VfsResolver { local }
+        val engine = FileOperations(resolver, TrashStore(resolver, { listOf(root) }))
+        val result = engine.copy(listOf(p("src")), p("dest"), SilentControl())
+        assertTrue(result.errors.toString(), result.errors.isEmpty())
+        assertTrue(requests.size > 1)
+        assertEquals(listOf(true), requests.filter { it })
+        assertEquals("src/a/b/c.txt", File(root, "dest/src/a/b/c.txt").readText())
+    }
+
+    @Test
     fun `copy into the same folder lands next to the original`() = runTest {
         file("a.txt")
         val s = ops.copy(listOf(p("a.txt")), root, SilentControl())

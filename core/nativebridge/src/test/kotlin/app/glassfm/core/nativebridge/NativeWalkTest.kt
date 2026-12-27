@@ -69,6 +69,28 @@ class NativeWalkTest {
     }
 
     @Test
+    fun `directory counters are opt in for a panel and never leak a cancelled listing`() = runBlocking {
+        val folder = tmp.newFolder("Снимки")
+        for (i in 0 until 96) File(folder, "фото$i.jpg").writeText("$i")
+        tmp.newFile("книга.txt").writeText("строка")
+        val rust = LocalVfs(NativeLister())
+        val jvm = LocalVfs()
+        val basic = jvm.list(root).toSet()
+        assertTrue(basic.all { it.childCount == -1 })
+        assertEquals(basic, rust.list(root).toSet())
+        for (counts in listOf(false, true)) {
+            val expected = jvm.listForDisplay(root, counts)
+            assertEquals(if (counts) 96 else -1, expected.single { it.isDirectory }.childCount)
+            assertEquals(expected.toSet(), rust.listForDisplay(root, counts).toSet())
+            NativeBridge.nativeCancel(-88L)
+            assertEquals("", NativeBridge.nativeList(root, counts, -88L))
+            val retry = NativeBridge.nativeList(root, counts, -88L)!!
+            assertEquals(expected.toSet(), NativePayload.list(root, retry).toSet())
+        }
+        assertEquals(basic, rust.list(root).toSet())
+    }
+
+    @Test
     fun `native search preserves unicode flags and category rules`() = runBlocking {
         tmp.newFile("🌅.jpg").writeText("123")
         tmp.newFile("*звезда.JPG").writeText("12")

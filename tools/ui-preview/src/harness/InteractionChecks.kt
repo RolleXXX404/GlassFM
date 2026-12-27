@@ -79,7 +79,9 @@ import app.glassfm.feature.editor.EditorQuestion
 import app.glassfm.feature.editor.EditorReply
 import app.glassfm.feature.editor.EditorScreen
 import app.glassfm.feature.editor.EditorState
+import app.glassfm.feature.editor.HtmlOutline
 import app.glassfm.feature.editor.MatchOptions
+import app.glassfm.feature.editor.OutlineState
 import app.glassfm.feature.editor.ReadTarget
 import app.glassfm.feature.editor.TextFormat
 import app.glassfm.feature.settings.SettingsInfo
@@ -167,6 +169,15 @@ private class Screen(
     }
 
     fun disabled(label: String) = SemanticsProperties.Disabled in button(label).config
+
+    fun editorLayout(): androidx.compose.ui.text.TextLayoutResult {
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        val input = scene.semanticsOwners.flatMap { it.rootSemanticsNode.walk() }.first {
+            it.config.getOrNull(SemanticsActions.SetText) != null && !it.boundsInWindow.isEmpty
+        }
+        check(input.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts) == true)
+        return layouts.single()
+    }
 
     private fun passwordField() = scene.semanticsOwners.flatMap { it.rootSemanticsNode.walk() }
         .single { SemanticsProperties.Password in it.config && !it.boundsInWindow.isEmpty }
@@ -921,6 +932,57 @@ private fun editorFindChecks() {
     println("OK • регистр, целые слова, просмотр хвоста, выбор замены и отмена с пульта")
 }
 
+private fun editorCodeChecks() {
+    val html = "<h1 id=\"sky\">Небо 🌅</h1>"
+    val input = androidx.compose.foundation.text.input.TextFieldState(html)
+    val actions = mutableListOf<EditorAction>()
+    val home = EditorState("index.html", loading = false)
+    var state by mutableStateOf(home)
+    Screen(412, 800) { EditorScreen(state, input, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        val rendered = screen.editorLayout().layoutInput.text
+        check(rendered.text == html && input.text.toString() == html)
+        check(rendered.spanStyles.isNotEmpty()) { "HTML показан без подсветки" }
+        screen.tap("Меню редактора")
+        screen.tap("Подсветка кода")
+        check(actions.removeLast() == EditorAction.ToggleSyntax)
+        state = home.copy(syntax = false)
+        screen.settle()
+        check(screen.editorLayout().layoutInput.text.spanStyles.isEmpty())
+        check(input.text.toString() == html)
+        screen.tap("Меню редактора")
+        screen.tap("Структура HTML")
+        check(actions.removeLast() == EditorAction.OpenOutline)
+        val source = "<section id='a'></section>".repeat(40) + html
+        val info = OutlineState(HtmlOutline.read(source))
+        state = home.copy(outline = info)
+        screen.settle()
+        screen.type("Небо", replacing = "")
+        screen.tap("<h1> #sky · Небо 🌅")
+        check(actions.removeLast() == EditorAction.GoToEntry(info, 40))
+    }
+    val first = OutlineState(HtmlOutline.read(html))
+    Screen(1024, 576) {
+        CompositionLocalProvider(LocalRemoteNav provides true) {
+            EditorScreen(home.copy(outline = first), input, { actions += it }, snack())
+        }
+    }.use { screen ->
+        screen.settle()
+        screen.press(Key.Enter)
+        check(actions == listOf(EditorAction.GoToEntry(first, 0))) { actions }
+    }
+    val dense = "<i a='2'>X</i>".repeat(550) + "<h2 id='end'>Финиш</h2>"
+    val tail = dense.indexOf("<h2")
+    val last = androidx.compose.foundation.text.input.TextFieldState(dense, androidx.compose.ui.text.TextRange(tail))
+    Screen(360, 640) { EditorScreen(home.copy(reveal = 1), last, {}, snack()) }.use { screen ->
+        screen.settle()
+        val layout = screen.editorLayout()
+        check(layout.layoutInput.text.spanStyles.any { it.start == tail }) { "Видимый конец части остался без подсветки" }
+        check(last.text.toString() == dense && last.selection.start == tail)
+    }
+    println("OK • цвета не меняют HTML, фильтрация структуры сохраняет адрес раздела, переход с пульта")
+}
+
 private fun editorNavigationChecks() {
     val doc = app.glassfm.feature.editor.EditorDocument.build("one\n🌇two\nthree")
     val home = EditorState("page.html", loading = false, page = doc.page(0))
@@ -1139,10 +1201,12 @@ internal fun checkInteractions() {
     lineViewerChecks()
     editorPageChecks()
     editorNavigationChecks()
+    editorCodeChecks()
     editorFindChecks()
     encodingChecks()
     editorSaveChecks()
     editorSearchChecks()
+    outlineChecks()
     largeEditorChecks()
     serverChecks()
     passwordChecks()

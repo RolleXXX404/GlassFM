@@ -122,6 +122,7 @@ internal fun DocumentField(state: EditorState, text: TextFieldState, editor: Foc
                         .highlightMatches(state, vertical, scroll, minWidth) { layout.value?.invoke() },
                     scrollState = vertical,
                     inputTransformation = guard,
+                    outputTransformation = codeTransformation(state.activeLanguage, part, state.wrap, layout, vertical, scroll),
                     onTextLayout = { layout.value = it },
                     textStyle = style,
                     cursorBrush = SolidColor(GlassColors.Aqua),

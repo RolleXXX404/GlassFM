@@ -75,8 +75,10 @@ import app.glassfm.feature.editor.EditorQuestion
 import app.glassfm.feature.editor.EditorScreen
 import app.glassfm.feature.editor.EditorState
 import app.glassfm.feature.editor.GoToDialog
+import app.glassfm.feature.editor.HtmlOutline
 import app.glassfm.feature.editor.IndexedLines
 import app.glassfm.feature.editor.MatchOptions
+import app.glassfm.feature.editor.OutlineState
 import app.glassfm.feature.editor.ReadTarget
 import app.glassfm.feature.editor.TextFormat
 import app.glassfm.feature.settings.SettingsInfo
@@ -246,7 +248,7 @@ fun recoveryFilesExample(rename: Boolean = true, count: Int = 6): WorkspaceUi {
 }
 
 @androidx.compose.runtime.Composable
-private fun htmlEditorExample(replace: Boolean = false, confirm: Boolean = false, jump: Boolean = false) {
+private fun htmlEditorExample(replace: Boolean = false, confirm: Boolean = false, jump: Boolean = false, outline: Boolean = false) {
     val doc = remember {
         val source = """
             <!doctype html>
@@ -254,22 +256,33 @@ private fun htmlEditorExample(replace: Boolean = false, confirm: Boolean = false
               <head>
                 <meta charset="utf-8">
                 <title>Северное сияние</title>
+                <style>
+                  .sky { margin: 12px; }
+                </style>
               </head>
               <body>
                 <!-- Наблюдения за декабрь -->
                 <main id="gallery">
                   <h1>Зимнее небо</h1>
                   <p>Якутия, декабрь</p>
+                  <section id="north">
+                    <h2>Север</h2>
+                    <img src="sky.jpg" alt="Ночь">
+                  </section>
+                  <h2>За городом</h2>
+                  <p class="sky">01:30 · −34 °C</p>
         """.trimIndent()
-        EditorDocument.build(source + "\n" + "      <img src=\"sky.jpg\" alt=\"Сияние\">\n".repeat(34_000) + "    </main>\n  </body>\n</html>")
+        EditorDocument.build(source + "\n" + "      <img src=\"sky.jpg\" alt=\"Сияние\">\n".repeat(34_000) +
+            "    </main>\n    <footer id='contacts'>Контакты</footer>\n  </body>\n</html>")
     }
     val page = doc.page(0)
     val text = remember { androidx.compose.foundation.text.input.TextFieldState(doc.text(page), androidx.compose.ui.text.TextRange(0)) }
     val hits = remember(replace) { if (replace) EditorMatches.find(doc.fullText(), "sky.jpg") else null }
     val prompt = remember(confirm) { if (confirm) EditorPrompt(EditorQuestion.REPLACE_ALL, hits!!.count) else null }
+    val tree = remember(outline) { if (outline) OutlineState(HtmlOutline.read(doc.fullText())) else null }
     val state = EditorState("$HOME/Галерея.html", loading = false, format = TextFormat("UTF-8", false, "\n"), page = page,
         findOpen = replace, find = if (replace) "sky.jpg" else "", matches = hits, options = MatchOptions(matchCase = replace),
-        replaceOpen = replace, replacement = "aurora.webp", prompt = prompt)
+        replaceOpen = replace, replacement = "aurora.webp", prompt = prompt, outline = tree)
     EditorScreen(state, text, {}, snack())
     if (jump) GoToDialog(state, text, {}, {})
 }
@@ -644,6 +657,10 @@ fun scenarios(): List<Pair<String, Scenario>> {
             )
         },
         "editor-html" to Scenario { htmlEditorExample() },
+        "editor-structure" to Scenario { htmlEditorExample(outline = true) },
+        "editor-structure-tv" to Scenario(w = 1024, h = 576) {
+            CompositionLocalProvider(LocalRemoteNav provides true) { htmlEditorExample(outline = true) }
+        },
         "editor-go" to Scenario(w = 320, h = 620, fontScale = 1.3f) { htmlEditorExample(jump = true) },
         "editor-go-large" to Scenario(w = 1440, h = 810, density = 1f) { htmlEditorExample(jump = true) },
         "editor-replace" to Scenario { htmlEditorExample(replace = true) },

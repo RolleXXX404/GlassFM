@@ -50,10 +50,16 @@ internal fun EditorTools(
             if (offerSave) GlassMenuItem("Сохранить", { invoke(EditorAction.Save) }, GlassIcons.Save, hint = "Ctrl+S")
             if (offerFind) GlassMenuItem("Найти", { invoke(EditorAction.ToggleFind) }, GlassIcons.Search, hint = "Ctrl+F")
             GlassMenuItem("Перейти к строке", { open = false; go() }, GlassIcons.Locate, hint = "Ctrl+G")
+            if (state.language == CodeLanguage.HTML) {
+                GlassMenuItem("Структура HTML", { invoke(EditorAction.OpenOutline) }, GlassIcons.Code)
+            }
             if (!state.readOnly) {
                 GlassMenuItem("Поиск и замена", { invoke(EditorAction.ToggleReplace) }, GlassIcons.Search, hint = "Ctrl+H")
             }
             GlassMenuItem("Номера строк", { invoke(EditorAction.ToggleNumbers) }, GlassIcons.List, checked = state.showNumbers)
+            if (state.language != null) {
+                GlassMenuItem("Подсветка кода", { invoke(EditorAction.ToggleSyntax) }, GlassIcons.Palette, checked = state.syntax)
+            }
             GlassMenuItem("Перенос строк", { invoke(EditorAction.ToggleWrap) }, GlassIcons.Wrap, checked = state.wrap)
         }
     }

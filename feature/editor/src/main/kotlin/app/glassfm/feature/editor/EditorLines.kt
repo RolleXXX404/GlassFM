@@ -50,6 +50,8 @@ internal fun LineViewer(lines: List<String>, state: EditorState) {
     }
     val tint = GlassColors.Amber.copy(alpha = if (GlassColors.isDark) 0.34f else 0.23f)
     val selected = GlassColors.Aqua.copy(alpha = 0.42f)
+    val colors = codeColors()
+    val language = state.activeLanguage
     Box(if (state.wrap) Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(scroll)) {
         SelectionContainer {
             LazyColumn(state = list, contentPadding = PaddingValues(Spacing.m)) {
@@ -57,9 +59,12 @@ internal fun LineViewer(lines: List<String>, state: EditorState) {
                     val row = indexed?.row(index)
                     val line = row?.text ?: lines[index]
                     val number = if (row?.continued == true) "↳" else ((row?.line ?: index) + 1).toString()
-                    val label = remember(line, row?.start, state.matches, target, tint, selected) {
+                    val label = remember(line, row?.start, state.matches, target, tint, selected, colors, language) {
                         buildAnnotatedString {
                             append(line)
+                            if (language != null) {
+                                EditorSyntax.color(line, language) { kind, from, to -> addStyle(colors[kind], from, to) }
+                            }
                             if (row != null) {
                                 state.matches?.highlights(row.start, row.start + line.length) { from, to ->
                                     addStyle(SpanStyle(background = tint), from - row.start, to - row.start)

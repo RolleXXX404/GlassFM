@@ -85,6 +85,8 @@ fun EditorScreen(
                 event.key == Key.Escape -> onAction(EditorAction.Back)
                 event.isCtrlPressed && event.key == Key.S && canSave -> onAction(EditorAction.Save)
                 event.isCtrlPressed && event.key == Key.G && ready -> openJump()
+                event.isCtrlPressed && event.isShiftPressed && event.key == Key.O && ready && state.language == CodeLanguage.HTML ->
+                    onAction(EditorAction.OpenOutline)
                 event.isCtrlPressed && event.key == Key.F && canFind -> onAction(EditorAction.ToggleFind)
                 event.isCtrlPressed && event.key == Key.H && ready && !state.readOnly -> onAction(EditorAction.ToggleReplace)
                 event.isCtrlPressed && event.key == Key.PageDown && page != null && page.last + 1 < page.count ->
@@ -112,6 +114,7 @@ fun EditorScreen(
                     state.processing -> "Обработка текста…"
                     state.readOnly -> "Только чтение"
                     state.modified -> "Не сохранено"
+                    state.language != null -> listOfNotNull(state.language.title, state.format?.charset).joinToString(" · ")
                     else -> if (short) state.format?.label else "Текстовый файл"
                 },
                 actions = if (!ready) null else {
@@ -168,6 +171,7 @@ fun EditorScreen(
             onAction(it)
             if (!state.readOnly) editor.requestFocus()
         }
+        state.outline?.let { OutlineSheet(it, state.name, onAction) }
         EditorPrompts(state, onAction)
     }
 }

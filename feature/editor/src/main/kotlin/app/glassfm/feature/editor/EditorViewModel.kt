@@ -32,6 +32,9 @@ class EditorPrompt(val question: EditorQuestion, val count: Int = 0)
 
 class ReadTarget(val offset: Int, val row: Int, val match: Boolean = true)
 
+/** У каждого открытия свой снимок. Запоздалое нажатие не может выбрать чужой раздел. */
+class OutlineState(val data: HtmlOutline? = null, val error: String? = null)
+
 data class EditorState(
     val path: String,
     val name: String = Paths.name(path),
@@ -45,6 +48,9 @@ data class EditorState(
     val processing: Boolean = false,
     val wrap: Boolean = true,
     val showNumbers: Boolean = true,
+    val language: CodeLanguage? = CodeLanguage.of(name),
+    val syntax: Boolean = true,
+    val outline: OutlineState? = null,
     val reveal: Long = 0,
     val findOpen: Boolean = false,
     val find: String = "",
@@ -59,7 +65,9 @@ data class EditorState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val prompt: EditorPrompt? = null,
-)
+) {
+    val activeLanguage: CodeLanguage? get() = language.takeIf { syntax }
+}
 
 internal fun EditorState.afterSave(current: EditorDocument, saved: EditorDocument) =
     copy(saving = false, modified = !current.sameText(saved))
@@ -80,6 +88,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
     private var published: EditorDocument? = null
     private var searchJob: Job? = null
     private var jumpJob: Job? = null
+    private var outlineJob: Job? = null
     private class ReplaceRequest(val doc: EditorDocument, val hits: EditorMatches, val value: String)
     private var pendingReplace: ReplaceRequest? = null
 
@@ -121,6 +130,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
             )
         }
         if (changed) {
+            if (state.value.outline != null) closeOutline()
             published = current.document
             search()
         }
@@ -295,6 +305,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
         syncInput()
         val s = _state.value
         when {
+            s.outline != null -> closeOutline()
             s.prompt != null -> dismissAsk()
             s.findOpen -> toggleFind()
             s.saving || s.processing -> return
@@ -314,6 +325,59 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
 
     fun toggleNumbers() = _state.update { it.copy(showNumbers = !it.showNumbers) }
 
+    fun toggleSyntax() = _state.update { it.copy(syntax = !it.syntax) }
+
+    fun openOutline() {
+        val current = syncInput()
+        val s = state.value
+        if (s.language != CodeLanguage.HTML || s.loading || s.error != null || s.processing || s.prompt != null) return
+        val doc = current?.document
+        val lines = s.lines as? IndexedLines
+        if (doc == null && lines == null) return
+        val loading = OutlineState()
+        outlineJob?.cancel()
+        _state.update { it.copy(outline = loading) }
+        outlineJob = viewModelScope.launch {
+            val result = try {
+                val data = withContext(Dispatchers.Default) {
+                    val value = doc?.fullText { ensureActive() } ?: lines!!.source
+                    HtmlOutline.read(value) { ensureActive() }
+                }
+                OutlineState(data)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                OutlineState(error = e.humanMessage())
+            }
+            _state.update { if (it.outline === loading) it.copy(outline = result) else it }
+        }
+    }
+
+    private fun closeOutline() {
+        outlineJob?.cancel()
+        outlineJob = null
+        _state.update { it.copy(outline = null) }
+    }
+
+    fun goToEntry(outline: OutlineState, index: Int) {
+        val current = syncInput()
+        if (state.value.outline !== outline) return
+        val entry = outline.data?.entries?.getOrNull(index) ?: return
+        jumpJob?.cancel()
+        closeOutline()
+        if (current != null) reveal(current, entry.offset)
+        else {
+            val source = state.value.lines as? IndexedLines ?: return
+            _state.update { it.copy(readTarget = ReadTarget(entry.offset, source.rowAt(entry.offset), match = false)) }
+        }
+    }
+
+    private fun reveal(current: EditorSession, offset: Int) {
+        current.select(offset, offset)
+        publish(current)
+        _state.update { it.copy(reveal = it.reveal + 1) }
+    }
+
     fun jump(line: Int, column: Int) {
         val s = state.value
         if (s.loading || s.error != null || s.prompt != null || s.processing) return
@@ -322,9 +386,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
         fun invalid() { _events.trySend(EditorEvent.Message("Проверьте номер строки и столбца")) }
         if (current != null) {
             val offset = current.document.offsetAt(line, column) ?: return invalid()
-            current.select(offset, offset)
-            publish(current)
-            _state.update { it.copy(reveal = it.reveal + 1) }
+            reveal(current, offset)
         } else {
             val source = s.lines as? IndexedLines ?: return
             jumpJob = viewModelScope.launch {

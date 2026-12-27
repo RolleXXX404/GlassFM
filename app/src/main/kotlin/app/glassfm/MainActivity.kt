@@ -489,7 +489,14 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun EditorEntry(path: String, onClose: () -> Unit) {
-        val vm: EditorViewModel = viewModel(factory = viewModelFactory { initializer { EditorViewModel(graph.resolver, path) } })
+        val vm: EditorViewModel = viewModel(factory = viewModelFactory {
+            initializer {
+                val store = graph.settings
+                EditorViewModel(graph.resolver, path, store.settings.value.editor) { prefs ->
+                    store.update { it.copy(editor = prefs) }
+                }
+            }
+        })
         val state by vm.state.collectAsStateWithLifecycle()
         val snackbar = remember { SnackbarHostState() }
         LaunchedEffect(vm) {

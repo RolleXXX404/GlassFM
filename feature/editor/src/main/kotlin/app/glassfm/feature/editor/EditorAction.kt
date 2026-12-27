@@ -1,5 +1,7 @@
 package app.glassfm.feature.editor
 
+import app.glassfm.core.model.IndentMode
+
 sealed interface EditorAction {
     data object Retry : EditorAction
     data object Back : EditorAction
@@ -9,6 +11,7 @@ sealed interface EditorAction {
     data object ToggleNumbers : EditorAction
     data object ToggleSyntax : EditorAction
     data object ToggleCodeBar : EditorAction
+    data class Configure(val size: Int, val indent: IndentMode) : EditorAction
     data class Code(val tool: CodeTool) : EditorAction
     data object OpenOutline : EditorAction
     data class GoToEntry(val outline: OutlineState, val index: Int) : EditorAction
@@ -37,6 +40,7 @@ fun EditorViewModel.onAction(a: EditorAction) {
         EditorAction.ToggleNumbers -> toggleNumbers()
         EditorAction.ToggleSyntax -> toggleSyntax()
         EditorAction.ToggleCodeBar -> toggleCodeBar()
+        is EditorAction.Configure -> configure(a.size, a.indent)
         is EditorAction.Code -> editCode(a.tool)
         EditorAction.OpenOutline -> openOutline()
         is EditorAction.GoToEntry -> goToEntry(a.outline, a.index)

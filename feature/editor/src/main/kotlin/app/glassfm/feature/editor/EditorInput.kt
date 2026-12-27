@@ -83,8 +83,9 @@ internal fun DocumentField(state: EditorState, text: TextFieldState, editor: Foc
         }
     }
     val layout = remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
+    val size = state.prefs.textSize
     val style = TextStyle(
-        fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 23.sp, color = GlassColors.TextHigh,
+        fontFamily = FontFamily.Monospace, fontSize = size.sp, lineHeight = (size + 8).sp, color = GlassColors.TextHigh,
     )
     LaunchedEffect(state.reveal) {
         if (state.reveal == 0L) return@LaunchedEffect
@@ -97,12 +98,12 @@ internal fun DocumentField(state: EditorState, text: TextFieldState, editor: Foc
     }
     Row(
         Modifier.fillMaxSize().padding(
-            start = if (state.showNumbers) Spacing.xs else Spacing.l, end = Spacing.m,
+            start = if (state.prefs.showNumbers) Spacing.xs else Spacing.l, end = Spacing.m,
             top = Spacing.m, bottom = Spacing.m,
         ),
     ) {
-        if (state.showNumbers) {
-            LineGutter(state.page, text, vertical) { layout.value?.invoke() }
+        if (state.prefs.showNumbers) {
+            LineGutter(state.page, text, vertical, size) { layout.value?.invoke() }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val minWidth = maxWidth
@@ -188,11 +189,13 @@ private fun Modifier.highlightMatches(
 /** Рисуем только номера видимых строк. Размеры берём у самого поля, включая
  * текущий шрифт, переносы, прокрутку и высоту составных символов. */
 @Composable
-private fun LineGutter(page: EditorPage?, text: TextFieldState, scroll: ScrollState, result: () -> TextLayoutResult?) {
+private fun LineGutter(
+    page: EditorPage?, text: TextFieldState, scroll: ScrollState, textSize: Int, result: () -> TextLayoutResult?,
+) {
     val digits = (page?.lastLine ?: 1).toString().length.coerceAtLeast(2)
     val measure = rememberTextMeasurer(cacheSize = 100)
-    val numberStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-    val pixels = remember(measure, digits) { measure.measure("0".repeat(digits), numberStyle).size.width }
+    val numberStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = (textSize - 3).coerceIn(10, 18).sp)
+    val pixels = remember(measure, digits, numberStyle) { measure.measure("0".repeat(digits), numberStyle).size.width }
     val width = with(LocalDensity.current) { pixels.toDp() } + Spacing.m
     val muted = GlassColors.TextLow
     val accent = GlassColors.Aqua

@@ -38,8 +38,10 @@ internal fun LineViewer(lines: List<String>, state: EditorState) {
     val scroll = rememberScrollState()
     val list = rememberLazyListState()
     val target = state.readTarget
-    val targetLayout = remember(target, state.wrap) { mutableStateOf<TextLayoutResult?>(null) }
-    LaunchedEffect(target, state.wrap) {
+    val size = state.prefs.textSize
+    val height = (size + 8).sp
+    val targetLayout = remember(target, state.wrap, size, state.prefs.showNumbers) { mutableStateOf<TextLayoutResult?>(null) }
+    LaunchedEffect(targetLayout) {
         if (target == null || indexed == null) return@LaunchedEffect
         val row = indexed.row(target.row)
         list.scrollToItem(target.row)
@@ -78,16 +80,17 @@ internal fun LineViewer(lines: List<String>, state: EditorState) {
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                        if (state.showNumbers) DisableSelection {
+                        if (state.prefs.showNumbers) DisableSelection {
                             Text(
                                 number.padStart(digits), fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp, lineHeight = 21.sp, color = if (target?.row == index) GlassColors.Aqua else GlassColors.TextLow,
+                                fontSize = (size - 2).coerceIn(10, 18).sp, lineHeight = height,
+                                color = if (target?.row == index) GlassColors.Aqua else GlassColors.TextLow,
                             )
                         }
                         val focused = target?.row == index
                         key(if (focused) targetLayout else null) {
                             Text(
-                                label, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 21.sp,
+                                label, fontFamily = FontFamily.Monospace, fontSize = size.sp, lineHeight = height,
                                 softWrap = state.wrap, onTextLayout = { if (focused) targetLayout.value = it },
                             )
                         }

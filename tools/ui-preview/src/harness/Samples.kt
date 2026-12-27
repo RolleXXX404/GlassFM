@@ -33,6 +33,8 @@ import app.glassfm.core.fs.RecoveryFile
 import app.glassfm.core.fs.RecoveryNotice
 import app.glassfm.core.fs.Transfer
 import app.glassfm.core.model.AppSettings
+import app.glassfm.core.model.EditorPrefs
+import app.glassfm.core.model.IndentMode
 import app.glassfm.core.model.Bookmark
 import app.glassfm.core.model.DateFilter
 import app.glassfm.core.model.FileCategory
@@ -68,6 +70,7 @@ import app.glassfm.feature.browser.IncomingShare
 import app.glassfm.feature.browser.WorkspaceScreen
 import app.glassfm.feature.browser.WorkspaceUi
 import app.glassfm.feature.browser.WsDialog
+import app.glassfm.feature.editor.EditorAppearance
 import app.glassfm.feature.editor.EditorDocument
 import app.glassfm.feature.editor.EditorMatches
 import app.glassfm.feature.editor.EditorPrompt
@@ -248,7 +251,10 @@ fun recoveryFilesExample(rename: Boolean = true, count: Int = 6): WorkspaceUi {
 }
 
 @androidx.compose.runtime.Composable
-private fun htmlEditorExample(replace: Boolean = false, confirm: Boolean = false, jump: Boolean = false, outline: Boolean = false) {
+private fun htmlEditorExample(
+    replace: Boolean = false, confirm: Boolean = false, jump: Boolean = false, outline: Boolean = false,
+    prefs: EditorPrefs = EditorPrefs(), appearance: Boolean = false,
+) {
     val doc = remember {
         val source = """
             <!doctype html>
@@ -282,9 +288,10 @@ private fun htmlEditorExample(replace: Boolean = false, confirm: Boolean = false
     val tree = remember(outline) { if (outline) OutlineState(HtmlOutline.read(doc.fullText())) else null }
     val state = EditorState("$HOME/Галерея.html", loading = false, format = TextFormat("UTF-8", false, "\n"), page = page,
         findOpen = replace, find = if (replace) "sky.jpg" else "", matches = hits, options = MatchOptions(matchCase = replace),
-        replaceOpen = replace, replacement = "aurora.webp", prompt = prompt, outline = tree)
+        replaceOpen = replace, replacement = "aurora.webp", prompt = prompt, outline = tree, prefs = prefs)
     EditorScreen(state, text, {}, snack())
     if (jump) GoToDialog(state, text, {}, {})
+    if (appearance) EditorAppearance(prefs, {}, {})
 }
 
 fun scenarios(): List<Pair<String, Scenario>> {
@@ -657,6 +664,17 @@ fun scenarios(): List<Pair<String, Scenario>> {
             )
         },
         "editor-html" to Scenario { htmlEditorExample() },
+        "editor-appearance" to Scenario(w = 320, h = 620, fontScale = 1.3f) {
+            htmlEditorExample(prefs = EditorPrefs(textSize = 19, indent = IndentMode.FOUR), appearance = true)
+        },
+        "editor-appearance-tv" to Scenario(w = 1024, h = 576) {
+            CompositionLocalProvider(LocalRemoteNav provides true) {
+                htmlEditorExample(prefs = EditorPrefs(textSize = 21, indent = IndentMode.TAB), appearance = true)
+            }
+        },
+        "editor-zoom" to Scenario(w = 320, h = 620, fontScale = 1.3f) {
+            htmlEditorExample(prefs = EditorPrefs(textSize = EditorPrefs.MAX_SIZE))
+        },
         "editor-structure" to Scenario { htmlEditorExample(outline = true) },
         "editor-structure-tv" to Scenario(w = 1024, h = 576) {
             CompositionLocalProvider(LocalRemoteNav provides true) { htmlEditorExample(outline = true) }
@@ -687,10 +705,10 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "editor-narrow" to Scenario(w = 320, h = 590, fontScale = 1.3f) {
             val value = remember { editorText() }
             EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, format = TextFormat("UTF-8", false, "\n"),
-                wrap = false, findOpen = true, find = "о", matches = remember { EditorMatches.find(value.text.toString(), "о") }), value, {}, snack())
+                prefs = EditorPrefs(wrap = false), findOpen = true, find = "о", matches = remember { EditorMatches.find(value.text.toString(), "о") }), value, {}, snack())
         },
         "editor-large" to Scenario(w = 760, h = 380) {
-            EditorScreen(EditorState("$HOME/заметки об отпуске.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), wrap = false),
+            EditorScreen(EditorState("$HOME/заметки об отпуске.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), prefs = EditorPrefs(wrap = false)),
                 remember { editorText() }, {}, snack())
         },
         "names-unicode" to Scenario {
@@ -700,11 +718,11 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "editor-long-line" to Scenario(w = 360, h = 720) {
             val rows = remember { app.glassfm.feature.editor.IndexedLines.build("Начало файла\n" + "Отчёт🌅 ".repeat(1200) + "\nПродолжение") }
             EditorScreen(EditorState("$HOME/Отчёт.txt", loading = false, format = TextFormat("UTF-8", false, "\n"), readOnly = true,
-                wrap = false, lines = rows), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
+                lines = rows), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
         },
         "editor-read" to Scenario {
             EditorScreen(EditorState("$HOME/events.log", loading = false, format = TextFormat("UTF-8", false, "\n"), readOnly = true,
-                wrap = false, lines = List(450) { "Обработка изображения $it" }), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
+                lines = List(450) { "Обработка изображения $it" }), remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack())
         },
         "editor-ask" to Scenario(w = 320, h = 640, fontScale = 1.25f) {
             EditorScreen(EditorState("$HOME/Заметки.txt", loading = false, prompt = EditorPrompt(EditorQuestion.SAVE_CHANGES), modified = true), remember { editorText() }, {}, snack())

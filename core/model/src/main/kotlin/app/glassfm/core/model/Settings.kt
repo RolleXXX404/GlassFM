@@ -39,6 +39,7 @@ data class AppSettings(
     val gyroHighlights: Boolean = true,
     /** Локальные файлы по полному пути. Закладки папок хранятся отдельно. */
     val favoriteFiles: Set<String> = emptySet(),
+    val editor: EditorPrefs = EditorPrefs(),
 )
 
 /** Состояние вкладок между запусками: только папки, без поиска и подборок. */

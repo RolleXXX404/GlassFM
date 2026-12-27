@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.glassfm.core.fs.VfsResolver
 import app.glassfm.core.fs.humanMessage
+import app.glassfm.core.model.EditorPrefs
+import app.glassfm.core.model.IndentMode
 import app.glassfm.core.model.Paths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -46,11 +48,8 @@ data class EditorState(
     val modified: Boolean = false,
     val saving: Boolean = false,
     val processing: Boolean = false,
-    val wrap: Boolean = true,
-    val showNumbers: Boolean = true,
+    val prefs: EditorPrefs = EditorPrefs(),
     val language: CodeLanguage? = CodeLanguage.of(name),
-    val syntax: Boolean = true,
-    val codeBar: Boolean = true,
     val outline: OutlineState? = null,
     val reveal: Long = 0,
     val findOpen: Boolean = false,
@@ -67,7 +66,8 @@ data class EditorState(
     val canRedo: Boolean = false,
     val prompt: EditorPrompt? = null,
 ) {
-    val activeLanguage: CodeLanguage? get() = language.takeIf { syntax }
+    val wrap: Boolean get() = if (readOnly) prefs.wrapReadOnly else prefs.wrap
+    val activeLanguage: CodeLanguage? get() = language.takeIf { prefs.syntax }
 }
 
 internal fun EditorState.afterSave(current: EditorDocument, saved: EditorDocument) =
@@ -79,8 +79,11 @@ sealed interface EditorEvent {
 }
 
 /** Текстовый редактор: правка до [EDIT_LIMIT], просмотр до [VIEW_LIMIT]. */
-class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewModel() {
-    private val _state = MutableStateFlow(EditorState(path))
+class EditorViewModel(
+    resolver: VfsResolver, path: String, initialPrefs: EditorPrefs = EditorPrefs(),
+    private val onPreferences: (EditorPrefs) -> Unit = {},
+) : ViewModel() {
+    private val _state = MutableStateFlow(EditorState(path, prefs = initialPrefs.checked()))
     val state: StateFlow<EditorState> = _state.asStateFlow()
     val text = TextFieldState()
     private val _events = Channel<EditorEvent>(Channel.BUFFERED)
@@ -185,7 +188,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
         if (s.processing || s.saving || s.readOnly || s.prompt != null || s.outline != null) return
         val current = syncInput() ?: return
         val offset = current.page.offset
-        val edit = CodeEdits(current.document, offset + current.start, offset + current.end, tool, language, "  ")
+        val edit = CodeEdits(current.document, offset + current.start, offset + current.end, tool, language, s.prefs.indent.text)
         if (edit.large) {
             transform(current, checkSelection = true) { edit.apply { ensureActive() } }
         } else {
@@ -243,7 +246,7 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
                 }
                 if (bytes.size > EDIT_LIMIT) {
                     val lines = withContext(Dispatchers.Default) { IndexedLines.build(decoded) { ensureActive() } }
-                    _state.update { it.copy(loading = false, readOnly = true, format = format, lines = lines, wrap = false) }
+                    _state.update { it.copy(loading = false, readOnly = true, format = format, lines = lines) }
                 } else {
                     val doc = withContext(Dispatchers.Default) { EditorDocument.build(decoded) { ensureActive() } }
                     val current = EditorSession(doc)
@@ -346,13 +349,25 @@ class EditorViewModel(private val resolver: VfsResolver, path: String) : ViewMod
         _state.update { it.copy(prompt = null) }
     }
 
-    fun toggleWrap() = _state.update { it.copy(wrap = !it.wrap) }
+    private fun preferences(change: EditorPrefs.() -> EditorPrefs) {
+        val before = state.value.prefs
+        val next = before.change().checked()
+        if (next == before) return
+        _state.update { it.copy(prefs = next) }
+        onPreferences(next)
+    }
 
-    fun toggleNumbers() = _state.update { it.copy(showNumbers = !it.showNumbers) }
+    fun configure(size: Int, mode: IndentMode) = preferences { copy(textSize = size, indent = mode) }
 
-    fun toggleSyntax() = _state.update { it.copy(syntax = !it.syntax) }
+    fun toggleWrap() = preferences {
+        if (state.value.readOnly) copy(wrapReadOnly = !wrapReadOnly) else copy(wrap = !wrap)
+    }
 
-    fun toggleCodeBar() = _state.update { it.copy(codeBar = !it.codeBar) }
+    fun toggleNumbers() = preferences { copy(showNumbers = !showNumbers) }
+
+    fun toggleSyntax() = preferences { copy(syntax = !syntax) }
+
+    fun toggleCodeBar() = preferences { copy(codeBar = !codeBar) }
 
     fun openOutline() {
         val current = syncInput()

@@ -132,6 +132,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
             trashRetentionDays = p[TRASH_DAYS] ?: d.trashRetentionDays,
             restoreTabs = p[RESTORE_TABS] ?: d.restoreTabs,
             builtInEditor = p[BUILTIN_EDITOR] ?: d.builtInEditor,
+            editor = EditorPreferences.read(p),
             builtInViewer = p[BUILTIN_VIEWER] ?: d.builtInViewer,
             folderCounts = p[FOLDER_COUNTS] ?: d.folderCounts,
             verifyCopies = p[VERIFY_COPIES] ?: d.verifyCopies,
@@ -160,6 +161,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         p[TRASH_DAYS] = s.trashRetentionDays
         p[RESTORE_TABS] = s.restoreTabs
         p[BUILTIN_EDITOR] = s.builtInEditor
+        EditorPreferences.write(p, s.editor)
         p[BUILTIN_VIEWER] = s.builtInViewer
         p[FOLDER_COUNTS] = s.folderCounts
         p[VERIFY_COPIES] = s.verifyCopies

@@ -52,6 +52,8 @@ import app.glassfm.core.fs.OpPhase
 import app.glassfm.core.fs.OpProgress
 import app.glassfm.core.fs.Prompt
 import app.glassfm.core.model.AppSettings
+import app.glassfm.core.model.EditorPrefs
+import app.glassfm.core.model.IndentMode
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.Location
 import app.glassfm.core.model.Protocol
@@ -73,6 +75,7 @@ import app.glassfm.feature.browser.WorkspaceScrollState
 import app.glassfm.feature.browser.WsAction
 import app.glassfm.feature.browser.WsDialog
 import app.glassfm.feature.editor.CodeTool
+import app.glassfm.feature.editor.EditorAppearance
 import app.glassfm.feature.editor.EditorAction
 import app.glassfm.feature.editor.EditorMatches
 import app.glassfm.feature.editor.EditorPrompt
@@ -939,6 +942,47 @@ private fun editorFindChecks() {
     println("OK • регистр, целые слова, просмотр хвоста, выбор замены и отмена с пульта")
 }
 
+private fun editorAppearanceChecks() {
+    val home = EditorState("index.html", loading = false)
+    var state by mutableStateOf(home)
+    val cursor = androidx.compose.ui.text.TextRange(4, 1)
+    val input = androidx.compose.foundation.text.input.TextFieldState("hello", cursor)
+    val actions = mutableListOf<EditorAction>()
+    Screen(320, 620) { EditorScreen(state, input, { actions += it }, snack()) }.use { screen ->
+        screen.settle()
+        val original = screen.editorLayout().layoutInput.style.fontSize
+        screen.tap("Меню редактора")
+        screen.tap("Шрифт и отступы")
+        screen.tap("A+")
+        screen.tap("4 пробела")
+        screen.tap("Отмена")
+        check(actions.isEmpty() && screen.editorLayout().layoutInput.style.fontSize == original)
+        screen.tap("Меню редактора")
+        screen.tap("Шрифт и отступы")
+        screen.tap("A+")
+        screen.tap("4 пробела")
+        screen.tap("Применить")
+        check(actions == listOf(EditorAction.Configure(16, IndentMode.FOUR))) { actions }
+        state = home.copy(prefs = EditorPrefs(textSize = 16, indent = IndentMode.FOUR))
+        screen.settle()
+        check(screen.editorLayout().layoutInput.style.fontSize.value == 16f)
+        check(input.text.toString() == "hello" && input.selection == cursor)
+    }
+    Screen(1024, 576) {
+        CompositionLocalProvider(LocalRemoteNav provides true) {
+            EditorAppearance(EditorPrefs(textSize = EditorPrefs.MAX_SIZE), {}, { actions += it })
+        }
+    }.use { screen ->
+        screen.settle()
+        check(screen.disabled("A+"))
+        screen.press(Key.Enter)
+        check(!screen.disabled("A+"))
+        screen.tap("Применить")
+        check(actions.last() == EditorAction.Configure(EditorPrefs.MAX_SIZE - 1, IndentMode.TWO))
+    }
+    println("OK • изменение и отмена размера текста, отступы, выделение и управление с пульта")
+}
+
 private fun codeToolChecks() {
     val home = EditorState("index.html", loading = false)
     var state by mutableStateOf(home)
@@ -958,7 +1002,7 @@ private fun codeToolChecks() {
         screen.tap("Меню редактора")
         screen.tap("Панель кода")
         check(actions.removeLast() == EditorAction.ToggleCodeBar)
-        state = home.copy(codeBar = false)
+        state = home.copy(prefs = EditorPrefs(codeBar = false))
         screen.settle()
         check(!screen.contains("Угловые скобки"))
         state = home.copy(findOpen = true)
@@ -996,7 +1040,7 @@ private fun editorCodeChecks() {
         screen.tap("Меню редактора")
         screen.tap("Подсветка кода")
         check(actions.removeLast() == EditorAction.ToggleSyntax)
-        state = home.copy(syntax = false)
+        state = home.copy(prefs = EditorPrefs(syntax = false))
         screen.settle()
         check(screen.editorLayout().layoutInput.text.spanStyles.isEmpty())
         check(input.text.toString() == html)
@@ -1109,7 +1153,7 @@ private fun editorPageChecks() {
 private fun lineViewerChecks() {
     val rows = app.glassfm.feature.editor.IndexedLines.build("Начало\n" + "Ж".repeat(160_000) + "\nКонец файла")
     val state = EditorState("$HOME/events.log", loading = false, readOnly = true,
-        format = TextFormat("UTF-8", false, "\n"), wrap = false, lines = rows)
+        format = TextFormat("UTF-8", false, "\n"), lines = rows)
     Screen {
         EditorScreen(
             state, androidx.compose.runtime.remember { androidx.compose.foundation.text.input.TextFieldState() }, {}, snack(),
@@ -1253,12 +1297,14 @@ internal fun checkInteractions() {
     editorNavigationChecks()
     editorCodeChecks()
     codeToolChecks()
+    editorAppearanceChecks()
     editorFindChecks()
     encodingChecks()
     editorSaveChecks()
     editorSearchChecks()
     outlineChecks()
     codeActionChecks()
+    editorPrefsChecks()
     largeEditorChecks()
     serverChecks()
     passwordChecks()

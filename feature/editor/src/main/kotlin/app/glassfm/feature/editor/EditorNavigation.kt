@@ -40,6 +40,7 @@ internal fun EditorTools(
     state: EditorState, onAction: (EditorAction) -> Unit, go: () -> Unit, offerFind: Boolean, offerSave: Boolean,
 ) {
     var open by remember { mutableStateOf(false) }
+    var appearance by remember(state.path) { mutableStateOf(false) }
     fun invoke(action: EditorAction) {
         open = false
         onAction(action)
@@ -56,15 +57,20 @@ internal fun EditorTools(
             if (!state.readOnly) {
                 GlassMenuItem("Поиск и замена", { invoke(EditorAction.ToggleReplace) }, GlassIcons.Search, hint = "Ctrl+H")
             }
-            GlassMenuItem("Номера строк", { invoke(EditorAction.ToggleNumbers) }, GlassIcons.List, checked = state.showNumbers)
+            GlassMenuItem("Шрифт и отступы", { open = false; appearance = true }, GlassIcons.Text)
+            GlassMenuItem("Номера строк", { invoke(EditorAction.ToggleNumbers) }, GlassIcons.List, checked = state.prefs.showNumbers)
             if (state.language != null) {
-                GlassMenuItem("Подсветка кода", { invoke(EditorAction.ToggleSyntax) }, GlassIcons.Palette, checked = state.syntax)
+                GlassMenuItem("Подсветка кода", { invoke(EditorAction.ToggleSyntax) }, GlassIcons.Palette, checked = state.prefs.syntax)
                 if (!state.readOnly) {
-                    GlassMenuItem("Панель кода", { invoke(EditorAction.ToggleCodeBar) }, GlassIcons.Keyboard, checked = state.codeBar)
+                    GlassMenuItem("Панель кода", { invoke(EditorAction.ToggleCodeBar) }, GlassIcons.Keyboard, checked = state.prefs.codeBar)
                 }
             }
             GlassMenuItem("Перенос строк", { invoke(EditorAction.ToggleWrap) }, GlassIcons.Wrap, checked = state.wrap)
         }
+    }
+    if (appearance) EditorAppearance(state.prefs, { appearance = false }) {
+        appearance = false
+        onAction(it)
     }
 }
 

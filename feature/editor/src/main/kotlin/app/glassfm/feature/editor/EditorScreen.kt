@@ -164,7 +164,7 @@ fun EditorScreen(
                     }
                     GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
                 }
-                if (ready && state.language != null && !state.readOnly && state.codeBar && !state.findOpen && roomForCode) {
+                if (ready && state.language != null && !state.readOnly && state.prefs.codeBar && !state.findOpen && roomForCode) {
                     val remote = LocalRemoteNav.current
                     CodeBar(state.language, !state.processing && !state.saving) {
                         onAction(EditorAction.Code(it))

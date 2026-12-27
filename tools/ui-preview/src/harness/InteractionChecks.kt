@@ -61,6 +61,8 @@ import app.glassfm.feature.browser.WsAction
 import app.glassfm.feature.browser.WsDialog
 import app.glassfm.feature.settings.SettingsInfo
 import app.glassfm.feature.settings.SettingsScreen
+import app.glassfm.feature.viewer.PlayerUi
+import app.glassfm.feature.viewer.SeekBar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -132,6 +134,10 @@ private class Screen(
     }
 
     fun disabled(label: String) = SemanticsProperties.Disabled in button(label).config
+
+    fun seekSlider(): SemanticsNode = scene.semanticsOwners.flatMap { it.rootSemanticsNode.walk() }.first {
+        it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null && !it.boundsInWindow.isEmpty
+    }
 
     fun focus(label: String) {
         check(button(label).config.getOrNull(SemanticsActions.RequestFocus)?.action?.invoke() == true)
@@ -614,6 +620,31 @@ private fun duplicateChecks() {
     println("OK • выбор копий, отдельное подтверждение и начальный фокус на отмене с пульта")
 }
 
+private fun seekChecks() {
+    val seeks = mutableListOf<Long>()
+    var player by mutableStateOf(PlayerUi(ready = true, durationMs = 120_000L, positionMs = 30_000L))
+    Screen(560, 140) {
+        SeekBar(player, { ms ->
+            seeks += ms
+            player = player.copy(positionMs = ms)
+        })
+    }.use { screen ->
+        fun position() = screen.seekSlider().config[SemanticsProperties.ProgressBarRangeInfo].current
+        screen.settle()
+        check(position() == 0.25f)
+        player = player.copy(positionMs = 90_000L)
+        screen.settle()
+        check(position() == 0.75f && seeks.isEmpty())
+        screen.tap(screen.seekSlider().boundsInWindow.center)
+        check(seeks.single() in 59_000L..61_000L) { "Перемотка: $seeks" }
+        player = PlayerUi()
+        screen.settle()
+        screen.tap(screen.seekSlider().boundsInWindow.center)
+        check(seeks.size == 1 && position() == 0f)
+    }
+    println("OK • позиция плеера обновляется без лишней перемотки, касание меняет её один раз")
+}
+
 internal fun checkInteractions() {
     frameDispatcherChecks()
     storageChecks()
@@ -622,6 +653,7 @@ internal fun checkInteractions() {
     incomingChecks()
     reviewChecks()
     duplicateChecks()
+    seekChecks()
     serverChecks()
     passwordChecks()
     reflectionChecks()

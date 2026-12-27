@@ -53,7 +53,7 @@ Glass FM пишет копию под временным именем и про�
 
 ## Сборка APK
 
-Нужны JDK 21, Android SDK 37, NDK `29.0.14206865` и Rust с `rustup`. [Подготовка окружения и варианты сборки](docs/build.md)
+Нужны JDK 21, Android SDK 37.2, NDK `29.0.14206865` и Rust с `rustup`. [Подготовка окружения и варианты сборки](docs/build.md)
 
 ```sh
 git clone https://github.com/RolleXXX404/GlassFM.git

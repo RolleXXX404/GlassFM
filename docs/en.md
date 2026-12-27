@@ -52,7 +52,7 @@ Use the arrow keys to move focus, **OK** to open and a long press on **OK** to s
 
 ## Build an APK
 
-Install JDK 21, Android SDK 37, NDK `29.0.14206865` and Rust with `rustup`. Set `ANDROID_HOME` to your SDK directory or specify `sdk.dir` in `local.properties`.
+Install JDK 21, Android SDK 37.2, NDK `29.0.14206865` and Rust with `rustup`. Set `ANDROID_HOME` to your SDK directory or specify `sdk.dir` in `local.properties`.
 
 ```sh
 git clone https://github.com/RolleXXX404/GlassFM.git

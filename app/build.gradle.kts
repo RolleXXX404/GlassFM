@@ -6,7 +6,9 @@ plugins {
 
 android {
     namespace = "app.glassfm"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
     // Иначе AGP попытается скачать свой NDK (только x86_64) для strip нативных библиотек.
     ndkVersion = "29.0.14206865"
 

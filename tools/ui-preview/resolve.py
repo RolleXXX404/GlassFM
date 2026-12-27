@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Мини-резолвер Maven/Gradle module metadata для JVM (desktop) варианта.
 Скачивает jar-ы корневых артефактов и их runtime-зависимостей в ./libs."""
-import json, os, sys, urllib.request, re
+import hashlib, http.client, json, os, sys, re
 from xml.etree import ElementTree as ET
 
-REPOS = ["https://repo1.maven.org/maven2", "https://maven.google.com"]
+connections = {}
 BASE = os.environ.get("UI_PREVIEW_CACHE", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache"))
 CACHE = os.path.join(BASE, "http")
 LIBS = os.path.join(BASE, "libs")
@@ -16,16 +16,29 @@ def fetch(path):
         with open(local, "rb") as f:
             data = f.read()
         return None if data == b"__404__" else data
-    for r in REPOS:
+    # Повторно используем соединение. Тайм-аут не должен навсегда стать «404» в кэше.
+    google = path.startswith(("androidx/", "android/arch/", "com/android/", "com/google/android/"))
+    host, prefix = ("dl.google.com", "/dl/android/maven2/") if google else ("repo.maven.apache.org", "/maven2/")
+    for attempt in range(3):
         try:
-            with urllib.request.urlopen(f"{r}/{path}", timeout=60) as resp:
-                data = resp.read()
-                with open(local, "wb") as f: f.write(data)
-                return data
-        except Exception:
-            continue
-    with open(local, "wb") as f: f.write(b"__404__")
-    return None
+            if host not in connections:
+                connections[host] = http.client.HTTPSConnection(host, timeout=60)
+            conn = connections[host]
+            conn.request("GET", prefix + path)
+            with conn.getresponse() as response:
+                data = response.read()
+                if response.status not in (200, 404):
+                    raise OSError(f"{host}/{path}: HTTP {response.status}")
+                if response.status == 404:
+                    data = None
+            with open(local + ".tmp", "wb") as f:
+                f.write(data if data is not None else b"__404__")
+            os.replace(local + ".tmp", local)
+            return data
+        except (OSError, http.client.HTTPException):
+            conn = connections.pop(host, None)
+            if conn: conn.close()
+            if attempt == 2: raise
 
 def vkey(v):
     parts = re.split(r"[.\-]", v)
@@ -56,6 +69,11 @@ resolved = {}   # (g,a) -> version
 deps_of = {}
 
 def need(g, a, v, chain):
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", g) or ".." in g:
+        raise ValueError(f"Недопустимая группа Maven: {g}")
+    # Нативная библиотека нужной платформы явно указана в run.sh.
+    if g == "org.jetbrains.skiko" and a == "skiko-awt-runtime-all":
+        return
     key = (g, a)
     if key in resolved and vkey(resolved[key]) >= vkey(v):
         return
@@ -63,6 +81,7 @@ def need(g, a, v, chain):
     meta_raw = fetch(base(g, a, v) + ".module")
     deps = []
     jar = None
+    checksum = None
     if meta_raw:
         meta = json.loads(meta_raw)
         var = pick_variant(meta)
@@ -77,21 +96,24 @@ def need(g, a, v, chain):
                 dv = ver.get("strictly") or ver.get("requires") or ver.get("prefers")
                 if dv: deps.append((d["group"], d["module"], dv))
             for f in var.get("files", []):
-                if f["name"].endswith(".jar"): jar = f["url"]
+                if f["name"].endswith(".jar"):
+                    jar = f["url"]
+                    checksum = f.get("sha256")
     else:
         pom = fetch(base(g, a, v) + ".pom")
         if pom is None:
             print("MISSING", g, a, v, "via", " > ".join(chain), file=sys.stderr); return
         ns = {"m": "http://maven.apache.org/POM/4.0.0"}
         root = ET.fromstring(pom)
-        for d in root.findall(".//m:dependencies/m:dependency", ns):
+        for d in root.findall("m:dependencies/m:dependency", ns):
             scope = (d.findtext("m:scope", default="compile", namespaces=ns))
             if scope not in ("compile", "runtime") or d.findtext("m:optional", namespaces=ns) == "true": continue
             dv = d.findtext("m:version", namespaces=ns)
             if not dv or "$" in dv: continue
             deps.append((d.findtext("m:groupId", namespaces=ns), d.findtext("m:artifactId", namespaces=ns), dv.strip("[]")))
-        jar = f"{a}-{v}.jar"
-    deps_of[key] = (v, jar)
+        if root.findtext("m:packaging", default="jar", namespaces=ns) == "jar":
+            jar = f"{a}-{v}.jar"
+    deps_of[key] = (v, jar, checksum)
     for dg, da, dv in deps:
         need(dg, da, dv, chain + [f"{g}:{a}"])
 
@@ -102,14 +124,20 @@ paths = []
 for (g, a), v in sorted(resolved.items()):
     meta = deps_of.get((g, a))
     if not meta: continue
-    _, jar = meta
+    _, jar, checksum = meta
     if not jar: continue
     url_path = f"{g.replace('.', '/')}/{a}/{v}/{jar}"
-    out = os.path.join(LIBS, jar)
-    if not os.path.exists(out):
-        data = fetch(url_path)
-        if data is None:
-            print("NOJAR", url_path, file=sys.stderr); continue
-        with open(out, "wb") as f: f.write(data)
+    # У JetBrains и AndroidX совпадают имена нескольких разных JAR.
+    if "/" in jar or "\\" in jar or not jar.endswith(".jar"):
+        raise ValueError(f"Недопустимое имя JAR: {jar}")
+    group = os.path.join(LIBS, g)
+    os.makedirs(group, exist_ok=True)
+    out = os.path.join(group, jar)
+    data = fetch(url_path)
+    if data is None: raise OSError(f"Не найден {url_path}")
+    if checksum and hashlib.sha256(data).hexdigest() != checksum:
+        raise ValueError(f"Контрольная сумма не совпадает: {url_path}")
+    with open(out + ".tmp", "wb") as f: f.write(data)
+    os.replace(out + ".tmp", out)
     paths.append(out)
 print("\n".join(paths))

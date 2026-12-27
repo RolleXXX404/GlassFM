@@ -25,7 +25,9 @@ plugins {
 subprojects {
     plugins.withId("com.android.library") {
         extensions.configure<LibraryExtension> {
-            compileSdk = 37
+            compileSdk {
+                version = release(37) { minorApiLevel = 2 }
+            }
             defaultConfig { minSdk = 30 }
             compileOptions {
                 sourceCompatibility = JavaVersion.VERSION_17

@@ -9,15 +9,15 @@
 | Компонент | Версия и назначение |
 | --- | --- |
 | JDK | 21 для сборки, целевой байткод JVM 17 |
-| Android SDK | Платформа 37, минимальный API 30 |
+| Android SDK | Платформа 37.2, целевой API 37, минимальный API 30 |
 | Android NDK | `29.0.14206865` |
 | Gradle и Android Gradle Plugin | [Gradle 9.7.1](../gradle/wrapper/gradle-wrapper.properties), AGP 9.4.0 |
-| Kotlin и Compose | Kotlin 2.4.20, Compose BOM 2026.09.00 |
+| Kotlin и Compose | Kotlin 2.4.20, Compose BOM 2026.12.00 |
 | Rust | Стабильный Rust с Cargo, `rustup` и `cargo-ndk` |
 
 Версии Android-библиотек собраны в [каталоге Gradle](../gradle/libs.versions.toml). Зависимости нативного ядра фиксирует [Cargo.lock](../native/fmnative/Cargo.lock).
 
-1. Установите JDK и Android SDK с платформой 37 и указанной версией NDK.
+1. Установите JDK и Android SDK с платформой `platforms;android-37.2` и указанной версией NDK.
 2. Укажите каталог SDK через `ANDROID_HOME` или `sdk.dir` в локальном файле `local.properties`. Файл с путём вашей машины исключён из Git.
 3. Установите инструменты Rust и цели, соответствующие нужным архитектурам.
 
@@ -90,7 +90,7 @@ tools/glassfm-debug fuzz --seed 48892 --rounds 150 --no-faults
 
 ## Снимки интерфейса
 
-[Стенд Compose Desktop](../tools/ui-preview/) собирает экраны из исходников на демонстрационных данных. Для него нужны Bash, Python 3, JDK, `kotlinc` с Compose Compiler, `curl` и `unzip`. Текущий скрипт загружает Skiko для Linux ARM64.
+[Стенд Compose Desktop](../tools/ui-preview/) собирает экраны из исходников на демонстрационных данных. Для него нужны Bash, Python 3, JDK, `kotlinc` с Compose Compiler, `curl` и `unzip`. Скрипт загружает Compose Desktop 1.13.0 и Skiko 0.156.1 для Linux ARM64. JAR из разных групп Maven хранятся отдельно. Если метаданные содержат SHA-256, при подготовке библиотек проверяется контрольная сумма.
 
 ```sh
 tools/ui-preview/run.sh --readme

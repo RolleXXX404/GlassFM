@@ -42,8 +42,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,6 +105,10 @@ fun SeekBar(player: PlayerUi, onSeek: (Long) -> Unit, modifier: Modifier = Modif
     val enabled = player.ready && duration > 0L
     val position = player.positionMs.coerceIn(0L, duration)
     val value = dragging ?: (position.toFloat() / duration.coerceAtLeast(1L))
+    val slider = remember(player.ready, duration) { SliderState(value) }
+    // Во время жеста положением управляет SliderState. Обновления плеера
+    // снова двигают ползунок после того, как пользователь его отпустил.
+    SideEffect { if (dragging == null) slider.value = value }
     val elapsed = dragging?.let { (it * duration).toLong().coerceIn(0L, duration) } ?: position
     val start = remember(elapsed / 1000) { formatTime(elapsed) }
     val end = remember(duration) { formatTime(duration) }
@@ -114,7 +120,7 @@ fun SeekBar(player: PlayerUi, onSeek: (Long) -> Unit, modifier: Modifier = Modif
     ) {
         Text(start, color = if (dragging != null) accent else GlassColors.OnStage, fontSize = 12.sp, maxLines = 1)
         Slider(
-            value = value,
+            state = slider,
             onValueChange = { dragging = it },
             onValueChangeFinished = {
                 dragging?.let { onSeek((it * duration).toLong().coerceIn(0L, duration)) }

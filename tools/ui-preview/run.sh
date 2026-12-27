@@ -20,15 +20,18 @@ export UI_PREVIEW_CACHE=$C
 mkdir -p "$C"
 
 # 1. Compose Desktop — один раз; кеш загрузок берётся у стенда FabCalc, если он есть.
-if [ ! -f "$C/cp.final" ] || ! grep -q 'kotlinx-coroutines-test-jvm-' "$C/cp.final"; then
+COMPOSE=1.13.0
+SKIKO=0.156.1
+if [ ! -f "$C/cp.final" ] || ! grep -Fq "/org.jetbrains.compose.ui/ui-desktop-$COMPOSE.jar" "$C/cp.final" ||
+   ! grep -Fq "/skiko-awt-runtime-linux-arm64-$SKIKO.jar" "$C/cp.final"; then
   FAB=${FABCALC_PREVIEW_CACHE:-$HOME/projects/FabCalc/tools/ui-preview/.cache}
   if [ -d "$FAB/http" ] && [ ! -d "$C/http" ]; then cp -r "$FAB/http" "$C/http"; fi
   python3 "$H/resolve.py" \
-    org.jetbrains.compose.ui:ui-desktop:1.12.1 org.jetbrains.compose.foundation:foundation-desktop:1.12.1 \
-    org.jetbrains.compose.material3:material3-desktop:1.9.0 org.jetbrains.compose.runtime:runtime-desktop:1.12.1 \
+    "org.jetbrains.compose.ui:ui-desktop:$COMPOSE" "org.jetbrains.compose.foundation:foundation-desktop:$COMPOSE" \
+    "org.jetbrains.compose.material3:material3-desktop:$COMPOSE" "org.jetbrains.compose.runtime:runtime-desktop:$COMPOSE" \
     org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2 org.jetbrains.kotlinx:kotlinx-coroutines-test-jvm:1.10.2 \
-    org.jetbrains.skiko:skiko-awt-runtime-linux-arm64:0.150.1 \
-    > "$C/resolved.txt" 2>/dev/null
+    "org.jetbrains.skiko:skiko-awt-runtime-linux-arm64:$SKIKO" \
+    > "$C/resolved.txt"
   python3 - "$C" <<'PY'
 import os, re, sys
 C = sys.argv[1]
@@ -37,13 +40,14 @@ junk = ('guava', 'failureaccess', 'listenablefuture', 'reactor', 'rxjava', 'byte
         'play-services', 'reactive', 'rx2', 'rx3', 'slf4j', 'serialization', 'okio',
         'kotlinx-datetime', 'kotlinx-io', 'support-annotations', 'jspecify', 'kotlin-stdlib')
 best = {}
-for p in open(os.path.join(C, 'resolved.txt')).read().split():
+for p in open(os.path.join(C, 'resolved.txt')).read().splitlines():
     b = os.path.basename(p)
     if any(j in b for j in junk): continue
     m = re.match(r'(.+?)-(\d[\w.\-]*)\.jar$', b)
     name, ver = (m.group(1), m.group(2)) if m else (b, '0')
     key = tuple(int(x) if x.isdigit() else 0 for x in re.split(r'[.\-]', ver))
-    if name not in best or key > best[name][0]: best[name] = (key, p)
+    module = (os.path.dirname(p), name)
+    if module not in best or key > best[module][0]: best[module] = (key, p)
 open(os.path.join(C, 'cp.final'), 'w').write(':'.join(v[1] for v in best.values()))
 PY
 fi
@@ -75,7 +79,15 @@ XML
 CP=$(cat "$C/cp.final")
 KL=$(dirname "$(dirname "$(readlink -f "$(which kotlinc)")")")/lib
 
-if [ "$1" != "--no-compile" ]; then
+# Старые классы могут обращаться к уже удалённым перегрузкам Compose.
+compile=true
+if [ "$1" = "--no-compile" ]; then
+  shift
+  if [ -f "$C/classes/harness/MainKt.class" ] && cmp -s "$C/cp.final" "$C/classes/.classpath"; then
+    compile=false
+  fi
+fi
+if [ "$compile" = true ]; then
   # 3. Исходники: модель, файловый слой, оформление, экраны без Android и сам стенд.
   #    Модели представления и Android-обвязка (Route, ViewModel обозревателя) в стенд не входят.
   B=$P/feature/browser/src/main/kotlin/app/glassfm/feature/browser
@@ -94,8 +106,7 @@ if [ "$1" != "--no-compile" ]; then
     cat "$C/compile.log" >&2
     exit 1
   fi
-else
-  shift
+  cp "$C/cp.final" "$C/classes/.classpath"
 fi
 
 # 4. Рендер. Сохраняем ненулевой код Java при упавшей проверке или исключении Compose.

@@ -32,6 +32,7 @@ import app.glassfm.core.designsystem.GlassTheme
 import app.glassfm.core.designsystem.LocalThumbnails
 import app.glassfm.core.designsystem.Thumbnails
 import app.glassfm.core.designsystem.glass
+import kotlinx.coroutines.flow.flowOf
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import java.time.Instant
@@ -72,9 +73,9 @@ internal var sampleTime = System.currentTimeMillis()
 
 /** Те же тестовые кадры, что в сценариях просмотрщика. */
 val fakeThumbs = Thumbnails { item, px ->
-    if (item.category != app.glassfm.core.model.FileCategory.IMAGES && item.category != app.glassfm.core.model.FileCategory.VIDEO) return@Thumbnails null
+    if (item.category != app.glassfm.core.model.FileCategory.IMAGES && item.category != app.glassfm.core.model.FileCategory.VIDEO) return@Thumbnails flowOf(null)
     val hue = if (item.category == app.glassfm.core.model.FileCategory.VIDEO) 140f else (item.name.hashCode().toUInt() % 48u).toFloat()
-    sunset(px, px, hue)
+    flowOf(sunset(px, px, hue))
 }
 
 fun render(file: File, sc: Scenario, light: Boolean = false, atMs: Long? = null) {

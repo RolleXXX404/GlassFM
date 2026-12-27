@@ -83,8 +83,8 @@ class AppGraph(val context: Context) {
     }
     val media = MediaStoreLibrary(context)
     val details = MediaDetailsReader(context)
-    val watcher = FileObserverWatcher()
     val thumbnails = ThumbnailLoader(context)
+    val watcher = FileObserverWatcher(thumbnails::onChange)
     val opener = FileOpener(context, resolver, archives)
 
     /** Встроенный просмотр: копии файлов из сети и архивов, сведения о файле, можно ли в корзину. */

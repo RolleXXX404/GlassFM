@@ -32,7 +32,10 @@ class GlassFmApp : Application() {
             addDataScheme("file")
         }
         ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) = graph.places.refresh()
+            override fun onReceive(context: Context, intent: Intent) {
+                intent.data?.path?.let { graph.thumbnails.onChange(it, null) }
+                graph.places.refresh()
+            }
         }, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 }

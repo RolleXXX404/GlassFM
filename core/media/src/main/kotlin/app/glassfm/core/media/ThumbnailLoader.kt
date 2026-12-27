@@ -7,7 +7,6 @@ import android.graphics.pdf.PdfRenderer
 import android.media.ThumbnailUtils
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
-import android.util.LruCache
 import android.util.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -18,9 +17,12 @@ import app.glassfm.core.model.ArchivePaths
 import app.glassfm.core.model.FileCategory
 import app.glassfm.core.model.FileItem
 import app.glassfm.core.model.Paths
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -30,33 +32,35 @@ import java.io.File
  * неудачи тоже запоминаются, чтобы прокрутка не дёргала одни и те же файлы.
  */
 class ThumbnailLoader(private val context: Context) : Thumbnails {
-    private val cache = object : LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8 / 1024).toInt()) {
-        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4 / 1024
-    }
-    private val misses = LruCache<String, Boolean>(2000)
+    private val cache = ThumbnailCache<Bitmap>(Runtime.getRuntime().maxMemory() / 8) { it.allocationByteCount.toLong() }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val io = Dispatchers.IO.limitedParallelism(4)
 
-    override suspend fun load(item: FileItem, sizePx: Int): ImageBitmap? {
-        if (item.isDirectory || Paths.isRemote(item.path) || ArchivePaths.split(item.path) != null) return null
+    fun onChange(folder: String, name: String?) {
+        if (name == null) cache.invalidateTree(folder) else cache.invalidate(Paths.join(folder, name))
+    }
+
+    override fun observe(item: FileItem, sizePx: Int): Flow<ImageBitmap?> {
+        if (sizePx <= 0 || item.isDirectory || Paths.isRemote(item.path) || ArchivePaths.split(item.path) != null) return flowOf(null)
         // Android/data и obb java.io не читает — миниатюры там не строим.
-        if ("/Android/data/" in item.path || "/Android/obb/" in item.path) return null
-        if (!hasThumbnail(item)) return null
-        val key = "${item.path}|${item.modifiedMs}|${item.sizeBytes}|$sizePx"
-        cache.get(key)?.let { return it }
-        if (misses.get(key) != null) return null
-        return withContext(io) {
-            val signal = CancellationSignal()
-            coroutineContext.job.invokeOnCompletion { if (it != null) signal.cancel() }
-            val bitmap = runCatching { create(item, sizePx, signal) }.getOrNull()
-            if (bitmap == null) {
-                misses.put(key, true)
-                null
-            } else {
-                bitmap.asImageBitmap().also { cache.put(key, it) }
+        if ("/Android/data/" in item.path || "/Android/obb/" in item.path || !hasThumbnail(item)) return flowOf(null)
+        val key = ThumbnailKey(item.path, item.modifiedMs, item.sizeBytes, sizePx)
+        return cache.observe(key) {
+            withContext(io) {
+                val signal = CancellationSignal()
+                try {
+                    cancellableRead(signal::cancel) { create(item, sizePx, signal) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: OutOfMemoryError) {
+                    cache.trim()
+                    null
+                } catch (_: Exception) {
+                    null
+                }
             }
-        }
+        }.map { it?.asImageBitmap() }
     }
 
     private fun hasThumbnail(item: FileItem) = when (item.category) {

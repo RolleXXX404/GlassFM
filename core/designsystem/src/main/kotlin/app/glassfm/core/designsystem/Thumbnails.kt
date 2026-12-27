@@ -7,13 +7,15 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import app.glassfm.core.model.FileItem
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /** Миниатюры файлов. На устройстве — ThumbnailUtils и PdfRenderer, на стенде — подставные. */
 fun interface Thumbnails {
-    suspend fun load(item: FileItem, sizePx: Int): ImageBitmap?
+    fun observe(item: FileItem, sizePx: Int): Flow<ImageBitmap?>
 
     companion object {
-        val None = Thumbnails { _, _ -> null }
+        val None = Thumbnails { _, _ -> flowOf(null) }
     }
 }
 
@@ -26,7 +28,9 @@ fun rememberThumbnail(item: FileItem, sizePx: Int, enabled: Boolean): ImageBitma
     val loader = LocalThumbnails.current
     // При повторном использовании строки предыдущий снимок не должен мигнуть до загрузки нового.
     return key(loader, item.path, item.modifiedMs, item.sizeBytes, sizePx) {
-        val bitmap by produceState<ImageBitmap?>(null) { value = loader.load(item, sizePx) }
+        val bitmap by produceState<ImageBitmap?>(null) {
+            loader.observe(item, sizePx).collect { value = it }
+        }
         bitmap
     }
 }

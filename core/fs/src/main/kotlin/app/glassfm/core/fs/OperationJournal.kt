@@ -20,6 +20,9 @@ enum class RecoveryAction(val label: String) {
     COPY_MISSING("Докопировать"),
 }
 
+/** Для локальной операции [source] содержит путь, для проверки сервера только имя. */
+data class RecoveryFile(val source: String, val temporaryName: String? = null, val newName: String? = null)
+
 /** Только сведения для показа. Полномочий на изменение путей из интерфейса нет. */
 data class RecoveryNotice(
     val id: String,
@@ -29,6 +32,7 @@ data class RecoveryNotice(
     val action: RecoveryAction? = null,
     val folder: String? = null,
     val busy: Boolean = false,
+    val hasFileList: Boolean = false,
     internal val order: Long = 0,
     internal val checksum: Long? = null,
     private val commonRoot: String? = folder,
@@ -71,6 +75,7 @@ private fun JournalEntry.notice(): RecoveryNotice = when (val item = change) {
                 else "Проверьте скрытые имена вручную, в том числе ${first.hidden}",
             RecoveryAction.ROLLBACK_RENAMES.takeIf { safe },
             Paths.parent(first.original).takeIf { first.original.startsWith('/') },
+            hasFileList = true,
             commonRoot = commonRoot(item.steps.asSequence().map { it.original }),
         )
     }
@@ -233,6 +238,30 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
         notices.update { list -> list.map { if (it.id == entry.id) updated else it } }
     }
 
+    private fun checkedEntry(notice: RecoveryNotice): JournalEntry {
+        val entry = try {
+            // В карточке виден только первый путь. Сверяем запись целиком.
+            store.read(notice.id, notice.checksum)
+        } catch (e: Exception) {
+            throw IOException("Не удалось прочитать запись — проверьте файлы вручную", e)
+        }
+        if (entry.notice() != notice) throw IOException("Запись изменилась — проверьте список операций")
+        return entry
+    }
+
+    /** Чтение состава не требует подключённой карты, соединения с сервером или прав Shizuku. */
+    internal suspend fun inspect(id: String): List<RecoveryFile> = withContext(Dispatchers.IO) {
+        val notice = notices.value.firstOrNull { it.id == id && it.hasFileList && !it.busy }
+            ?: throw IOException("Состав операции больше недоступен")
+        val files = when (val change = checkedEntry(notice).change) {
+            is JournalChange.Work -> change.sources.map { RecoveryFile(it.path) }
+            is JournalChange.Renames -> change.steps.map { RecoveryFile(it.original, it.hidden, it.target) }
+            is JournalChange.Backup -> emptyList()
+        }
+        if (notice !in notices.value) throw IOException("Запись изменилась — проверьте список операций")
+        files
+    }
+
     internal suspend fun recover(id: String, ctl: OpControl): OpSummary = withContext(Dispatchers.IO) {
         val notice = reserve(id) ?: throw IOException("Запись больше недоступна — проверьте список операций")
         try {
@@ -245,13 +274,7 @@ class OperationJournal(directory: File, private val resolver: VfsResolver) {
     internal suspend fun recoverReserved(notice: RecoveryNotice, ctl: OpControl, ops: FileOperations? = null): OpSummary =
         mutex.withLock {
             val id = notice.id
-            val entry = try {
-                // В карточке виден только первый путь. Сверяем запись целиком.
-                store.read(id, notice.checksum)
-            } catch (e: Exception) {
-                throw IOException("Не удалось прочитать запись — проверьте файлы вручную", e)
-            }
-            if (entry.notice() != notice) throw IOException("Запись изменилась — проверьте список операций")
+            val entry = checkedEntry(notice)
             ctl.checkpoint()
             val result = when (val change = entry.change) {
                 is JournalChange.Backup -> resolver.restoreBackup(change) { name ->

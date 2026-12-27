@@ -102,6 +102,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
     private var duplicateJob: Job? = null
     private var deletionJob: Job? = null
     private var favoriteJob: Job? = null
+    private var recoveryFilesJob: Job? = null
     private var pendingDeletion: PendingDeletion? = null
 
     private class PendingDeletion(
@@ -406,6 +407,7 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
             is WsAction.ResumeOp -> env.queue.resume(a.opId)
             is WsAction.DismissOp -> env.queue.dismiss(a.opId)
             is WsAction.RecoverOperation -> recoverOperation(a.id)
+            is WsAction.ShowRecoveryFiles -> showRecoveryFiles(a.id)
             is WsAction.OpenRecoveryFolder -> openRecoveryFolder(a.id)
             is WsAction.ForgetRecovery -> forgetRecovery(a.id)
 
@@ -841,6 +843,23 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
         pane.open(Location.Folder(folder))
     }
 
+    private fun showRecoveryFiles(id: String) {
+        if (recoveryRecord(id)?.hasFileList != true) return
+        val loading = WsDialog.RecoveryFiles(id)
+        dialog.value = loading
+        recoveryFilesJob?.cancel()
+        recoveryFilesJob = viewModelScope.launch {
+            val result = try {
+                loading.copy(files = env.queue.recoveryFiles(id))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                loading.copy(error = e.humanMessage())
+            }
+            if (dialog.value === loading) dialog.value = result
+        }
+    }
+
     private fun forgetRecovery(id: String) {
         recoveryRecord(id) ?: return
         viewModelScope.launch {
@@ -1229,11 +1248,20 @@ class WorkspaceViewModel(private val env: BrowserEnv, start: WorkspaceStart = Wo
 
     private fun dismissDialog() {
         val d = dialog.value
-        if (d is WsDialog.Duplicates && d.confirmation != null) dialog.value = d.copy(confirmation = null)
-        else closeDialog()
+        when {
+            d is WsDialog.RecoveryFiles -> {
+                recoveryFilesJob?.cancel()
+                recoveryFilesJob = null
+                dialog.value = WsDialog.Operations
+            }
+            d is WsDialog.Duplicates && d.confirmation != null -> dialog.value = d.copy(confirmation = null)
+            else -> closeDialog()
+        }
     }
 
     private fun closeDialog() {
+        recoveryFilesJob?.cancel()
+        recoveryFilesJob = null
         favoriteJob?.cancel()
         favoriteJob = null
         deletionJob?.cancel()

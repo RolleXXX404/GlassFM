@@ -164,9 +164,11 @@ class QueueRecoveryInvariantTest {
             val queue = restart(id)
             val original = store.read(id)
             val work = original.change as JournalChange.Work
+            assertEquals(files.take(2).map { RecoveryFile(it.path) }, queue.recoveryFiles(id))
             // Первая строка, количество и каталог те же, но второй источник заменён.
             val different = JournalSource(files.last().path, journalStamp(files.last().path)!!)
             store.save(original.copy(change = work.copy(sources = work.sources.take(1) + different)))
+            assertTrue(runCatching { queue.recoveryFiles(id) }.isFailure)
             val result = queue.recover(id, ops)!!.result.await()!!
             assertTrue(result.errors.isNotEmpty())
             assertTrue(dest.list()!!.isEmpty())

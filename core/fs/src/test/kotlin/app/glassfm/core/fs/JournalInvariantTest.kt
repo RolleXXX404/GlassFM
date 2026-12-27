@@ -284,11 +284,37 @@ class JournalInvariantTest {
     private fun snapshot(dir: File) = dir.listFiles()!!.associate { it.name to it.readText() }
 
     @Test
+    fun allHiddenNamesRemainAvailableOfflineWithoutSavingAServerAddress() = runTest {
+        val source = "sftp://login:password@example.org/private"
+        val old = journal()
+        val steps = List(12) {
+            old.renameStep(local, "$source/до-$it", "$source/.glassfm-rename-123-$it", "$source/после-$it")
+        }
+        old.begin(JournalChange.Renames(steps))
+        val bytes = log.listFiles()!!.single().readBytes().decodeToString()
+        listOf("login", "password", "example.org", "private", "sftp").forEach { assertFalse(it in bytes) }
+        val next = OperationJournal(log) { error("Для просмотра журнал не должен обращаться к серверу") }
+        next.load()
+        val notice = next.pending.value.single()
+        assertNull(notice.action)
+        assertTrue(notice.hasFileList)
+        assertFalse(notice.visibleIn(tmp.root.path))
+        assertEquals(List(12) { RecoveryFile("до-$it", ".glassfm-rename-123-$it", "после-$it") }, next.inspect(notice.id))
+        assertTrue(bytes == log.listFiles()!!.single().readBytes().decodeToString())
+        next.forget(notice.id)
+        assertTrue(runCatching { next.inspect(notice.id) }.isFailure)
+    }
+
+    @Test
     fun aPartialRenameCycleIsReversedAndACompletedOneIsKept() = runTest {
         for (stop in 0..6) {
             val dir = cycle(stop)
             val snapshot = snapshot(dir)
             val j = restarted()
+            assertEquals(snapshot, snapshot(dir))
+            val files = j.inspect(j.pending.value.single().id)
+            assertEquals(listOf("а", "б", "в"), files.map { File(it.source).name })
+            assertEquals(listOf("б", "в", "а"), files.map { it.newName })
             assertEquals(snapshot, snapshot(dir))
             j.recover(j.pending.value.single().id, ctl)
             val expected = if (stop == 6) mapOf("а" to "В", "б" to "А", "в" to "Б") else mapOf("а" to "А", "б" to "Б", "в" to "В")

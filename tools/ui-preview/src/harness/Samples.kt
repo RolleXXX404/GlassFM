@@ -29,6 +29,7 @@ import app.glassfm.core.fs.OpSnapshot
 import app.glassfm.core.fs.OpSummary
 import app.glassfm.core.fs.Prompt
 import app.glassfm.core.fs.RecoveryAction
+import app.glassfm.core.fs.RecoveryFile
 import app.glassfm.core.fs.RecoveryNotice
 import app.glassfm.core.fs.Transfer
 import app.glassfm.core.model.AppSettings
@@ -218,13 +219,26 @@ fun recoveryExamples() = listOf(
     RecoveryNotice(
         "copy", now - 5 * MIN, "Прервано · Копирование",
         "12 объектов\n$HOME/DCIM/Camera …\nДокопируем недостающее из текущего содержимого. Занятые имена пропустим.",
-        RecoveryAction.COPY_MISSING, "/storage/5623-19EF/Фотографии",
+        RecoveryAction.COPY_MISSING, "/storage/5623-19EF/Фотографии", hasFileList = true,
     ),
     RecoveryNotice(
         "review", now - 3 * MIN, "В очереди · Удаление",
         "3 объекта\nЗадача не началась. Запустите её заново, если она ещё нужна.", folder = "$HOME/Download",
     ),
 )
+
+fun recoveryFilesExample(rename: Boolean = true, count: Int = 6): WorkspaceUi {
+    val record = if (rename) RecoveryNotice(
+        "names", now - 7 * MIN, "Переименование · $count фото", "Сверьте имена",
+        RecoveryAction.ROLLBACK_RENAMES, "$HOME/DCIM/Camera", hasFileList = true,
+    ) else recoveryExamples()[1]
+    val files = List(count) { i ->
+        val original = "$HOME/DCIM/Camera/IMG_20261222_${132011 + i}.jpg"
+        if (rename) RecoveryFile(original, ".glassfm-rename-18235407324-$i", "Северное сияние ${i + 1}.jpg")
+        else RecoveryFile(original)
+    }
+    return ui(pane(1)).copy(interrupted = listOf(record), dialog = WsDialog.RecoveryFiles(record.id, files))
+}
 
 fun scenarios(): List<Pair<String, Scenario>> {
     val home = pane(10)
@@ -495,6 +509,13 @@ fun scenarios(): List<Pair<String, Scenario>> {
         "sheet-view-small" to Scenario(w = 320, h = 480, fontScale = 1.3f) { WorkspaceScreen(ui(home).copy(dialog = WsDialog.ViewOptions), {}, snack()) },
         "dlg-new" to Scenario { WorkspaceScreen(ui(home).copy(dialog = WsDialog.NewItem(folder = true, suggested = "Новая папка")), {}, snack()) },
         "recovery-home" to Scenario { WorkspaceScreen(ui(home).copy(interrupted = recoveryExamples()), {}, snack()) },
+        "recovery-files" to Scenario { WorkspaceScreen(recoveryFilesExample(), {}, snack()) },
+        "recovery-files-small" to Scenario(w = 320, h = 620, fontScale = 1.3f) {
+            WorkspaceScreen(recoveryFilesExample(rename = false, count = 12), {}, snack())
+        },
+        "recovery-files-tv" to Scenario(w = 960, h = 540) {
+            CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(recoveryFilesExample(), {}, snack()) }
+        },
         "sheet-recovery" to Scenario {
             WorkspaceScreen(ui(home).copy(interrupted = recoveryExamples().take(2), dialog = WsDialog.Operations), {}, snack())
         },

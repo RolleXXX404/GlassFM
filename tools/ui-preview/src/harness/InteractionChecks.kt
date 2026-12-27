@@ -654,6 +654,15 @@ private fun recoveryChecks() {
         screen.settle()
         screen.tap("Открыть папку")
         check(actions.removeLast() == WsAction.OpenRecoveryFolder(copy.id))
+        screen.tap("Показать состав")
+        check(actions.removeLast() == WsAction.ShowRecoveryFiles(copy.id))
+        state = recoveryFilesExample(rename = false, count = 12)
+        screen.settle()
+        check(screen.contains("IMG_20261222_132011.jpg"))
+        screen.tap("К операциям")
+        check(actions.removeLast() == WsAction.DismissDialog)
+        state = base.copy(dialog = WsDialog.Operations)
+        screen.settle()
         screen.tap("Докопировать")
         check(actions.removeLast() == WsAction.RecoverOperation(copy.id))
         state = state.copy(interrupted = listOf(copy.copy(busy = true)))
@@ -689,7 +698,18 @@ private fun recoveryChecks() {
         screen.press(Key.Enter)
         check(!screen.contains("Отмена") && actions.isEmpty()) { "Первое ОК должно сохранить запись · $actions" }
     }
-    println("OK • журнал операций, возврат версии, докопирование, смена записи и безопасная отмена с пульта")
+    val big = recoveryFilesExample(count = 2048)
+    Screen(960, 540) {
+        CompositionLocalProvider(LocalRemoteNav provides true) { WorkspaceScreen(big, { actions += it }, snack()) }
+    }.use { screen ->
+        screen.settle()
+        check(screen.contains("Скрытое имя · .glassfm-rename-18235407324-0"))
+        screen.jumpTo(2047)
+        check(screen.contains("Новое имя · Северное сияние 2048.jpg"))
+        screen.press(Key.Enter)
+        check(actions == listOf(WsAction.DismissDialog)) { actions }
+    }
+    println("OK • журнал операций, возврат версии, докопирование, 2048 имён и безопасная отмена с пульта")
 }
 
 private fun duplicateChecks() {

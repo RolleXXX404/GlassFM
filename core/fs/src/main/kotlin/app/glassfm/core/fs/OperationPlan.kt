@@ -104,7 +104,8 @@ internal fun JournalChange.Work.notice(id: String, createdMs: Long): RecoveryNot
     }
     return RecoveryNotice(
         id, createdMs, "$heading · ${kind.verb}", summary,
-        RecoveryAction.COPY_MISSING.takeIf { resumable }, destination ?: first?.let { Paths.parent(it) }, order = order,
+        RecoveryAction.COPY_MISSING.takeIf { resumable }, destination ?: first?.let { Paths.parent(it) },
+        hasFileList = sources.size > 1, order = order,
         commonRoot = commonRoot(sequenceOf(first, destination).filterNotNull() + sources.asSequence().map { it.path }),
     )
 }

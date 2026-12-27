@@ -235,6 +235,8 @@ class OperationQueue(
         journal?.forget(id)
     }
 
+    suspend fun recoveryFiles(id: String): List<RecoveryFile> = journal?.inspect(id).orEmpty()
+
     private fun enqueue(op: Operation): Boolean = synchronized(waiting) {
         if (waiting.size == MAX_WAITING) return false
         waiting.addLast(op)

@@ -197,6 +197,15 @@ class WorkspaceViewModelTest {
         act(WsAction.RecoverOperation(notice.id)) // закрытый лист
         assertTrue(env.queue.operations.value.isEmpty())
         act(WsAction.ShowDialog(WsDialog.Operations))
+        act(WsAction.ShowRecoveryFiles(notice.id))
+        val details = await("состав операции") { (it.dialog as? WsDialog.RecoveryFiles)?.files != null }
+        val viewed = (details.dialog as WsDialog.RecoveryFiles).files!!
+        assertEquals(listOf(p("A.txt"), p("b.txt")), viewed.map { it.source })
+        act(WsAction.RecoverOperation(notice.id)) // просмотр состава не даёт выполнить старую команду
+        assertTrue(env.queue.operations.value.isEmpty())
+        assertFalse(missing.exists())
+        act(WsAction.DismissDialog)
+        await("назад к операциям") { it.dialog == WsDialog.Operations }
         act(WsAction.OpenRecoveryFolder(notice.id))
         await("папка из журнала") { it.dialog == null && it.activePane.location == Location.Folder(p("Music")) && ready(it) }
         act(WsAction.ShowDialog(WsDialog.Operations))
@@ -234,6 +243,7 @@ class WorkspaceViewModelTest {
             val id = runBlocking { withTimeout(5_000) { env.queue.interrupted.first { it.isNotEmpty() }.single().id } }
             act(WsAction.ShowDialog(WsDialog.Operations))
             assertTrue(await("лист операций") { it.dialog == WsDialog.Operations }.interrupted.isEmpty())
+            act(WsAction.ShowRecoveryFiles(id))
             act(WsAction.ForgetRecovery(id))
             act(WsAction.RecoverOperation(id))
             assertTrue(env.queue.operations.value.isEmpty())

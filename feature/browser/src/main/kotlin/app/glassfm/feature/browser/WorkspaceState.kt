@@ -6,6 +6,7 @@ import app.glassfm.core.fs.Answer
 import app.glassfm.core.fs.DuplicateProgress
 import app.glassfm.core.fs.DuplicateReport
 import app.glassfm.core.fs.OpSnapshot
+import app.glassfm.core.fs.RecoveryFile
 import app.glassfm.core.fs.RecoveryNotice
 import app.glassfm.core.model.AppSettings
 import app.glassfm.core.model.Bookmark
@@ -218,6 +219,7 @@ sealed interface WsDialog {
         val shareAfter: List<String>? = null,
     ) : WsDialog
     data object Operations : WsDialog
+    data class RecoveryFiles(val id: String, val files: List<RecoveryFile>? = null, val error: String? = null) : WsDialog
     data class ItemMenu(val items: List<FileItem>) : WsDialog
     data object Shortcuts : WsDialog
     /**
@@ -372,6 +374,7 @@ sealed interface WsAction {
     data class ResumeOp(val opId: Long) : WsAction
     data class DismissOp(val opId: Long) : WsAction
     data class RecoverOperation(val id: String) : WsAction
+    data class ShowRecoveryFiles(val id: String) : WsAction
     data class OpenRecoveryFolder(val id: String) : WsAction
     data class ForgetRecovery(val id: String) : WsAction
 

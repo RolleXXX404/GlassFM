@@ -159,6 +159,7 @@ fun WorkspaceDialogs(ui: WorkspaceUi, onAction: (WsAction) -> Unit) {
             PasswordDialog(Paths.name(d.archive), d.wrong, onDismiss = dismiss) { onAction(WsAction.ArchivePassword(d.archive, it, d.openAfter)) }
         }
         WsDialog.Operations -> OperationsSheet(ui, onAction)
+        is WsDialog.RecoveryFiles -> RecoveryFilesSheet(d, ui.interrupted.firstOrNull { it.id == d.id && !it.busy }, dismiss)
         is WsDialog.ItemMenu -> ItemMenuSheet(ui, d.items, onAction)
         WsDialog.Shortcuts -> ShortcutsDialog(dismiss)
         is WsDialog.ServerEdit -> ServerDialog(d.server, d.draft, d.shares, onAction)

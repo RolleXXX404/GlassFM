@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.glassfm.core.designsystem.DialogButton
+import app.glassfm.core.designsystem.GlassChip
 import app.glassfm.core.designsystem.GlassColors
 import app.glassfm.core.designsystem.GlassDialog
 import app.glassfm.core.designsystem.GlassIconButton
@@ -58,6 +59,10 @@ internal fun RecoveryList(records: List<RecoveryNotice>, onAction: (WsAction) ->
 @Composable
 private fun RecoveryCard(record: RecoveryNotice, onAction: (WsAction) -> Unit, focusFolder: Boolean) {
     var confirming by remember(record.busy) { mutableStateOf(false) }
+    val first = remember { FocusRequester() }
+    if (focusFolder && !record.busy && (record.folder != null || record.hasFileList)) {
+        LaunchedEffect(first) { first.requestFocus() }
+    }
     Column(
         Modifier.fillMaxWidth().padding(vertical = Spacing.xs).mutedCard().padding(Spacing.m),
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
@@ -85,6 +90,12 @@ private fun RecoveryCard(record: RecoveryNotice, onAction: (WsAction) -> Unit, f
                 Text(folder, fontSize = 12.sp, lineHeight = 16.sp, color = GlassColors.TextMid, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
             }
         }
+        if (record.hasFileList && !record.busy) {
+            GlassChip(
+                "Показать состав", false, { onAction(WsAction.ShowRecoveryFiles(record.id)) },
+                modifier = if (record.folder == null) Modifier.focusRequester(first) else Modifier, icon = GlassIcons.List,
+            )
+        }
         if (record.busy) {
             Text("Восстановление запрошено", color = GlassColors.Aqua, fontSize = 13.sp)
         } else if (record.folder != null || record.action != null) {
@@ -93,9 +104,7 @@ private fun RecoveryCard(record: RecoveryNotice, onAction: (WsAction) -> Unit, f
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
             ) {
                 if (record.folder != null) {
-                    val folder = remember { FocusRequester() }
-                    if (focusFolder) LaunchedEffect(folder) { folder.requestFocus() }
-                    Box(Modifier.focusRequester(folder)) {
+                    Box(Modifier.focusRequester(first)) {
                         DialogButton("Открыть папку", { onAction(WsAction.OpenRecoveryFolder(record.id)) })
                     }
                 }
